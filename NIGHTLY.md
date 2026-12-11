@@ -12,7 +12,16 @@ Working interpretation (edit if it's wrong): the people this is for should be ab
 
 Write instructions for the next session here. A session handles these first, then deletes the ones it has finished.
 
-- (none yet)
+- **Holding-fee checkbox starts unchecked** (decided 2026-12-11, UX-3). In the accept dialog (`OfferModal` in `src/pages/parent/FamilyPage.tsx`), start with no higher-ranked waitlists retained. The default button is then "Accept spot", and a parent pays the holding fee only if they tick a list to keep. Small: do it in the same session as the next note.
+- **Availability follows open spots, per age group, fully automatically** (decided 2026-12-11, UX-5).
+  - **No manual setting at all,** including "Closed to applications". Every daycare always accepts applications; a full daycare takes them onto its waitlist. Remove the stored `availability` field and the `closed` check in `submit_application` (`00002_functions.sql`) using a new migration, not by editing old ones.
+  - **Per age group** (infant, toddler, preschool): open spots = that group's capacity − children enrolled in that group − open offers to children in that group. Derive each child's group as in SPEC §4.2.7.
+  - **Status per group:** "Open" when open spots exceed the children actively waiting in that group, so a new family could actually get a spot. "Waitlist" otherwise. "Not offered" when the group's capacity is 0.
+  - **Where it shows:** on the directory cards and the daycare page, replacing the single badge and "N of M spots filled"; also on the apply page's ranking cards. Show status only to the public, not exact counts.
+  - **Both backends:** `waitlist.ts` + the local adapter, and SQL. Anonymous visitors can't read child rows, so the SQL side needs a function that returns statuses only. `npm run test:db` must pass; add a test for the status rules and one proving anon still reads no child rows.
+  - Share the per-group open-spots helper with persona review #5 (age-group aware offers).
+  - Update SPEC §4.1's "Current availability status" line to match: this is Will's decision.
+  - Probably too big for one session. If you split it, keep `main` consistent: both backends must agree after every commit.
 
 ## How each session works
 
@@ -80,7 +89,6 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Name the waitlists that accepting releases.
   - Make each notification open what it's about. Drop vendor names and per-channel badges from parent-facing copy.
   - After accepting, show next steps.
-  - Leave the holding-fee checkbox default alone until Will answers the question below.
 - [ ] **Apply flow** (UX-7).
   - Keep the parent's intent through sign-in (return to `/apply`), and pre-add the daycare they came from.
   - Inline field errors, with focus on the first one.
@@ -98,7 +106,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`. The apply page already promises "You can edit rankings".
 - [ ] Persona review #7: notifications for daycare admins (accepted, declined, expired, new application).
 - [ ] Persona review #8: flag waitlisted children who have aged out of what a daycare serves.
-- [ ] Persona review #9: band public waitlist sizes on the directory and detail pages. Show open spots by age group on the detail page, with "Apply" near the top on phones (UX-5).
+- [ ] Persona review #9: band public waitlist sizes on the directory and detail pages, and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is covered by Will's note above.
 - [ ] **Funder dashboard clarity** (UX-11).
   - Add a headline count of unique children waiting.
   - Add a "data as of" time.
@@ -127,11 +135,10 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 ## Questions for Will
 
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
-- **Holding-fee default (UX-3).** In the accept dialog, "keep my place at higher-ranked daycares" starts *checked*, so the default button is "Accept & pay $150 holding fee". Should it start unchecked, so the parent opts in to paying? Or stay checked, so families keep their preferred lists unless they opt out? My lean is unchecked, because money should be opt-in. But it affects fee income and daycares were consulted on the fee, so it's your call.
-- **"Waitlist only" vs open spots (UX-5).** Daycares set availability by hand, so the directory shows Aakuluk as "Waitlist only" next to "27 of 30 spots filled". Should availability stay manual, with the directory showing something other than filled/total? Or should it be derived from open spots?
 
 ## Log
 
+- **2026-12-11**: Will answered both questions from the UX audit. The holding-fee box starts unchecked; availability is fully automatic and per age group, with no manual "Closed". Both are recorded under *Notes from Will* for the next session.
 - **2026-12-10, UX audit**: Walked every role's main flows on the production build (demo mode) at 390 px and 1280 px in headless Chromium.
   - Wrote `docs/UX-AUDIT.md`: 13 findings ranked by how likely they are to stop someone, plus 15 screenshots in `docs/ux-audit/`.
   - Added `scripts/ux-walk.cjs` so later sessions can re-run the walk, its metrics and the throttled load timing.

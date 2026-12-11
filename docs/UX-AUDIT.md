@@ -136,7 +136,7 @@ window").
 - **The fee is the default.** In the accept dialog, the "keep my place at
   higher-ranked daycares" box starts *checked*, so the default button reads
   "Accept & pay $150 holding fee". The fee explanation is 12 px amber text.
-  (See *Questions for Will*.)
+  (Will decided 2026-12-11: start unchecked, so the fee is opt-in.)
 - **Released lists aren't named.** "Waitlists you ranked below this daycare
   are released automatically": name them ("You'll leave the Tundra Buds
   waitlist").
