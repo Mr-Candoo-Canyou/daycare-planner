@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* Docs mention class names in prose; keep them out of the production CSS. */
+@source not "../docs";
+
 @theme {
   --color-arctic-50: #f0f7f9;
   --color-arctic-100: #dcecf1;

@@ -45,29 +45,104 @@ Write instructions for the next session here. A session handles these first, the
 
 ## Up next
 
-- [ ] **UX audit.** Run the demo and walk each role's main flows (parent applying and responding to an offer; daycare admin working the waitlist; funder dashboard; IT admin) at phone and desktop widths. Take screenshots if a headless browser can be installed. Write `docs/UX-AUDIT.md` covering what feels clunky, confusing, slow or untrustworthy, ranked by how likely it is to stop someone using the app. Then reorder and rewrite the rest of this list so the most important fixes come first.
-- [ ] **Design foundations.** Turn `src/components/ui.tsx` into a small consistent kit: type scale, spacing, buttons with tap targets of at least 44 px, form fields with labels and errors, empty states, loading states and confirm dialogs. Apply it to `Layout.tsx`.
-- [ ] **Parent experience on a phone.** Make Directory → Apply → Family dashboard → offer response the smoothest path in the app.
-- [ ] Persona review #12: confirm before declining an offer, and say what declining does.
-- [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`.
+Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI work at both widths, run `scripts/ux-walk.cjs` (see the end of the audit) and compare against the audit's numbers.
+
+- [x] **UX audit.** Done 2026-12-10: see `docs/UX-AUDIT.md` and the screenshots in `docs/ux-audit/`.
+- [ ] **Design foundations + phone header** (UX-9, UX-4). Turn `src/components/ui.tsx` into a small consistent kit:
+  - a type scale with a 14 px floor for anything a user must read before acting
+  - controls at least 44 px tall on touch
+  - `Field` (label, hint, inline error)
+  - `ConfirmDialog` (states the consequence; the button uses a specific verb)
+  - `Toast`
+  - `Loading`, `ErrorState` (with retry) and `EmptyState`
+
+  Apply the kit to `Layout.tsx` only:
+  - a one-row phone header (logo + menu button), with the role's destinations in a menu sheet or bottom bar. The header is currently 168 px plus a 60 px banner.
+  - an account menu that stays on screen at 390 px. It's currently clipped off the left edge.
+  - a one-line, plain-language demo banner.
+
+  Pages get restyled in later tasks.
+- [ ] **Safe actions** (UX-2, persona review #12). Use the kit's `ConfirmDialog` and `Toast` for:
+  - declining an offer: say the spot goes to the next family and you stay on your other lists
+  - "Offer the spot": name the child, and disable the button while the request is in flight so a double-tap can't send two offers
+  - "share my contact info" with funders
+  - priority-rule changes (✕, ↑/↓, add template, add custom tier)
+  - funder broadcast: preview plus recipient count
+  - IT form-field delete
+
+  Replace every native `confirm()` (leave list, withdraw, stop fee). Show a success toast for each of these and for application submit. IT settings get an explicit Save instead of saving on each keystroke.
+- [ ] **Daycare waitlist on a phone** (UX-1, part of UX-8).
+  - Below `sm`, show one card per child with an action sheet, instead of the 7-column table. The table is currently 278 px wider than the screen and its actions can't be reached.
+  - Disable ↑/↓ at tier boundaries and say why, instead of silently ignoring the tap.
+  - Show the offer's expiry on "Offer out".
+- [ ] **Offer response** (UX-3).
+  - Show the deadline as weekday, date, time and days left (America/Iqaluit).
+  - Name the waitlists that accepting releases.
+  - Make each notification open what it's about. Drop vendor names and per-channel badges from parent-facing copy.
+  - After accepting, show next steps.
+  - Leave the holding-fee checkbox default alone until Will answers the question below.
+- [ ] **Apply flow** (UX-7).
+  - Keep the parent's intent through sign-in (return to `/apply`), and pre-add the daycare they came from.
+  - Inline field errors, with focus on the first one.
+  - A success toast, then scroll to the new child on My family.
+  - Ranking cards that show age groups served and availability.
+  - Let the parent pick an existing child instead of re-typing.
+- [ ] **My family clarity** (UX-10, UX-5).
+  - Lead each child's card with one plain sentence ("Maata is #2 at Aakuluk, your first choice").
+  - Replace the "children ahead / open spots" totals, which double-count and ignore age group.
+  - Move Leave and Withdraw into a per-child "Manage" menu.
+  - Move the outreach card to the bottom, styled as secondary.
+- [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (11 places). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
+- [ ] **Applicant view for daycares** (UX-8). A row detail showing date of birth, desired start date and the application's form answers, limited to what SPEC §4.3 allows for the daycare's own applicants. If any Supabase query or RLS changes, `npm run test:db` must pass.
 - [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and `00002_functions.sql`.
+- [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`. The apply page already promises "You can edit rankings".
 - [ ] Persona review #7: notifications for daycare admins (accepted, declined, expired, new application).
 - [ ] Persona review #8: flag waitlisted children who have aged out of what a daycare serves.
-- [ ] Persona review #9: band public waitlist sizes on the directory and detail pages.
-- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD.
+- [ ] Persona review #9: band public waitlist sizes on the directory and detail pages. Show open spots by age group on the detail page, with "Apply" near the top on phones (UX-5).
+- [ ] **Funder dashboard clarity** (UX-11).
+  - Add a headline count of unique children waiting.
+  - Add a "data as of" time.
+  - Say that per-daycare waitlist counts include children waiting at several daycares.
+  - Add recipient counts to the broadcast history.
+- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply.
 - [ ] Persona review #13, #14, #15: wait-time explainer, audit log filters and export, and a seeded admin account for each daycare.
+- [ ] **Copy pass** (UX-13).
+  - Remove SPEC section numbers and vendor names from user-facing text.
+  - Friendly dates ("Tue 15 Dec") instead of ISO.
+  - `tel:`/`mailto:` links on daycare pages.
+  - Per-route page titles.
+  - A proper not-found page.
 
 ## Later
 
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
-- Accessibility pass (keyboard, screen reader labels, contrast).
+- Accessibility pass (keyboard, screen reader labels, contrast). Also: modal semantics (`role="dialog"`, focus trap, Escape to close) and one `h1` per page.
+- Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
+- Real daycare photos in place of emoji (SPEC §4.1). This needs content from the daycares.
+- Check the phone flows on real iOS Safari and Android. The audit used headless Chromium only.
+- Route-level code splitting. One 115 KB chunk serves every role today; only worth doing if the §7.8 budget gets tight.
 - Replacing simulated pieces with real ones: server-side offer-expiry schedule, SMS/push/email delivery, holding-fee payments.
 - v2 operations modules (SPEC §7.7): enrolled-child management, attendance, staff scheduling, subsidy tracking.
 
 ## Questions for Will
 
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
+- **Holding-fee default (UX-3).** In the accept dialog, "keep my place at higher-ranked daycares" starts *checked*, so the default button is "Accept & pay $150 holding fee". Should it start unchecked, so the parent opts in to paying? Or stay checked, so families keep their preferred lists unless they opt out? My lean is unchecked, because money should be opt-in. But it affects fee income and daycares were consulted on the fee, so it's your call.
+- **"Waitlist only" vs open spots (UX-5).** Daycares set availability by hand, so the directory shows Aakuluk as "Waitlist only" next to "27 of 30 spots filled". Should availability stay manual, with the directory showing something other than filled/total? Or should it be derived from open spots?
 
 ## Log
 
+- **2026-12-10, UX audit**: Walked every role's main flows on the production build (demo mode) at 390 px and 1280 px in headless Chromium.
+  - Wrote `docs/UX-AUDIT.md`: 13 findings ranked by how likely they are to stop someone, plus 15 screenshots in `docs/ux-audit/`.
+  - Added `scripts/ux-walk.cjs` so later sessions can re-run the walk, its metrics and the throttled load timing.
+  - Added `@source not "../docs"` to `src/index.css`. Tailwind v4 was reading class-like words in the docs and shipping about 1.3 kB of unused CSS. Layout is unchanged on all 29 desktop screens.
+  - Biggest problems, all on phones and all in behaviour (desktop is mostly fine):
+    - 87 % of tap targets on phone screens are under 44 px.
+    - The daycare waitlist is 278 px wider than the screen, with its actions out of reach.
+    - The account menu is clipped off-screen.
+    - Consequential actions happen on one tap with no feedback. A double-tap on "Offer the spot" sends two offers.
+    - The offer response is under-explained.
+  - Rewrote *Up next* in that order. Folded persona review #12 into "Safe actions", and split "Parent experience on a phone" into Offer response, Apply flow and My family clarity.
+  - Not covered: Supabase mode, iOS Safari, screen readers.
+  - Next: **Design foundations + phone header**.
 - **2026-12-10**: Nightly sessions set up. The first session starts with the UX audit.
