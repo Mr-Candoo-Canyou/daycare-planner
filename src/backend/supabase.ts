@@ -20,7 +20,7 @@ import type {
   SessionGrant,
   SessionInfo,
 } from './types'
-import type { AgeGroup, FormSchema, NotificationRecord, Settings, Tier } from '../domain/types'
+import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, Tier } from '../domain/types'
 
 const GRANT_KEY = 'idn-active-grant'
 
@@ -158,22 +158,19 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
 
     // ----------------------------------------------------- directory
     async listDaycares(): Promise<DaycareCard[]> {
-      const [daycares, stats] = await Promise.all([
+      // Both RPCs are anon-callable definer functions (00007): statuses
+      // only, and the list size, never enrolment or open-spot counts.
+      const [daycares, availability, sizes] = await Promise.all([
         select<Record<string, unknown>[]>(sb.from('daycares').select('*')),
-        rpc<
-          {
-            daycare_id: string
-            enrolled: number
-            waitlist: number
-            enrolled_infant: number
-            enrolled_toddler: number
-            enrolled_preschool: number
-          }[]
-        >('directory_stats'),
+        rpc<{ daycare_id: string; infant: GroupStatus; toddler: GroupStatus; preschool: GroupStatus }[]>(
+          'directory_availability'
+        ),
+        rpc<{ daycare_id: string; waitlist: number }[]>('directory_waitlist_sizes'),
       ])
-      const byId = new Map(stats.map((s) => [s.daycare_id, s]))
+      const statusById = new Map(availability.map((a) => [a.daycare_id, a]))
+      const sizeById = new Map(sizes.map((s) => [s.daycare_id, Number(s.waitlist)]))
       return daycares.map((d) => {
-        const s = byId.get(d.id as string)
+        const a = statusById.get(d.id as string)
         return {
           id: d.id as string,
           name: d.name as string,
@@ -185,19 +182,17 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           fees: d.fees as string,
           languages: (d.languages as string[]) ?? [],
           photoEmoji: d.photo_emoji as string,
-          availability: d.availability as DaycareCard['availability'],
           capacity: {
             infant: d.capacity_infant as number,
             toddler: d.capacity_toddler as number,
             preschool: d.capacity_preschool as number,
           },
-          enrolledByGroup: {
-            infant: Number(s?.enrolled_infant ?? 0),
-            toddler: Number(s?.enrolled_toddler ?? 0),
-            preschool: Number(s?.enrolled_preschool ?? 0),
+          availability: {
+            infant: a?.infant ?? 'waitlist',
+            toddler: a?.toddler ?? 'waitlist',
+            preschool: a?.preschool ?? 'waitlist',
           },
-          enrolledTotal: Number(s?.enrolled ?? 0),
-          waitlistCount: Number(s?.waitlist ?? 0),
+          waitlistCount: sizeById.get(d.id as string) ?? 0,
         }
       })
     },

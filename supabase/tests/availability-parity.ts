@@ -1,0 +1,168 @@
+// Parity check: the SQL availability rules (00007, app.group_counts +
+// directory_availability) against the engine (groupCounts /
+// availabilityByGroup in src/domain/waitlist.ts). Both backends must agree
+// (NIGHTLY.md, Will's note of 2026-12-11).
+//
+// Loads the demo seed, then randomized data with birthdays clustered around
+// the 18- and 36-month boundaries, into PGlite with every migration applied,
+// and compares counts and statuses for every daycare and age group. Each run
+// uses a different database time zone: "today" must be Iqaluit's date in
+// both backends, never the server's.
+// Run: npm run test:parity
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { PGlite } from '@electric-sql/pglite'
+import { buildSeed } from '../../src/domain/seed'
+import { availabilityByGroup, groupCounts } from '../../src/domain/waitlist'
+import { AGE_GROUPS } from '../../src/domain/types'
+import type { DB, GroupStatus } from '../../src/domain/types'
+
+const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'supabase', 'migrations')
+const RANDOM_RUNS = 15
+// Far east and far west of Iqaluit, so the server's date differs from
+// Iqaluit's for part of every day.
+const SERVER_ZONES = ['UTC', 'Pacific/Kiritimati', 'Pacific/Pago_Pago', 'America/Iqaluit']
+
+// Deterministic UUIDs for the seed's readable IDs.
+const uuid = (s: string) => {
+  const h = createHash('sha1').update(s).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
+}
+const lit = (s: string | number) => (typeof s === 'number' ? String(s) : `'${s.replace(/'/g, "''")}'`)
+const row = (table: string, values: Record<string, string | number>) =>
+  `insert into public.${table} (${Object.keys(values).join(', ')}) values (${Object.values(values).map(lit).join(', ')});`
+
+async function freshDatabase(zone: string): Promise<PGlite> {
+  const pg = new PGlite()
+  await pg.exec(`set time zone '${zone}'`)
+  // Same Supabase stub as run-pg-tests.mjs.
+  await pg.exec(`
+    create role anon nologin; create role authenticated nologin; create role service_role nologin;
+    create schema auth;
+    create function auth.uid() returns uuid language sql stable as
+      $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+    grant usage on schema auth to anon, authenticated, service_role;
+    grant execute on function auth.uid() to anon, authenticated, service_role;`)
+  for (const f of readdirSync(MIGRATIONS).sort()) await pg.exec(readFileSync(join(MIGRATIONS, f), 'utf8'))
+  return pg
+}
+
+async function load(pg: PGlite, db: DB): Promise<void> {
+  const sql: string[] = []
+  for (const p of new Set(db.children.map((c) => c.parentUserId)))
+    sql.push(row('profiles', { id: uuid(p), name: p, email: 'parent@example.com' }))
+  for (const d of db.daycares)
+    sql.push(row('daycares', { id: uuid(d.id), name: d.name, capacity_infant: d.capacity.infant, capacity_toddler: d.capacity.toddler, capacity_preschool: d.capacity.preschool }))
+  for (const c of db.children)
+    sql.push(row('children', { id: uuid(c.id), parent_user_id: uuid(c.parentUserId), name: c.name, dob: c.dob, desired_start_date: c.desiredStartDate }))
+  for (const a of db.applications) sql.push(row('applications', { id: uuid(a.id), child_id: uuid(a.childId), status: a.status }))
+  for (const e of db.entries)
+    sql.push(row('waitlist_entries', { id: uuid(e.id), application_id: uuid(e.applicationId), child_id: uuid(e.childId), daycare_id: uuid(e.daycareId), rank: e.rank, status: e.status }))
+  for (const o of db.offers)
+    sql.push(row('offers', { id: uuid(o.id), waitlist_entry_id: uuid(o.waitlistEntryId), child_id: uuid(o.childId), daycare_id: uuid(o.daycareId), expires_at: o.expiresAt, status: o.status }))
+  for (const e of db.enrolments)
+    sql.push(row('enrolments', { id: uuid(e.id), child_id: uuid(e.childId), daycare_id: uuid(e.daycareId), status: e.status }))
+  await pg.exec(sql.join('\n'))
+}
+
+const seen: Record<GroupStatus, number> = { open: 0, waitlist: 0, not_offered: 0 }
+
+async function compare(pg: PGlite, db: DB, label: string): Promise<number> {
+  const now = new Date().toISOString()
+  const statuses = await pg.query<Record<string, string>>('select * from public.directory_availability()')
+  let mismatches = 0
+  for (const d of db.daycares) {
+    const engine = groupCounts(db, d.id, now)
+    const engineStatus = availabilityByGroup(db, d.id, now)
+    const sqlStatus = statuses.rows.find((r) => r.daycare_id === uuid(d.id))!
+    const sqlCounts = await pg.query<{ grp: string; capacity: number; open_spots: number; waiting: number }>(
+      `select * from app.group_counts(${lit(uuid(d.id))})`
+    )
+    for (const g of AGE_GROUPS) {
+      const c = sqlCounts.rows.find((r) => r.grp === g)!
+      const sqlView = { status: sqlStatus[g], capacity: c.capacity, openSpots: c.open_spots, waiting: c.waiting }
+      const engineView = { status: engineStatus[g], ...engine[g] }
+      seen[engineStatus[g]] += 1
+      if (JSON.stringify(sqlView) !== JSON.stringify(engineView)) {
+        mismatches += 1
+        console.log(`MISMATCH ${label} ${d.name} ${g}: sql ${JSON.stringify(sqlView)} engine ${JSON.stringify(engineView)}`)
+      }
+    }
+  }
+  return mismatches
+}
+
+// ------------------------------------------------------ random scenarios
+
+let state = 20261212
+const rnd = () => (state = (state * 1103515245 + 12345) % 2 ** 31) / 2 ** 31
+const pick = <T>(xs: T[]): T => xs[Math.floor(rnd() * xs.length)]
+const day = (d: Date) => d.toISOString().slice(0, 10)
+
+function randomDb(run: number): DB {
+  const today = new Date()
+  const id = (s: string) => `r${run}_${s}`
+  const db = { ...buildSeed(), children: [], applications: [], entries: [], daycares: [], offers: [], enrolments: [] } as DB
+  for (let i = 0; i < 4; i++) {
+    db.daycares.push({
+      ...buildSeed().daycares[0],
+      id: id(`d${i}`),
+      name: `Daycare ${i}`,
+      capacity: { infant: pick([0, 1, 2, 3]), toddler: pick([0, 1, 2, 3]), preschool: pick([0, 1, 2, 4]) },
+    })
+  }
+  const openEntries = new Set<string>()
+  for (let i = 0; i < 40; i++) {
+    const months = pick([5, 17, 18, 24, 35, 36, 50]) + pick([-1, 0, 0, 1])
+    const dob = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - months, 1 + Math.floor(rnd() * 28)))
+    const start = new Date(today.getTime() + pick([-200, -1, 0, 1, 15, 40, 120, 300]) * 86400000)
+    const childId = id(`c${i}`)
+    const appId = id(`a${i}`)
+    db.children.push({ id: childId, parentUserId: id('parent'), name: childId, dob: day(dob), desiredStartDate: day(start), criteria: {}, formData: {}, formSchemaVersion: 1 })
+    db.applications.push({ id: appId, childId, submittedAt: today.toISOString(), status: 'pending', rankedDaycareIds: [] })
+    db.daycares
+      .filter(() => rnd() < 0.5)
+      .forEach((d, k) => {
+        const entryId = id(`e${i}_${k}`)
+        db.entries.push({ id: entryId, applicationId: appId, childId, daycareId: d.id, rank: k + 1, dateAdded: today.toISOString(), status: pick(['active', 'active', 'active', 'released', 'ineligible']), notes: [] })
+        if (rnd() < 0.25) {
+          const status = pick(['open', 'open', 'declined', 'expired'] as const)
+          if (status === 'open' && openEntries.has(entryId)) return
+          if (status === 'open') openEntries.add(entryId)
+          db.offers.push({ id: id(`o${i}_${k}`), waitlistEntryId: entryId, childId, daycareId: d.id, createdAt: today.toISOString(), expiresAt: new Date(today.getTime() + 5 * 86400000).toISOString(), status })
+        }
+      })
+    // Sometimes enrolled where the child is also listed (retained lists).
+    if (rnd() < 0.4)
+      db.enrolments.push({ id: id(`en${i}`), childId, daycareId: pick(db.daycares).id, startDate: today.toISOString(), status: pick(['active', 'active', 'ended']) })
+  }
+  return db
+}
+
+// ------------------------------------------------------------------ run
+
+let mismatches = 0
+let compared = 0
+const seedDb = buildSeed()
+{
+  const pg = await freshDatabase('UTC')
+  await load(pg, seedDb)
+  mismatches += await compare(pg, seedDb, 'demo seed')
+  compared += seedDb.daycares.length * AGE_GROUPS.length
+  await pg.close()
+}
+for (let run = 0; run < RANDOM_RUNS; run++) {
+  const zone = SERVER_ZONES[run % SERVER_ZONES.length]
+  const pg = await freshDatabase(zone)
+  const db = randomDb(run)
+  await load(pg, db)
+  mismatches += await compare(pg, db, `random #${run} (server time zone ${zone})`)
+  compared += db.daycares.length * AGE_GROUPS.length
+  await pg.close()
+}
+console.log(`${compared} age-group statuses compared (${JSON.stringify(seen)}): ${mismatches} mismatches`)
+const allStatusesCovered = Object.values(seen).every((n) => n > 0)
+if (!allStatusesCovered) console.log('FAIL: the scenarios did not exercise every status')
+process.exit(mismatches === 0 && allStatusesCovered ? 0 : 1)

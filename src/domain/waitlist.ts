@@ -3,12 +3,14 @@
 // inter-daycare rules (cascade on acceptance, holding fees, concurrent
 // offers) live in one tested place, independent of the storage backend.
 
+import { AGE_GROUPS } from './types'
 import type {
   AgeGroup,
   Channel,
   Child,
   DB,
   Daycare,
+  GroupStatus,
   Offer,
   Tier,
   User,
@@ -24,15 +26,43 @@ export function newId(prefix: string): string {
 const DAY_MS = 24 * 60 * 60 * 1000
 
 // Age group is derived, never stored (§4.2.7): infant < 18 months,
-// toddler 18–35 months, preschool 36+ months.
+// toddler 18–35 months, preschool 36+ months. Whole months are counted the
+// way PostgreSQL's age() counts them (a month isn't complete until the
+// day-of-month is reached), in UTC, so app.age_group() in SQL agrees.
 export function ageGroupFor(dobIso: string, atIso: string): AgeGroup {
   const dob = new Date(dobIso)
   const at = new Date(atIso)
-  const months =
-    (at.getFullYear() - dob.getFullYear()) * 12 + (at.getMonth() - dob.getMonth())
+  let months =
+    (at.getUTCFullYear() - dob.getUTCFullYear()) * 12 + (at.getUTCMonth() - dob.getUTCMonth())
+  if (at.getUTCDate() < dob.getUTCDate()) months -= 1
   if (months < 18) return 'infant'
   if (months < 36) return 'toddler'
   return 'preschool'
+}
+
+// The platform's "today" is the date in Iqaluit (SPEC §4.2.3 runs the
+// clock in America/Iqaluit), whatever the device's or server's time zone.
+// SQL twin: app.today().
+const iqaluitDay = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Iqaluit',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+export function iqaluitDate(nowIso: string): string {
+  const parts = Object.fromEntries(iqaluitDay.formatToParts(new Date(nowIso)).map((p) => [p.type, p.value]))
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+
+// The age group a child needs a spot in (§4.2.7): their age group on their
+// desired start date, or today once that date has passed. Used for every
+// child in the availability counts (enrolled, offered and waiting) so a
+// spot offered in one group is the spot the child fills on acceptance.
+// SQL twin: app.age_group_needed().
+export function ageGroupNeeded(child: Pick<Child, 'dob' | 'desiredStartDate'>, nowIso: string): AgeGroup {
+  const today = iqaluitDate(nowIso)
+  const at = child.desiredStartDate && child.desiredStartDate > today ? child.desiredStartDate : today
+  return ageGroupFor(child.dob, at)
 }
 
 export function childById(db: DB, childId: string): Child {
@@ -113,6 +143,66 @@ export function openSpots(db: DB, daycareId: string, nowIso?: string): number {
     (o) => o.daycareId === daycareId && o.status === 'open'
   ).length
   return Math.max(0, cap - enrolledCount(db, daycareId, undefined, nowIso) - pendingOffers)
+}
+
+// ------------------------------------------------- availability by group
+
+// Availability is derived, never set (Will, 2026-12-11; SPEC §4.1): every
+// daycare always accepts applications, and each age group's status follows
+// its open spots. SQL twin: app.group_counts() + app.group_status() in
+// 00007_automatic_availability.sql — keep the two in step.
+
+export interface GroupCounts {
+  capacity: number
+  // capacity − children enrolled in the group − open offers to children in it
+  openSpots: number
+  // active entries for children in the group, minus those already holding an
+  // open offer here or enrolled here (the same children nextEligible skips)
+  waiting: number
+}
+
+export function groupCounts(db: DB, daycareId: string, nowIso: string): Record<AgeGroup, GroupCounts> {
+  const d = daycareById(db, daycareId)
+  const groupOf = (childId: string) => ageGroupNeeded(childById(db, childId), nowIso)
+  const out = {} as Record<AgeGroup, GroupCounts>
+  for (const g of AGE_GROUPS) out[g] = { capacity: d.capacity[g], openSpots: 0, waiting: 0 }
+
+  const taken: Record<AgeGroup, number> = { infant: 0, toddler: 0, preschool: 0 }
+  for (const e of db.enrolments) {
+    if (e.daycareId === daycareId && e.status === 'active') taken[groupOf(e.childId)] += 1
+  }
+  for (const o of db.offers) {
+    if (o.daycareId === daycareId && o.status === 'open') taken[groupOf(o.childId)] += 1
+  }
+  for (const e of db.entries) {
+    if (e.daycareId !== daycareId || e.status !== 'active') continue
+    if (db.offers.some((o) => o.waitlistEntryId === e.id && o.status === 'open')) continue
+    if (activeEnrolment(db, e.childId)?.daycareId === daycareId) continue
+    out[groupOf(e.childId)].waiting += 1
+  }
+  for (const g of AGE_GROUPS) out[g].openSpots = Math.max(0, out[g].capacity - taken[g])
+  return out
+}
+
+// Open spots per age group — shared with age-group-aware offers (persona
+// review #5).
+export function openSpotsByGroup(db: DB, daycareId: string, nowIso: string): Record<AgeGroup, number> {
+  const c = groupCounts(db, daycareId, nowIso)
+  return { infant: c.infant.openSpots, toddler: c.toddler.openSpots, preschool: c.preschool.openSpots }
+}
+
+// "open" only when a new family could actually get a spot: more open spots
+// than children already waiting for that group.
+export function groupStatus(c: GroupCounts): GroupStatus {
+  if (c.capacity === 0) return 'not_offered'
+  if (c.openSpots > c.waiting) return 'open'
+  return 'waitlist'
+}
+
+// What the public sees: a status per age group, never the counts behind it.
+export function availabilityByGroup(db: DB, daycareId: string, nowIso: string): Record<AgeGroup, GroupStatus> {
+  const c = groupCounts(db, daycareId, nowIso)
+  return { infant: groupStatus(c.infant), toddler: groupStatus(c.toddler), preschool: groupStatus(c.preschool) }
 }
 
 // Next eligible child for an offer: first active entry without an open offer

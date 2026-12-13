@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../../backend'
 import type { FormField } from '../../domain/types'
 import { Badge, Button, Card, SectionTitle } from '../../components/ui'
+import { AvailabilityStrip } from '../../components/Availability'
 
 // Unified application (SPEC §4.2.1). The form renders dynamically from the
 // IT-Administrator-managed schema; system fields map onto the child record,
@@ -20,8 +21,8 @@ export function ApplyPage() {
   const schema = schemaQ.data
   const daycares = daycaresQ.data ?? []
   if (!schema) return null
-  const openDaycares = daycares.filter((d) => d.availability !== 'closed')
-  const available = openDaycares.filter((d) => !ranked.includes(d.id))
+  // Every daycare accepts applications; full ones take them onto the waitlist.
+  const available = daycares.filter((d) => !ranked.includes(d.id))
 
   const setValue = (id: string, v: string | boolean) => setValues((x) => ({ ...x, [id]: v }))
 
@@ -136,23 +137,28 @@ export function ApplyPage() {
           {ranked.map((id, i) => {
             const d = daycares.find((x) => x.id === id)!
             return (
-              <li key={id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2">
-                <div className="flex items-center gap-2">
-                  <Badge tone="arctic">#{i + 1}</Badge>
-                  <span className="text-sm font-medium">
-                    {d.photoEmoji} {d.name}
-                  </span>
+              <li key={id} className="rounded-lg border border-slate-200 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Badge tone="arctic">#{i + 1}</Badge>
+                    <span className="text-sm font-medium">
+                      {d.photoEmoji} {d.name}
+                    </span>
+                  </div>
+                  <div className="flex gap-1">
+                    <Button variant="secondary" onClick={() => move(id, -1)} disabled={i === 0}>
+                      ↑
+                    </Button>
+                    <Button variant="secondary" onClick={() => move(id, 1)} disabled={i === ranked.length - 1}>
+                      ↓
+                    </Button>
+                    <Button variant="danger" onClick={() => setRanked((r) => r.filter((x) => x !== id))}>
+                      ✕
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex gap-1">
-                  <Button variant="secondary" onClick={() => move(id, -1)} disabled={i === 0}>
-                    ↑
-                  </Button>
-                  <Button variant="secondary" onClick={() => move(id, 1)} disabled={i === ranked.length - 1}>
-                    ↓
-                  </Button>
-                  <Button variant="danger" onClick={() => setRanked((r) => r.filter((x) => x !== id))}>
-                    ✕
-                  </Button>
+                <div className="mt-2">
+                  <AvailabilityStrip availability={d.availability} />
                 </div>
               </li>
             )

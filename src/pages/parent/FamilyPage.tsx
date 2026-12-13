@@ -13,7 +13,9 @@ function fmtDate(iso: string): string {
 function OfferModal({ offer, child, onClose }: { offer: OfferView; child: FamilyChild; onClose: () => void }) {
   const { t } = useTranslation()
   const settings = useQuery(() => backend.getSettings())
-  const [retained, setRetained] = useState<string[]>(offer.higherRanked.map((e) => e.entryId))
+  // Opt-in (Will, 2026-12-11): no higher-ranked list is kept, and no holding
+  // fee is charged, unless the parent ticks one.
+  const [retained, setRetained] = useState<string[]>([])
   const fee = settings.data?.holdingFeeAnnual ?? 0
 
   const accept = async () => {

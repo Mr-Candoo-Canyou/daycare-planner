@@ -41,7 +41,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            21 tests: migrations + RLS + cascade against real Postgres
+  tests/            29 tests: migrations + RLS + cascade + availability against real Postgres
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)
   BACKEND.md        Domain-function → RPC mapping and adapter swap plan
@@ -74,4 +74,4 @@ The app is an installable PWA (manifest + app-shell service worker). Offline que
 
 ## Tests
 
-`npm test` runs 20 unit tests over the engine — tier ordering, manual reordering boundaries, offer expiry, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
+`npm test` runs 27 unit tests over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.

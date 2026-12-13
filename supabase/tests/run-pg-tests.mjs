@@ -92,10 +92,10 @@ await pg.exec(`
     ('${U.meeka}', 'Meeka Arnaquq', 'meeka@gov.example', null),
     ('${U.will}', 'Will Thomas', 'will@example.com', null);
 
-  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool, availability) values
-    ('10000000-0000-4000-8000-000000000001', 'Aakuluk Daycare', 6, 10, 14, 'waitlist_only'),
-    ('10000000-0000-4000-8000-000000000002', 'Tundra Buds', 4, 8, 12, 'open'),
-    ('10000000-0000-4000-8000-000000000003', 'Nanuq Playhouse', 2, 6, 8, 'closed');
+  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values
+    ('10000000-0000-4000-8000-000000000001', 'Aakuluk Daycare', 6, 10, 14),
+    ('10000000-0000-4000-8000-000000000002', 'Tundra Buds', 4, 8, 12),
+    ('10000000-0000-4000-8000-000000000003', 'Nanuq Playhouse', 2, 6, 8);
 
   insert into public.daycare_tiers (daycare_id, kind, label, sort_order) values
     ('10000000-0000-4000-8000-000000000001', 'sibling', 'Siblings', 0),
@@ -127,13 +127,6 @@ await test('parent submits ranked application via RPC', async () => {
   const entries = await as(U.leah, 'select count(*)::int n from waitlist_entries')
   assert(entries.rows[0].n === 2, 'expected 2 entries visible to parent')
 })
-
-await test('closed daycares reject applications', () =>
-  expectError(
-    as(U.marc, `select public.submit_application('Sophie', '2024-01-01', '2026-09-01',
-      '{}', '{}', array['${NANUQ}']::uuid[])`),
-    'closed'
-  ))
 
 await test('second parent applies; sees only own children (RLS)', async () => {
   const r = await as(U.marc, `select public.submit_application(
@@ -323,17 +316,6 @@ await test('set_entry_flag works for staff, rejected for parents', async () => {
   await expectError(as(U.marc, `select public.set_entry_flag('${entry.rows[0].id}', false)`), 'not your daycare')
 })
 
-await test('anon can read directory stats but no underlying rows', async () => {
-  await pg.exec(`set role anon; select set_config('test.uid','',false);`)
-  const stats = await pg.query('select * from public.directory_stats()')
-  const enr = await pg.query('select count(*)::int n from enrolments')
-  await pg.exec('reset role')
-  assert(stats.rows.length === 3, 'stats for all daycares')
-  const total = stats.rows.reduce((s, r) => s + Number(r.enrolled), 0)
-  assert(total >= 1, 'enrolled counts flow through')
-  assert(enr.rows[0].n === 0, 'anon sees zero enrolment rows directly')
-})
-
 await test('set_daycare_tiers replaces atomically, admin-only', async () => {
   await expectError(
     as(U.josh, `select public.set_daycare_tiers('${AAKULUK}', '[]'::jsonb)`),
@@ -347,6 +329,122 @@ await test('set_daycare_tiers replaces atomically, admin-only', async () => {
     as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', '[]'::jsonb)`),
     'at least one tier'
   )
+})
+
+// --- derived availability per age group (00007) -----------------------------
+// A fresh daycare so earlier tests' rows don't blur the arithmetic:
+// no infant room, 2 toddler spots, 1 preschool spot.
+const QILAK = '10000000-0000-4000-8000-000000000004'
+const ANA = '00000000-0000-4000-8000-000000000007' // parent
+await pg.exec(`
+  insert into public.profiles (id, name, email) values ('${ANA}', 'Ana Kilabuk', 'ana@example.com');
+  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool)
+    values ('${QILAK}', 'Qilak Test Centre', 0, 2, 1);
+  insert into public.daycare_tiers (daycare_id, kind, label, sort_order)
+    values ('${QILAK}', 'general', 'General', 0);
+  insert into public.role_grants (user_id, role, daycare_id)
+    values ('${U.will}', 'daycare_admin', '${QILAK}');
+`)
+// Ages relative to today in Iqaluit; desired starts in the past unless a test says otherwise.
+const TODDLER_DOB = `(app.today() - interval '24 months')::date`
+const PRESCHOOL_DOB = `(app.today() - interval '48 months')::date`
+const PAST_START = `(app.today() - 30)::date`
+
+async function qilakStatus() {
+  const r = await pg.query(`select infant, toddler, preschool from public.directory_availability() where daycare_id = '${QILAK}'`)
+  return r.rows[0]
+}
+async function applyToQilak(name, dobSql) {
+  const r = await as(ANA, `select public.submit_application(
+    '${name}', ${dobSql}, ${PAST_START}, '{}', '{}', array['${QILAK}']::uuid[]) as id`)
+  return r.rows[0].id
+}
+
+await test('the stored availability column and the closed check are gone', async () => {
+  const col = await pg.query(`select count(*)::int n from information_schema.columns
+    where table_schema = 'public' and table_name = 'daycares' and column_name = 'availability'`)
+  assert(col.rows[0].n === 0, 'daycares.availability must be dropped')
+  const fn = await pg.query(`select prosrc from pg_proc where proname = 'submit_application'`)
+  assert(!/closed/i.test(fn.rows[0].prosrc), 'submit_application must not check a closed state')
+})
+
+await test('age group needed follows the desired start date (§4.2.7)', async () => {
+  // 14 months old today (infant), 20 months on a start date 6 months out (toddler).
+  const r = await pg.query(`select
+    app.age_group((app.today() - interval '14 months')::date, app.today()) as today,
+    app.age_group_needed((app.today() - interval '14 months')::date, (app.today() + interval '6 months')::date) as at_start,
+    app.age_group_needed((app.today() - interval '14 months')::date, ${PAST_START}) as started`)
+  const a = r.rows[0]
+  assert(a.today === 'infant' && a.at_start === 'toddler' && a.started === 'infant', JSON.stringify(a))
+})
+
+await test('status rules: not offered, open, then waitlist once spots are spoken for', async () => {
+  let s = await qilakStatus()
+  assert(s.infant === 'not_offered', `capacity 0 → not_offered, got ${s.infant}`)
+  assert(s.toddler === 'open' && s.preschool === 'open', `empty groups are open: ${JSON.stringify(s)}`)
+
+  // Fill the one preschool spot with an enrolled child.
+  await pg.exec(`
+    insert into public.children (id, parent_user_id, name, dob, desired_start_date)
+      values ('20000000-0000-4000-8000-000000000001', '${ANA}', 'Enrolled Preschooler', ${PRESCHOOL_DOB}, ${PAST_START});
+    insert into public.enrolments (child_id, daycare_id)
+      values ('20000000-0000-4000-8000-000000000001', '${QILAK}');`)
+  s = await qilakStatus()
+  assert(s.preschool === 'waitlist', `full group → waitlist, got ${s.preschool}`)
+  assert(s.toddler === 'open', 'other groups unaffected')
+
+  // One toddler waiting, two spots: a new family could still get one.
+  const app1 = await applyToQilak('Toddler One', TODDLER_DOB)
+  s = await qilakStatus()
+  assert(s.toddler === 'open', `2 spots > 1 waiting → open, got ${s.toddler}`)
+
+  // Offer that toddler a spot: 1 spot left, nobody else waiting. The offered
+  // child counts against the spots, not also as waiting.
+  const entry = await as(ANA, `select id from waitlist_entries where application_id = '${app1}'`)
+  await as(U.will, `select public.make_offer('${entry.rows[0].id}')`)
+  s = await qilakStatus()
+  assert(s.toddler === 'open', `1 spot > 0 waiting → open, got ${s.toddler}`)
+
+  // A second toddler waits for the last spot: no room for a new family.
+  await applyToQilak('Toddler Two', TODDLER_DOB)
+  s = await qilakStatus()
+  assert(s.toddler === 'waitlist', `1 spot, 1 waiting → waitlist, got ${s.toddler}`)
+})
+
+await test('a full daycare still accepts applications (onto its waitlist)', async () => {
+  const s = await qilakStatus()
+  assert(s.preschool === 'waitlist', 'precondition: preschool is full')
+  const id = await applyToQilak('Late Preschooler', PRESCHOOL_DOB)
+  const e = await as(ANA, `select status from waitlist_entries where application_id = '${id}'`)
+  assert(e.rows[0].status === 'active', 'entry created on the waitlist')
+})
+
+await test('anon reads statuses only, and no child, entry, offer or enrolment rows', async () => {
+  await pg.exec(`set role anon; select set_config('test.uid','',false);`)
+  try {
+    const avail = await pg.query('select * from public.directory_availability()')
+    const sizes = await pg.query('select * from public.directory_waitlist_sizes()')
+    const rows = {}
+    for (const t of ['children', 'applications', 'waitlist_entries', 'offers', 'enrolments']) {
+      rows[t] = (await pg.query(`select count(*)::int n from ${t}`)).rows[0].n
+    }
+    assert(avail.rows.length === 4 && sizes.rows.length === 4, 'one row per daycare')
+    const cols = avail.fields.map((f) => f.name).sort().join(',')
+    assert(cols === 'daycare_id,infant,preschool,toddler', `statuses only, got columns ${cols}`)
+    const allowed = new Set(['open', 'waitlist', 'not_offered'])
+    for (const r of avail.rows) {
+      for (const g of ['infant', 'toddler', 'preschool']) assert(allowed.has(r[g]), `bad status ${r[g]}`)
+    }
+    const nanuq = avail.rows.find((r) => r.daycare_id === NANUQ)
+    assert(nanuq.infant === 'open', 'an empty licensed group is open')
+    for (const [t, n] of Object.entries(rows)) assert(n === 0, `anon must see zero ${t} rows, saw ${n}`)
+    await expectError(pg.query(`select * from app.group_counts('${QILAK}')`), 'permission denied')
+    await expectError(pg.query('select * from public.directory_stats()'), 'does not exist')
+  } finally {
+    await pg.exec('reset role')
+  }
+  // Signed-in users can't reach the exact counts either.
+  await expectError(as(ANA, `select * from app.group_counts('${QILAK}')`), 'permission denied')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

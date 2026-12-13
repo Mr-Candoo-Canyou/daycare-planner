@@ -12,16 +12,7 @@ Working interpretation (edit if it's wrong): the people this is for should be ab
 
 Write instructions for the next session here. A session handles these first, then deletes the ones it has finished.
 
-- **Holding-fee checkbox starts unchecked** (decided 2026-12-11, UX-3). In the accept dialog (`OfferModal` in `src/pages/parent/FamilyPage.tsx`), start with no higher-ranked waitlists retained. The default button is then "Accept spot", and a parent pays the holding fee only if they tick a list to keep. Small: do it in the same session as the next note.
-- **Availability follows open spots, per age group, fully automatically** (decided 2026-12-11, UX-5).
-  - **No manual setting at all,** including "Closed to applications". Every daycare always accepts applications; a full daycare takes them onto its waitlist. Remove the stored `availability` field and the `closed` check in `submit_application` (`00002_functions.sql`) using a new migration, not by editing old ones.
-  - **Per age group** (infant, toddler, preschool): open spots = that group's capacity − children enrolled in that group − open offers to children in that group. Derive each child's group as in SPEC §4.2.7.
-  - **Status per group:** "Open" when open spots exceed the children actively waiting in that group, so a new family could actually get a spot. "Waitlist" otherwise. "Not offered" when the group's capacity is 0.
-  - **Where it shows:** on the directory cards and the daycare page, replacing the single badge and "N of M spots filled"; also on the apply page's ranking cards. Show status only to the public, not exact counts.
-  - **Both backends:** `waitlist.ts` + the local adapter, and SQL. Anonymous visitors can't read child rows, so the SQL side needs a function that returns statuses only. `npm run test:db` must pass; add a test for the status rules and one proving anon still reads no child rows.
-  - Share the per-group open-spots helper with persona review #5 (age-group aware offers).
-  - Update SPEC §4.1's "Current availability status" line to match: this is Will's decision.
-  - Probably too big for one session. If you split it, keep `main` consistent: both backends must agree after every commit.
+(None right now.)
 
 ## How each session works
 
@@ -32,6 +23,7 @@ Write instructions for the next session here. A session handles these first, the
 5. Check the work before committing:
    - `npm ci`, `npm test`, `npm run build`
    - `npm run test:db` if anything under `supabase/` changed
+   - `npm run test:parity` if availability or age-group logic changed in either backend (it checks the engine and SQL give identical results)
    - For UI changes, look at the affected screens at phone width (390 px) and desktop width (1280 px) in a headless browser if one can be installed. If not, say so in the log.
 6. If every check passes, commit to `main` with a clear message and push.
 7. If a check fails and you can't fix it in this session, leave `main` alone. Push the work to a branch named `claude/nightly-YYYY-MM-DD` and explain in the log what's broken.
@@ -93,20 +85,20 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Keep the parent's intent through sign-in (return to `/apply`), and pre-add the daycare they came from.
   - Inline field errors, with focus on the first one.
   - A success toast, then scroll to the new child on My family.
-  - Ranking cards that show age groups served and availability.
+  - Ranking cards already show availability per age group (2026-12-12). Once date of birth and start date are filled in, highlight the group this child needs (`ageGroupNeeded()`).
   - Let the parent pick an existing child instead of re-typing.
 - [ ] **My family clarity** (UX-10, UX-5).
   - Lead each child's card with one plain sentence ("Maata is #2 at Aakuluk, your first choice").
-  - Replace the "children ahead / open spots" totals, which double-count and ignore age group.
+  - Replace the "children ahead / open spots" totals, which double-count and ignore age group. `application_positions()` still returns a whole-daycare open-spot total; the per-group counts now exist (`groupCounts()` / `app.group_counts()`).
   - Move Leave and Withdraw into a per-child "Manage" menu.
   - Move the outreach card to the bottom, styled as secondary.
 - [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (11 places). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
 - [ ] **Applicant view for daycares** (UX-8). A row detail showing date of birth, desired start date and the application's form answers, limited to what SPEC §4.3 allows for the daycare's own applicants. If any Supabase query or RLS changes, `npm run test:db` must pass.
-- [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and `00002_functions.sql`.
+- [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and SQL. Use the shared per-group helpers from 2026-12-12: `openSpotsByGroup()` / `groupCounts()` and `app.group_counts()` (internal; call it only from role-checked functions). Run `npm run test:parity`.
 - [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`. The apply page already promises "You can edit rankings".
 - [ ] Persona review #7: notifications for daycare admins (accepted, declined, expired, new application).
 - [ ] Persona review #8: flag waitlisted children who have aged out of what a daycare serves.
-- [ ] Persona review #9: band public waitlist sizes on the directory and detail pages, and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is covered by Will's note above.
+- [ ] Persona review #9: band public waitlist sizes on the directory and detail pages (the SQL side is `directory_waitlist_sizes()`), and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is done (2026-12-12).
 - [ ] **Funder dashboard clarity** (UX-11).
   - Add a headline count of unique children waiting.
   - Add a "data as of" time.
@@ -124,6 +116,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 ## Later
 
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
+- Daycare waitlist rows and the funder's waitlist-by-age-group still take "today" from the server in SQL (`current_date`) and from UTC in the engine, so the two can disagree for a few hours on a child's month-birthday. Switch both to `app.today()` / `iqaluitDate()`, as availability does.
 - Accessibility pass (keyboard, screen reader labels, contrast). Also: modal semantics (`role="dialog"`, focus trap, Escape to close) and one `h1` per page.
 - Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
 - Real daycare photos in place of emoji (SPEC §4.1). This needs content from the daycares.
@@ -138,6 +131,21 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-12, Will's notes: opt-in holding fee + automatic availability.** Did both notes in one session.
+  - The accept dialog now starts with no lists kept. The default button is "Accept spot"; the fee applies only if the parent ticks a list.
+  - Availability is derived per age group in both backends. The stored `availability` field and "Closed to applications" are gone (new migration `00007`). Directory cards, the daycare page and the apply page's ranking cards show Open / Waitlist / Not offered per group. The public sees statuses only. SPEC §4.1 and §6 updated to match.
+  - How I read the note:
+    - A child's group is their age group on their desired start date, or today once that's passed (SPEC §4.2.7). This applies to enrolled, offered and waiting children alike, so an accepted offer fills the same group it held.
+    - "Waiting" leaves out children who already hold an open offer from that daycare, because they're counted against the spots. So 2 spots with 1 offer out and nobody else waiting reads Open: a new family could get the other spot.
+  - Privacy: `directory_stats()` gave anonymous visitors exact enrolment counts per group, and with public capacity that meant exact open spots. It's replaced by `directory_availability()` (statuses only) and `directory_waitlist_sizes()`. The counts function `app.group_counts()` is revoked from every client role. A new test proves anon reads statuses only and no child, application, entry, offer or enrolment rows.
+  - Fixed two places where the backends disagreed:
+    - The engine counted months without the day-of-month, and in local time, unlike SQL's `age()`.
+    - "Today" was UTC in the engine but the server's time zone in SQL.
+    - Both now use the date in Iqaluit (`iqaluitDate()` / `app.today()`).
+  - Added `npm run test:parity`. It loads the demo seed and randomized data, with birthdays near the age boundaries, into the real migrations and checks that both backends give identical counts and statuses. Result: 192 group statuses, 4 server time zones, 0 mismatches. It caught the "today" bug; mutating either fix makes it fail.
+  - Demo seed: Tundra Buds preschool now has open spots and Nanuq has no infant room, so all three statuses show.
+  - Checks: `npm ci`, 28 unit tests, 29 DB tests, parity, build. Checked directory, daycare page, apply ranking and the accept dialog at 390 px and 1280 px in headless Chromium: no horizontal overflow on those screens, no console errors. Status text wraps instead of truncating, so longer translations will fit.
+  - Next: **Design foundations + phone header**.
 - **2026-12-11**: Will answered both questions from the UX audit. The holding-fee box starts unchecked; availability is fully automatic and per age group, with no manual "Closed". Both are recorded under *Notes from Will* for the next session.
 - **2026-12-10, UX audit**: Walked every role's main flows on the production build (demo mode) at 390 px and 1280 px in headless Chromium.
   - Wrote `docs/UX-AUDIT.md`: 13 findings ranked by how likely they are to stop someone, plus 15 screenshots in `docs/ux-audit/`.

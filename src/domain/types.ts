@@ -85,10 +85,13 @@ export interface Daycare {
   subsidyAccepted: boolean
   languages: string[]
   photoEmoji: string
-  capacity: Record<AgeGroup, number>
-  availability: 'open' | 'waitlist_only' | 'closed'
+  capacity: Record<AgeGroup, number> // 0 = age group not offered
   tiers: Tier[] // ordered; a 'general' tier catches everyone
 }
+
+// Per-age-group availability, always derived from open spots and the
+// waitlist (never set by hand). See groupStatus() in waitlist.ts.
+export type GroupStatus = 'open' | 'waitlist' | 'not_offered'
 
 export type OfferStatus = 'open' | 'accepted' | 'declined' | 'expired' | 'superseded'
 

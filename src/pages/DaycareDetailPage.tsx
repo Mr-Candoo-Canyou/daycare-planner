@@ -1,9 +1,9 @@
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
-import type { AgeGroup } from '../domain/types'
+import { AGE_GROUPS } from '../domain/types'
 import { Badge, Button, Card, SectionTitle } from '../components/ui'
-import { availabilityBadge } from './DirectoryPage'
+import { StatusDot, groupNameWithAges, statusLabel, statusMeaning } from '../components/Availability'
 import { useSession } from '../auth'
 
 export function DaycareDetailPage() {
@@ -15,27 +15,18 @@ export function DaycareDetailPage() {
   const daycare = (daycares.data ?? []).find((d) => d.id === id)
   if (!daycare) return <div>{t('daycare.notFound', 'Daycare not found.')}</div>
 
-  const groups: { key: AgeGroup; label: string }[] = [
-    { key: 'infant', label: t('ageGroup.infant', 'Infant (0–17 months)') },
-    { key: 'toddler', label: t('ageGroup.toddler', 'Toddler (18–35 months)') },
-    { key: 'preschool', label: t('ageGroup.preschool', 'Preschool (3–5 years)') },
-  ]
-
   return (
     <div className="mx-auto max-w-3xl">
       <Link to="/" className="text-sm text-arctic-600 hover:underline">
         ← {t('daycare.backToDirectory', 'Back to directory')}
       </Link>
       <Card className="mt-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-4">
-            <span className="text-5xl">{daycare.photoEmoji}</span>
-            <div>
-              <h1 className="text-xl font-bold text-arctic-800">{daycare.name}</h1>
-              <div className="text-sm text-slate-500">{daycare.address}</div>
-            </div>
+        <div className="flex items-center gap-4">
+          <span className="text-5xl">{daycare.photoEmoji}</span>
+          <div>
+            <h1 className="text-xl font-bold text-arctic-800">{daycare.name}</h1>
+            <div className="text-sm text-slate-500">{daycare.address}</div>
           </div>
-          {availabilityBadge(t, daycare)}
         </div>
         <p className="mt-4 text-sm text-slate-700">{daycare.description}</p>
         <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
@@ -67,31 +58,47 @@ export function DaycareDetailPage() {
       </Card>
 
       <div className="mt-4">
-        <SectionTitle>{t('daycare.capacityTitle', 'Licensed capacity')}</SectionTitle>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {groups.map((g) => (
-            <Card key={g.key}>
-              <div className="text-sm font-medium text-slate-600">{g.label}</div>
-              <div className="mt-1 text-2xl font-bold text-arctic-800">
-                {daycare.enrolledByGroup[g.key]} / {daycare.capacity[g.key]}
-              </div>
-              <div className="text-xs text-slate-400">{t('daycare.spotsFilled', 'spots filled')}</div>
-            </Card>
-          ))}
-        </div>
+        <SectionTitle>{t('daycare.availabilityTitle', 'Availability by age group')}</SectionTitle>
+        <Card>
+          <ul className="divide-y divide-slate-100">
+            {AGE_GROUPS.map((g) => (
+              <li key={g} className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
+                <div>
+                  <div className="font-medium text-slate-800">{groupNameWithAges(t, g)}</div>
+                  {daycare.capacity[g] > 0 && (
+                    <div className="text-sm text-slate-500">
+                      {t('daycare.licensedFor', 'Licensed for {{count}} children', { count: daycare.capacity[g] })}
+                    </div>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2 font-semibold text-arctic-800">
+                  <StatusDot status={daycare.availability[g]} />
+                  {statusLabel(t, daycare.availability[g])}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {/* Explain each status shown here once, in a fixed order. */}
+          <div className="space-y-1 border-t border-slate-100 pt-3 text-sm text-slate-600">
+            {(['open', 'waitlist', 'not_offered'] as const)
+              .filter((s) => AGE_GROUPS.some((g) => daycare.availability[g] === s))
+              .map((s) => (
+                <p key={s}>
+                  <span className="font-medium text-slate-800">{statusLabel(t, s)}:</span> {statusMeaning(t, s)}
+                </p>
+              ))}
+          </div>
+        </Card>
         <p className="mt-2 text-xs text-slate-500">
           {t('daycare.waitlistLength', 'Current waitlist: {{count}} children.', { count: daycare.waitlistCount })}
         </p>
       </div>
 
       <div className="mt-6 flex items-center gap-3">
-        {daycare.availability !== 'closed' ? (
-          <Link to={grant?.role === 'parent' ? '/apply' : '/login'}>
-            <Button>{t('daycare.applyCta', 'Apply through the unified application')}</Button>
-          </Link>
-        ) : (
-          <span className="text-sm text-slate-500">{t('daycare.closedNote', 'This daycare is not accepting applications right now.')}</span>
-        )}
+        {/* Every daycare always accepts applications; a full one takes them onto its waitlist. */}
+        <Link to={grant?.role === 'parent' ? '/apply' : '/login'}>
+          <Button>{t('daycare.applyCta', 'Apply through the unified application')}</Button>
+        </Link>
       </div>
     </div>
   )

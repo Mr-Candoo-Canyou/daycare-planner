@@ -4,9 +4,14 @@ import type { DB } from './types'
 import {
   acceptOffer,
   ageGroupFor,
+  ageGroupNeeded,
+  availabilityByGroup,
   declineOffer,
   expireOffers,
   globalView,
+  groupCounts,
+  groupStatus,
+  openSpotsByGroup,
   lapseHoldingFee,
   makeOffer,
   markIneligible,
@@ -31,6 +36,68 @@ describe('age groups (§4.2.7)', () => {
     expect(ageGroupFor('2026-01-13', nowIso)).toBe('infant')
     expect(ageGroupFor('2024-06-13', nowIso)).toBe('toddler')
     expect(ageGroupFor('2022-01-13', nowIso)).toBe('preschool')
+  })
+
+  it('counts whole months like PostgreSQL age(), so both backends agree at boundaries', () => {
+    // 17 months 21 days: still an infant until the 20th.
+    expect(ageGroupFor('2025-05-20', '2026-11-10T12:00:00Z')).toBe('infant')
+    expect(ageGroupFor('2025-05-20', '2026-11-20T12:00:00Z')).toBe('toddler')
+    expect(ageGroupFor('2023-07-14', nowIso)).toBe('toddler') // 35 months 29 days
+  })
+
+  it('a waiting child needs the group they will be in on their desired start date', () => {
+    const child = { dob: '2025-05-13', desiredStartDate: '2027-01-13' } // 14 months now, 20 at start
+    expect(ageGroupFor(child.dob, nowIso)).toBe('infant')
+    expect(ageGroupNeeded(child, nowIso)).toBe('toddler')
+    // Once the start date has passed, it's today's age that counts.
+    expect(ageGroupNeeded({ ...child, desiredStartDate: '2026-01-01' }, nowIso)).toBe('infant')
+  })
+
+  it("counts today by the date in Iqaluit, not UTC (same as SQL's app.today())", () => {
+    const child = { dob: '2023-12-13', desiredStartDate: '2026-01-01' }
+    // 03:49 UTC on 13 December is still the 12th in Iqaluit: 35 months 30 days.
+    expect(ageGroupNeeded(child, '2026-12-13T03:49:00Z')).toBe('toddler')
+    expect(ageGroupNeeded(child, '2026-12-13T05:01:00Z')).toBe('preschool')
+  })
+})
+
+describe('availability by age group (Will, 2026-12-11)', () => {
+  it('derives a status per group from open spots vs. children waiting', () => {
+    // Seed: Tundra preschool has 3 open spots and 1 child waiting.
+    expect(availabilityByGroup(db, 'dc_tundra', nowIso)).toEqual({
+      infant: 'waitlist',
+      toddler: 'waitlist',
+      preschool: 'open',
+    })
+    expect(groupCounts(db, 'dc_tundra', nowIso).preschool).toEqual({ capacity: 12, openSpots: 3, waiting: 1 })
+    // Nanuq has no infant room.
+    expect(availabilityByGroup(db, 'dc_nanuq', nowIso).infant).toBe('not_offered')
+  })
+
+  it('is open only while spots outnumber the children already waiting', () => {
+    expect(groupStatus({ capacity: 4, openSpots: 2, waiting: 1 })).toBe('open')
+    expect(groupStatus({ capacity: 4, openSpots: 2, waiting: 2 })).toBe('waitlist')
+    expect(groupStatus({ capacity: 4, openSpots: 0, waiting: 0 })).toBe('waitlist')
+    expect(groupStatus({ capacity: 0, openSpots: 0, waiting: 0 })).toBe('not_offered')
+  })
+
+  it('an open offer takes a spot and its child stops counting as waiting', () => {
+    makeOffer(db, 'we_joanasie_tb', 'u_admin_tundra', nowIso)
+    expect(groupCounts(db, 'dc_tundra', nowIso).preschool).toEqual({ capacity: 12, openSpots: 2, waiting: 0 })
+    expect(openSpotsByGroup(db, 'dc_tundra', nowIso)).toEqual({ infant: 1, toddler: 1, preschool: 2 })
+  })
+
+  it('accepting an offer fills the same group the offer held', () => {
+    // Maata: an infant today, a toddler on her desired start date.
+    db.children.find((c) => c.id === 'c_maata')!.desiredStartDate = '2027-01-13'
+    const before = openSpotsByGroup(db, 'dc_sikusiilaq', nowIso)
+    acceptOffer(db, 'off_maata_sk', [], 'u_leah', nowIso)
+    expect(openSpotsByGroup(db, 'dc_sikusiilaq', nowIso)).toEqual(before)
+    expect(before.toddler).toBe(0) // 8 licensed − 7 enrolled − Maata's offer
+  })
+
+  it('lists no manual availability on any daycare', () => {
+    for (const d of db.daycares) expect(d).not.toHaveProperty('availability')
   })
 })
 

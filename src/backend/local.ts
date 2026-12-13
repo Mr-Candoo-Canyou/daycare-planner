@@ -20,10 +20,10 @@ import {
   activeEnrolment,
   ageGroupFor,
   audit,
+  availabilityByGroup,
   childById,
   daycareById,
   declineOffer,
-  enrolledCount,
   funderAggregates,
   lapseHoldingFee,
   makeOffer,
@@ -135,6 +135,7 @@ export function createLocalBackend(): Backend {
     // ----------------------------------------------------- directory
     async listDaycares(): Promise<DaycareCard[]> {
       const db = loadDB()
+      const now = nowIso()
       return db.daycares.map((d) => ({
         id: d.id,
         name: d.name,
@@ -146,14 +147,8 @@ export function createLocalBackend(): Backend {
         fees: d.fees,
         languages: d.languages,
         photoEmoji: d.photoEmoji,
-        availability: d.availability,
         capacity: d.capacity,
-        enrolledByGroup: {
-          infant: enrolledCount(db, d.id, 'infant'),
-          toddler: enrolledCount(db, d.id, 'toddler'),
-          preschool: enrolledCount(db, d.id, 'preschool'),
-        },
-        enrolledTotal: enrolledCount(db, d.id),
+        availability: availabilityByGroup(db, d.id, now),
         waitlistCount: orderedWaitlist(db, d.id).length,
       }))
     },

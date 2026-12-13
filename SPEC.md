@@ -71,7 +71,7 @@ Each daycare profile includes:
 - Programming philosophy and curriculum approach
 - Fees and subsidy acceptance information
 - Hours of operation
-- Current availability status (Open, Waitlist Only, Closed to Applications)
+- Current availability per age group (infant, toddler, preschool), derived automatically and never set by hand: **Open** when the group's open spots exceed the children already waiting for it, **Waitlist** otherwise, **Not offered** when the daycare has no licensed capacity for that group. Open spots = the group's licensed capacity − children enrolled in it − open offers to children in it. Every daycare always accepts applications; a full one takes them onto its waitlist. The public sees the status only, never the counts behind it. *(Decided by Will, 2026-12-11.)*
 - Languages of instruction / cultural programming offered
 
 ### 4.2 Centralized Application & Ranked-Choice Enrolment
@@ -207,7 +207,7 @@ A read-only aggregate view of system-wide data. No individual child data is acce
 | **Application** | Child ID, ranked list of daycares, submission date, status (pending / offered / accepted / enrolled / withdrawn). |
 | **WaitlistEntry** | Application ID, Daycare ID, rank given by parent, priority tier, position within tier, date added, status (active / inactive / released), notes, flags. |
 | **Offer** | WaitlistEntry ID, offer date, expiry timestamp (server-computed, America/Iqaluit), response (accepted / declined / expired / superseded). |
-| **Daycare** | ID, name, capacity by age group, priority rule config, availability status, contact info, profile content. |
+| **Daycare** | ID, name, capacity by age group, priority rule config, contact info, profile content. Availability is derived per age group (§4.1), not stored. |
 | **HoldingFeeRecord** | Child ID, retained WaitlistEntry IDs, payment status, term start/end, renewal date, grace-period state. |
 | **Enrolment** | Child ID, Daycare ID, start date, status (active / ended). |
 | **User** | ID, role grants (role + optional daycare scope), linked entities (parent → children), contact info (email + optional mobile), notification preferences, willing-to-start-daycare flag + flag timestamp. |

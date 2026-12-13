@@ -9,6 +9,7 @@ import type {
   AuditEntry,
   FormField,
   FormSchema,
+  GroupStatus,
   NotificationRecord,
   PolicyTemplate,
   PriorityCriteria,
@@ -55,10 +56,11 @@ export interface DaycareCard {
   fees: string
   languages: string[]
   photoEmoji: string
-  availability: 'open' | 'waitlist_only' | 'closed'
+  // Licensed capacity (public profile fact, SPEC §4.1); 0 = group not offered.
   capacity: Record<AgeGroup, number>
-  enrolledByGroup: Record<AgeGroup, number>
-  enrolledTotal: number
+  // Derived per age group from open spots vs. children waiting. Statuses
+  // only: the public never sees the enrolment or open-spot counts behind them.
+  availability: Record<AgeGroup, GroupStatus>
   waitlistCount: number
 }
 

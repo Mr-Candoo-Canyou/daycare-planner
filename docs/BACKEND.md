@@ -15,7 +15,7 @@ The frontend's domain layer (`src/domain/waitlist.ts` + `src/domain/store.ts`)
 and the database layer (`supabase/migrations/`) implement the **same rules
 twice, deliberately**: the TypeScript engine gives the demo and unit tests an
 in-browser backend; the SQL functions are the production authority. Both are
-tested (`npm test` — 20 engine tests; `npm run test:db` — 26 database tests
+tested (`npm test` — 27 engine tests; `npm run test:db` — 29 database tests
 covering the same scenarios plus RLS). The Supabase adapter itself is
 type-checked against the RPC signatures and column names but has not been
 integration-tested against a live instance — do that on the staging deploy
@@ -42,7 +42,9 @@ integration-tested against a live instance — do that on the staging deploy
 | flag/unflag an entry | `public.set_entry_flag(entry, bool)` | staff/admin of the daycare |
 | add/read staff notes | `public.add_entry_note`, `public.daycare_entry_notes` | staff/admin of the daycare |
 | tier editor (whole-list save) | `public.set_daycare_tiers(daycare, tiers)` | daycare admin; atomic replace |
-| public directory counts | `public.directory_stats()` | anon-callable definer; counts only |
+| `availabilityByGroup` (directory, daycare page, apply ranking) | `public.directory_availability()` | anon-callable definer; **statuses only** (`app.group_counts()` behind it is not callable by any client role) |
+| `groupCounts` / `openSpotsByGroup` | `app.group_counts(daycare)` | internal; exact per-group counts, for use inside role-checked functions |
+| directory waitlist size | `public.directory_waitlist_sizes()` | anon-callable definer; list length only |
 
 Plain-table reads (directory, own children, own offers, notifications,
 settings) go through the Supabase client directly — RLS in
@@ -70,6 +72,9 @@ enforced per-grant by RLS regardless of the selected context.
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);
   the sweep runs under the service role.
 - `audit_log` is append-only — there is no UPDATE/DELETE grant or policy.
+- Availability is derived, never stored, and the public sees it as a status
+  per age group only. No anon-callable function returns enrolment or
+  open-spot counts (`app.group_counts()` is revoked from every client role).
 - Funders see child data never, flagged-parent contact info only while the
   parent's consent flag is set (§4.8.1), aggregates only with `<5`
   suppression (§4.8).

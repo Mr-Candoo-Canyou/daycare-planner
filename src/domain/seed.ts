@@ -67,7 +67,6 @@ export function buildSeed(now = Date.now()): DB {
       languages: ['English', 'Inuktitut'],
       photoEmoji: '🌱',
       capacity: { infant: 6, toddler: 10, preschool: 14 },
-      availability: 'waitlist_only',
       tiers: [
         { id: 't_aa_sib', kind: 'sibling', label: 'Siblings of enrolled children' },
         { id: 't_aa_ind', kind: 'indigenous', label: 'Inuit community members' },
@@ -88,7 +87,6 @@ export function buildSeed(now = Date.now()): DB {
       languages: ['English'],
       photoEmoji: '❄️',
       capacity: { infant: 4, toddler: 8, preschool: 12 },
-      availability: 'open',
       tiers: [
         { id: 't_tb_staff', kind: 'staff_child', label: 'Children of staff' },
         { id: 't_tb_sib', kind: 'sibling', label: 'Siblings of enrolled children' },
@@ -109,7 +107,6 @@ export function buildSeed(now = Date.now()): DB {
       languages: ['English', 'Inuktitut'],
       photoEmoji: '🧊',
       capacity: { infant: 4, toddler: 8, preschool: 10 },
-      availability: 'waitlist_only',
       tiers: [
         { id: 't_sk_ind', kind: 'indigenous', label: 'Inuit community members' },
         { id: 't_sk_nbh', kind: 'neighbourhood', label: 'Apex residents' },
@@ -120,7 +117,7 @@ export function buildSeed(now = Date.now()): DB {
       id: 'dc_nanuq',
       name: 'Nanuq Playhouse',
       description:
-        'Small home-style daycare with mixed-age programming and a focus on music and storytelling. Currently closed to new applications.',
+        'Small home-style daycare for toddlers and preschoolers with mixed-age programming and a focus on music and storytelling.',
       address: '317 Sinaa St, Iqaluit',
       phone: '(867) 979-0404',
       email: 'nanuq@playhouse.example',
@@ -129,8 +126,7 @@ export function buildSeed(now = Date.now()): DB {
       subsidyAccepted: false,
       languages: ['English'],
       photoEmoji: '🐻‍❄️',
-      capacity: { infant: 2, toddler: 6, preschool: 8 },
-      availability: 'closed',
+      capacity: { infant: 0, toddler: 6, preschool: 8 },
       tiers: [{ id: 't_nq_gen', kind: 'general', label: 'General waitlist' }],
     },
   ]
@@ -396,12 +392,15 @@ export function buildSeed(now = Date.now()): DB {
   }
 
   // Filler enrolled children so capacity/enrolment numbers are realistic.
-  // Aakuluk 27/30, Tundra +20 (21/24 with Taqqiq), Sikusiilaq 21/22, Nanuq 16/16.
+  // Aakuluk 27/30, Tundra +18 (19/24 with Taqqiq), Sikusiilaq 21/22, Nanuq 14/14.
+  // With the waitlists above, the derived availability shows every status:
+  // Tundra preschool is Open (3 spots, 1 waiting), Nanuq takes no infants
+  // (Not offered), and every other group is Waitlist.
   const fillPlan: { daycareId: string; perGroup: Record<AgeGroup, number> }[] = [
     { daycareId: 'dc_aakuluk', perGroup: { infant: 5, toddler: 9, preschool: 13 } },
-    { daycareId: 'dc_tundra', perGroup: { infant: 3, toddler: 7, preschool: 10 } },
+    { daycareId: 'dc_tundra', perGroup: { infant: 3, toddler: 7, preschool: 8 } },
     { daycareId: 'dc_sikusiilaq', perGroup: { infant: 4, toddler: 7, preschool: 10 } },
-    { daycareId: 'dc_nanuq', perGroup: { infant: 2, toddler: 6, preschool: 8 } },
+    { daycareId: 'dc_nanuq', perGroup: { infant: 0, toddler: 6, preschool: 8 } },
   ]
   const groupDobMonths: Record<AgeGroup, number> = { infant: 10, toddler: 26, preschool: 44 }
   let f = 0

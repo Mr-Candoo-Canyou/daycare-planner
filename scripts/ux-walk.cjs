@@ -129,7 +129,7 @@ async function walk(browser, vp) {
     await shot(page, vp, '02-daycare-detail')
     await page.goto(BASE + '/daycare/dc_nanuq')
     await page.waitForSelector('h1')
-    await shot(page, vp, '03-daycare-detail-closed')
+    await shot(page, vp, '03-daycare-detail-nanuq', 'Full toddler/preschool rooms, no infant room')
     await page.goto(BASE + '/daycare/dc_aakuluk')
     await page.getByRole('button', { name: /Apply through/ }).click()
     await page.waitForURL('**/login')
