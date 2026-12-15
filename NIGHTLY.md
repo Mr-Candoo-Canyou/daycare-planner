@@ -24,6 +24,7 @@ Write instructions for the next session here. A session handles these first, the
    - `npm ci`, `npm test`, `npm run build`
    - `npm run test:db` if anything under `supabase/` changed
    - `npm run test:parity` if availability or age-group logic changed in either backend (it checks the engine and SQL give identical results)
+   - `npm run i18n:extract` if any `t('key', '…')` text changed. The generated `src/i18n/en.json` wins over the inline default, so new copy doesn't show until you run it.
    - For UI changes, look at the affected screens at phone width (390 px) and desktop width (1280 px) in a headless browser if one can be installed. If not, say so in the log.
 6. If every check passes, commit to `main` with a clear message and push.
 7. If a check fails and you can't fix it in this session, leave `main` alone. Push the work to a branch named `claude/nightly-YYYY-MM-DD` and explain in the log what's broken.
@@ -49,7 +50,7 @@ Write instructions for the next session here. A session handles these first, the
 Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI work at both widths, run `scripts/ux-walk.cjs` (see the end of the audit) and compare against the audit's numbers.
 
 - [x] **UX audit.** Done 2026-12-10: see `docs/UX-AUDIT.md` and the screenshots in `docs/ux-audit/`.
-- [ ] **Design foundations + phone header** (UX-9, UX-4). Turn `src/components/ui.tsx` into a small consistent kit:
+- [x] **Design foundations + phone header** (UX-9, UX-4). Done 2026-12-14. Turn `src/components/ui.tsx` into a small consistent kit:
   - a type scale with a 14 px floor for anything a user must read before acting
   - controls at least 44 px tall on touch
   - `Field` (label, hint, inline error)
@@ -63,7 +64,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - a one-line, plain-language demo banner.
 
   Pages get restyled in later tasks.
-- [ ] **Safe actions** (UX-2, persona review #12). Use the kit's `ConfirmDialog` and `Toast` for:
+- [ ] **Safe actions** (UX-2, persona review #12). Use the kit's `ConfirmDialog` and `useToast()` for these (see the comments in `ui.tsx`: `onConfirm` can return a promise, and the dialog then blocks double taps and shows failures inline; `Button` has `busy` for in-flight requests outside a dialog):
   - declining an offer: say the spot goes to the next family and you stay on your other lists
   - "Offer the spot": name the child, and disable the button while the request is in flight so a double-tap can't send two offers
   - "share my contact info" with funders
@@ -76,6 +77,8 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Below `sm`, show one card per child with an action sheet, instead of the 7-column table. The table is currently 278 px wider than the screen and its actions can't be reached.
   - Disable ↑/↓ at tier boundaries and say why, instead of silently ignoring the tap.
   - Show the offer's expiry on "Offer out".
+  - Tier names wrap into three-line pills in the table on phones (14 px badges since 2026-12-14). The card layout fixes this.
+  - The walk's `32-admin-note-modal` step fails on phones because "Note" is off-screen. It should pass once this is done.
 - [ ] **Offer response** (UX-3).
   - Show the deadline as weekday, date, time and days left (America/Iqaluit).
   - Name the waitlists that accepting releases.
@@ -104,7 +107,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Add a "data as of" time.
   - Say that per-daycare waitlist counts include children waiting at several daycares.
   - Add recipient counts to the broadcast history.
-- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply.
+- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply. Use the kit's `Field`/`inputClass` for the form editor (47 of its 52 phone tap targets are under 44 px) and fix the phone overflow on Users & roles (+16 px) and Audit log (+75 px).
 - [ ] Persona review #13, #14, #15: wait-time explainer, audit log filters and export, and a seeded admin account for each daycare.
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
@@ -131,6 +134,30 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-14, Design foundations + phone header** (UX-9, UX-4).
+  - **Kit** (`src/components/ui.tsx`, documented at the top of the file):
+    - Type scale with a 14 px floor for must-read text. `Badge`, `Stat` hints and the new `Note` follow it; 12 px is kept for incidental metadata only.
+    - Controls are 36 px with a mouse and 44 px on touch (`pointer: coarse`), so phones get full-size targets and desktop stays compact. Text inputs are 16 px on touch, which stops iOS zooming on focus.
+    - New: `Field` (label, hint, inline error, wired with `aria-describedby`/`aria-invalid`), `inputClass`, `Checkbox` (whole row tappable), `ConfirmDialog`, `useToast()` (provider in `main.tsx`), `Loading` (appears after 300 ms so fast loads don't flash), `ErrorState` (with "Try again"), a richer `EmptyState`, `PageTitle`, `Note`, `Spinner`, and `Button` `busy`/`ghost`/`size="icon"`.
+    - Dialogs (`Modal` and `ConfirmDialog`) now share one shell: a bottom sheet on phones, centred on wider screens, with Escape, a focus trap, scroll lock and focus restored on close. `ConfirmDialog` starts on Cancel when the action is destructive.
+    - `danger` buttons are now quiet (grey border, red text); solid red (`dangerSolid`) is only for the final confirm. This is the UX-9 point that red buttons were the most colourful things on My family.
+    - Toasts sit under dialogs: a dialog shows its own errors, and a toast over a bottom sheet hid its buttons.
+  - **Layout**:
+    - One 56 px header row on phones (logo, bell for parents, menu button). It's sticky.
+    - The menu holds the name, role, the role's pages, role switching and sign-out. On phones it spans the screen under the header, so it can't be clipped. On 768 px and up, pages show inline and the account menu drops down on the right. Tapping outside, Escape, or following a link closes it.
+    - I chose the menu over a bottom tab bar. It's one pattern for every role, costs no permanent screen space, and avoids fixed bars fighting the keyboard and toasts. Easy to revisit.
+    - Demo banner: one line, "Demo — all data here is made up." "Reset" now asks first. It says it signs you out, and a toast confirms.
+    - Also: skip-to-content link, SVG bell and menu icons instead of emoji, and a toast when switching role.
+  - **Measured** with `scripts/ux-walk.cjs` against the audit (phone, 390 px):
+    - Content now starts at 100 px. It was 156 px signed out and 228 px for parents and admins. Desktop: 84 → 88 px.
+    - Tap targets under 44 px: 87 % → 40 % (192 of 484). The rest are page-level raw controls (IT form, native checkboxes, inline links) for later tasks.
+    - Header and menu fit with nothing off-screen at 360, 390, 768, 1024 and 1280 px for all six demo accounts, with no console errors.
+    - Keyboard checks pass: Escape, focus trap and restore, skip link, backdrop tap and the double-tap guard. I checked every kit piece on a throwaway preview page at both widths (not committed).
+    - Directory load on Lighthouse 3G is unchanged against the previous build (3 runs each, about 1.7 s on this machine). JS is +3.9 KB gzipped (120 KB total).
+  - **Side effects:** 14 px badges widen the tables that already overflow on phones: admin waitlist +278 → +288 px, IT form +86 → +102, audit log +61 → +75, IT users +2 → +16. Desktop has no overflow. Noted on the tasks that will fix these tables.
+  - **Walk script fix:** Playwright's full-page screenshot drops Chromium's touch emulation, so phone pages were measured and pictured with mouse-sized controls. The walk now measures first, captures phones by stretching the viewport, and switches touch back on. It also adds a menu shot (`10b`), a reset-confirm shot (`06`) and a `menuClipped` metric. The audit's own numbers predate any touch-only styles, so they still stand.
+  - Checks: `npm ci`, 28 unit tests, build. No `supabase/` or availability changes, so `test:db` and `test:parity` weren't needed.
+  - Next: **Safe actions**.
 - **2026-12-12, Will's notes: opt-in holding fee + automatic availability.** Did both notes in one session.
   - The accept dialog now starts with no lists kept. The default button is "Accept spot"; the fee applies only if the parent ticks a list.
   - Availability is derived per age group in both backends. The stored `availability` field and "Closed to applications" are gone (new migration `00007`). Directory cards, the daycare page and the apply page's ranking cards show Open / Waitlist / Not offered per group. The public sees statuses only. SPEC §4.1 and §6 updated to match.

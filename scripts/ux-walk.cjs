@@ -69,17 +69,46 @@ function measure(page) {
       smallSamples: small.slice(0, 12),
       tinyText,
       offRight: [...document.querySelectorAll('main *')].filter((el) => visible(el) && el.getBoundingClientRect().right > vw + 1).length,
+      // The account menu, when open, must sit fully on screen.
+      menuClipped: [...document.querySelectorAll('#account-menu *')].filter((el) => {
+        const r = el.getBoundingClientRect()
+        return visible(el) && (r.left < -1 || r.right > vw + 1)
+      }).length,
     }
   })
+}
+
+// Chromium drops touch emulation, and with it `(pointer: coarse)`, while
+// Playwright takes a fullPage screenshot, so phone pages would be measured
+// and pictured with desktop-sized controls. On phones: measure first, then
+// capture the whole page by stretching the viewport, and switch touch back on.
+async function keepTouch(page) {
+  if (!page._idnCdp) page._idnCdp = await page.context().newCDPSession(page)
+  await page._idnCdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+}
+
+async function fullShot(page, vp, file) {
+  const overlay = await page.$('[role="dialog"], [role="alertdialog"], #account-menu')
+  if (vp !== 'phone') return page.screenshot({ path: file, fullPage: true })
+  // With a dialog or the menu open, the screen as the person sees it.
+  if (overlay) return page.screenshot({ path: file })
+  const size = page.viewportSize()
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  await page.setViewportSize({ width: size.width, height: Math.max(height, size.height) })
+  await keepTouch(page)
+  await page.waitForTimeout(100)
+  await page.screenshot({ path: file })
+  await page.setViewportSize(size)
+  await keepTouch(page)
 }
 
 async function shot(page, vp, name, note = '') {
   await page.waitForTimeout(250)
   const file = `${vp}-${name}.png`
-  await page.screenshot({ path: path.join(OUT, file), fullPage: true })
   const m = await measure(page)
+  await fullShot(page, vp, path.join(OUT, file))
   results.push({ vp, name, url: page.url().replace(BASE, ''), note, file, ...m })
-  console.log(`[${vp}] ${name.padEnd(30)} small ${m.smallTargets}/${m.targets}  overflowX ${m.overflowX}  contentTop ${m.contentTop}`)
+  console.log(`[${vp}] ${name.padEnd(30)} small ${m.smallTargets}/${m.targets}  overflowX ${m.overflowX}  contentTop ${m.contentTop}${m.menuClipped ? `  menuClipped ${m.menuClipped}` : ''}`)
 }
 
 async function tryStep(vp, name, fn) {
@@ -137,14 +166,21 @@ async function walk(browser, vp) {
     await page.goto(BASE + '/daycare/does-not-exist')
     await page.waitForTimeout(400)
     await shot(page, vp, '05-daycare-not-found')
+    await page.getByRole('button', { name: /^Reset$/ }).click()
+    await page.waitForSelector('[role="alertdialog"]')
+    await shot(page, vp, '06-demo-reset-confirm')
+    await page.getByRole('button', { name: 'Cancel' }).click()
   })
 
   // Parent with an open offer: apply, then accept with the holding fee
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Leah Qanatsiaq')
     await shot(page, vp, '10-parent-family')
+    await page.locator('header button[aria-controls="account-menu"]').click()
+    await shot(page, vp, '10b-parent-menu')
+    await page.keyboard.press('Escape')
     await page.getByRole('button', { name: /Accept…/ }).click()
-    await page.waitForSelector('h3')
+    await page.waitForSelector('[role="dialog"]')
     await shot(page, vp, '11-parent-offer-modal')
     await page.getByRole('button', { name: 'Cancel' }).click()
     await page.goto(BASE + '/notifications')
@@ -187,7 +223,7 @@ async function walk(browser, vp) {
   // Dual role: parent + staff
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Siula Ipeelie')
-    await page.locator('header button').filter({ hasText: 'Siula' }).click()
+    await page.locator('header button[aria-controls="account-menu"]').click()
     await shot(page, vp, '25-dual-role-menu')
     await tryStep(vp, '26-staff-waitlist-aakuluk', async () => {
       await page.getByRole('button', { name: /Daycare staff — Aakuluk/ }).click({ timeout: 4000 })

@@ -10,6 +10,14 @@
   --color-arctic-700: #0f4c5c;
   --color-arctic-800: #0b3947;
   --color-arctic-900: #082b36;
+
+  --animate-toast-in: toast-in 150ms ease-out;
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+  }
 }
 
 body {

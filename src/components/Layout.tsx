@@ -1,12 +1,15 @@
-import { useState } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { landingFor, useSession } from '../auth'
 import { backend, useQuery } from '../backend'
-import type { SessionGrant } from '../backend/types'
-import { Badge } from './ui'
+import type { SessionGrant, SessionInfo } from '../backend/types'
+import { Badge, BellIcon, CloseIcon, ConfirmDialog, MenuIcon, useToast } from './ui'
 
-function roleLabel(t: (k: string, d: string) => string, grant: SessionGrant): string {
+type T = (k: string, d: string, o?: Record<string, unknown>) => string
+
+function roleLabel(t: T, grant: SessionGrant): string {
   switch (grant.role) {
     case 'parent':
       return t('role.parent', 'Parent')
@@ -21,137 +24,294 @@ function roleLabel(t: (k: string, d: string) => string, grant: SessionGrant): st
   }
 }
 
+function grantLabel(t: T, grant: SessionGrant): string {
+  return grant.daycareName ? `${roleLabel(t, grant)} — ${grant.daycareName}` : roleLabel(t, grant)
+}
+
+interface Destination {
+  to: string
+  label: string
+  end?: boolean
+}
+
+// Where each role goes. Shown inline on wide screens and in the menu on phones.
+function destinationsFor(t: T, grant: SessionGrant | null): Destination[] {
+  const list: Destination[] = [{ to: '/', label: t('nav.directory', 'Directory'), end: true }]
+  switch (grant?.role) {
+    case 'parent':
+      list.push({ to: '/family', label: t('nav.family', 'My family') }, { to: '/apply', label: t('nav.apply', 'Apply') })
+      break
+    case 'staff':
+      list.push({ to: '/waitlist', label: t('nav.waitlist', 'Waitlist') })
+      break
+    case 'daycare_admin':
+      list.push({ to: '/waitlist', label: t('nav.waitlist', 'Waitlist') }, { to: '/policies', label: t('nav.policies', 'Priority rules') })
+      break
+    case 'funder':
+      list.push({ to: '/funder', label: t('nav.funder', 'Dashboard') })
+      break
+    case 'it_admin':
+      list.push({ to: '/it', label: t('nav.itAdmin', 'Administration') })
+      break
+  }
+  return list
+}
+
+const headerControl =
+  'flex min-h-10 min-w-10 pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+
 export function Layout({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation()
   const { session, grant } = useSession()
-  const navigate = useNavigate()
-  const [menuOpen, setMenuOpen] = useState(false)
+  const toast = useToast()
+  const [confirmReset, setConfirmReset] = useState(false)
   const unreadQ = useQuery(() => (session ? backend.unreadCount() : Promise.resolve(0)), [session?.userId])
   const unread = unreadQ.data ?? 0
+  const destinations = destinationsFor(t, grant)
 
   const navClass = ({ isActive }: { isActive: boolean }) =>
-    `rounded-lg px-3 py-1.5 text-sm font-medium ${isActive ? 'bg-arctic-800 text-white' : 'text-arctic-100 hover:bg-arctic-600'}`
+    `${headerControl} px-3 text-sm font-medium ${isActive ? 'bg-arctic-900 text-white' : 'text-arctic-50 hover:bg-arctic-600'}`
 
   return (
-    <div className="min-h-screen">
+    <div className="flex min-h-screen flex-col">
+      <a
+        href="#main"
+        className="sr-only rounded-lg bg-white px-4 py-2 font-medium text-arctic-800 shadow focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[70]"
+      >
+        {t('nav.skip', 'Skip to content')}
+      </a>
+
       {backend.mode === 'local' && (
-        <div className="bg-amber-100 px-4 py-1.5 text-center text-xs text-amber-900">
-          {t('demo.banner', 'Demo mode — local sample data, no real families. The production build connects to self-hosted Supabase (SPEC §7).')}{' '}
-          <button className="font-semibold underline" onClick={() => backend.resetDemo()}>
-            {t('demo.reset', 'Reset demo data')}
-          </button>
+        <div className="bg-amber-100 text-amber-950">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 text-sm">
+            <p className="py-1.5">{t('demo.bannerShort', 'Demo — all data here is made up.')}</p>
+            <button
+              className="min-h-8 shrink-0 rounded px-2 font-semibold underline underline-offset-2 hover:bg-amber-200 focus-visible:outline-2 focus-visible:outline-amber-900 pointer-coarse:min-h-11"
+              onClick={() => setConfirmReset(true)}
+            >
+              {t('demo.resetShort', 'Reset')}
+            </button>
+          </div>
         </div>
       )}
-      <header className="bg-arctic-700">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-4 py-3">
-          <Link to="/" className="mr-2 flex items-center gap-2 text-white">
-            <span className="text-xl">❄️</span>
-            <span className="font-semibold">{t('app.name', 'Iqaluit Daycare Network')}</span>
+
+      <header className="sticky top-0 z-30 bg-arctic-700 text-white shadow-sm">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-1 px-4 md:gap-4">
+          <Link
+            to="/"
+            className="mr-auto flex min-h-10 min-w-0 items-center gap-2 rounded-lg pr-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white pointer-coarse:min-h-11 md:mr-0"
+          >
+            <span aria-hidden="true" className="text-xl">
+              ❄️
+            </span>
+            <span className="truncate font-semibold">{t('app.name', 'Iqaluit Daycare Network')}</span>
           </Link>
-          <nav className="flex flex-1 flex-wrap items-center gap-1">
-            <NavLink to="/" end className={navClass}>
-              {t('nav.directory', 'Directory')}
-            </NavLink>
-            {grant?.role === 'parent' && (
-              <>
-                <NavLink to="/family" className={navClass}>
-                  {t('nav.family', 'My family')}
-                </NavLink>
-                <NavLink to="/apply" className={navClass}>
-                  {t('nav.apply', 'Apply')}
-                </NavLink>
-              </>
-            )}
-            {(grant?.role === 'staff' || grant?.role === 'daycare_admin') && (
-              <NavLink to="/waitlist" className={navClass}>
-                {t('nav.waitlist', 'Waitlist')}
+
+          <nav aria-label={t('nav.main', 'Main')} className="hidden flex-1 items-center gap-1 md:flex">
+            {destinations.map((d) => (
+              <NavLink key={d.to} to={d.to} end={d.end} className={navClass}>
+                {d.label}
               </NavLink>
-            )}
-            {grant?.role === 'daycare_admin' && (
-              <NavLink to="/policies" className={navClass}>
-                {t('nav.policies', 'Priority rules')}
-              </NavLink>
-            )}
-            {grant?.role === 'funder' && (
-              <NavLink to="/funder" className={navClass}>
-                {t('nav.funder', 'Dashboard')}
-              </NavLink>
-            )}
-            {grant?.role === 'it_admin' && (
-              <NavLink to="/it" className={navClass}>
-                {t('nav.itAdmin', 'Administration')}
-              </NavLink>
-            )}
+            ))}
           </nav>
+
           {session ? (
-            <div className="relative flex items-center gap-2">
+            <>
               {grant?.role === 'parent' && (
-                <Link to="/notifications" className="relative rounded-lg px-2 py-1 text-arctic-100 hover:bg-arctic-600" aria-label={t('nav.notifications', 'Notifications')}>
-                  🔔
+                <Link
+                  to="/notifications"
+                  className={`${headerControl} relative text-arctic-50 hover:bg-arctic-600`}
+                  aria-label={
+                    unread > 0
+                      ? t('nav.notificationsUnread', 'Notifications, {{count}} unread', { count: unread })
+                      : t('nav.notifications', 'Notifications')
+                  }
+                >
+                  <BellIcon />
                   {unread > 0 && (
-                    <span className="absolute -right-0.5 -top-0.5 rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">{unread}</span>
+                    <span aria-hidden="true" className="absolute right-0.5 top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-xs font-bold text-white ring-2 ring-arctic-700">
+                      {unread}
+                    </span>
                   )}
                 </Link>
               )}
-              <button
-                className="flex items-center gap-2 rounded-lg bg-arctic-800 px-3 py-1.5 text-sm text-white hover:bg-arctic-900"
-                onClick={() => setMenuOpen((v) => !v)}
-              >
-                <span>{session.name}</span>
-                {grant && (
-                  <Badge tone="arctic">
-                    {roleLabel(t, grant)}
-                    {grant.daycareName ? ` · ${grant.daycareName}` : ''}
-                  </Badge>
-                )}
-              </button>
-              {menuOpen && (
-                <div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
-                  {session.grants.length > 1 && (
-                    <div className="mb-1 border-b border-slate-100 pb-1">
-                      <div className="px-2 py-1 text-xs font-medium text-slate-400">
-                        {t('session.switchRole', 'Switch role context')}
-                      </div>
-                      {session.grants.map((g, i) => (
-                        <button
-                          key={i}
-                          className={`block w-full rounded-lg px-2 py-1.5 text-left text-sm ${i === session.grantIndex ? 'bg-arctic-50 font-semibold text-arctic-800' : 'hover:bg-slate-50'}`}
-                          onClick={async () => {
-                            await backend.setActiveGrant(i)
-                            setMenuOpen(false)
-                            navigate(landingFor(g))
-                          }}
-                        >
-                          {roleLabel(t, g)}
-                          {g.daycareName ? ` — ${g.daycareName}` : ''}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <button
-                    className="block w-full rounded-lg px-2 py-1.5 text-left text-sm hover:bg-slate-50"
-                    onClick={async () => {
-                      await backend.signOut()
-                      setMenuOpen(false)
-                      navigate('/')
-                    }}
-                  >
-                    {t('session.signOut', 'Sign out')}
-                  </button>
-                </div>
-              )}
-            </div>
+              <AccountMenu session={session} grant={grant} destinations={destinations} unread={unread} />
+            </>
           ) : (
-            <Link to="/login" className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-arctic-800 hover:bg-arctic-50">
+            <Link
+              to="/login"
+              className="flex min-h-10 items-center rounded-lg bg-white px-4 text-sm font-medium text-arctic-800 hover:bg-arctic-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white pointer-coarse:min-h-11"
+            >
               {t('session.signIn', 'Sign in')}
             </Link>
           )}
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
-      <footer className="mx-auto max-w-6xl px-4 pb-8 pt-4 text-center text-xs text-slate-400">
+
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 outline-none sm:py-6">
+        {children}
+      </main>
+      <footer className="mx-auto max-w-6xl px-4 pb-8 pt-4 text-center text-xs text-slate-500">
         {t('app.footer', 'Iqaluit Daycare Network — community childcare enrollment for Iqaluit, Nunavut.')}
       </footer>
+
+      <ConfirmDialog
+        open={confirmReset}
+        title={t('demo.resetTitle', 'Start the demo over?')}
+        confirmLabel={t('demo.resetConfirm', 'Reset demo')}
+        tone="danger"
+        onConfirm={() => {
+          backend.resetDemo()
+          toast.success(t('demo.resetDone', 'Demo reset. Everything is back to the starting sample data.'))
+        }}
+        onClose={() => setConfirmReset(false)}
+      >
+        <p>
+          {t(
+            'demo.resetBody',
+            'Everything changed in this browser (applications, offers, notes and settings) goes back to the starting sample data, and you’ll be signed out.'
+          )}
+        </p>
+      </ConfirmDialog>
+    </div>
+  )
+}
+
+// The account button opens one panel: who you're signed in as, the role's
+// destinations (phones only, since wide screens show them in the header),
+// role switching and sign-out. On phones it spans the screen under the
+// header, so it can't be clipped; on wide screens it drops down on the right.
+function AccountMenu({
+  session,
+  grant,
+  destinations,
+  unread,
+}: {
+  session: SessionInfo
+  grant: SessionGrant | null
+  destinations: Destination[]
+  unread: number
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const toast = useToast()
+  const [open, setOpen] = useState(false)
+  const button = useRef<HTMLButtonElement>(null)
+
+  // Any navigation closes the menu.
+  useEffect(() => setOpen(false), [location.pathname])
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        button.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+
+  const item =
+    'flex w-full items-center gap-2 rounded-lg px-3 text-left text-base md:text-sm min-h-11 pointer-coarse:min-h-12 focus-visible:outline-2 focus-visible:outline-arctic-600'
+  const navItem = ({ isActive }: { isActive: boolean }) =>
+    `${item} ${isActive ? 'bg-arctic-50 font-semibold text-arctic-800' : 'text-slate-800 hover:bg-slate-50'}`
+
+  return (
+    // Static on phones, so the panel positions against the full-width header.
+    <div className="md:relative">
+      <button
+        ref={button}
+        className={`${headerControl} gap-2 text-white hover:bg-arctic-600 md:bg-arctic-800 md:px-3 md:hover:bg-arctic-900`}
+        aria-expanded={open}
+        aria-controls="account-menu"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? <CloseIcon className="size-6 md:hidden" /> : <MenuIcon className="size-6 md:hidden" />}
+        <span className="sr-only md:hidden">{t('nav.menu', 'Menu')}</span>
+        <span className="hidden max-w-48 truncate text-sm md:inline">{session.name}</span>
+        {grant && (
+          <span className="hidden lg:inline-flex">
+            <Badge tone="arctic">{roleLabel(t, grant)}</Badge>
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <>
+          {/* Below the header (z-30): dims the page on phones; on wide screens it's invisible and just closes the menu. */}
+          {createPortal(<div className="fixed inset-0 z-20 bg-slate-900/40 md:bg-transparent" onClick={() => setOpen(false)} />, document.body)}
+          <div
+            id="account-menu"
+            className="absolute inset-x-0 top-full max-h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-slate-200 bg-white p-2 text-slate-900 shadow-lg md:inset-x-auto md:right-0 md:mt-2 md:w-72 md:rounded-xl md:border"
+          >
+            <div className="px-3 pb-2 pt-1">
+              <div className="text-sm text-slate-600">{t('session.signedInAs', 'Signed in as')}</div>
+              <div className="font-semibold">{session.name}</div>
+              {grant && <div className="text-sm text-slate-600">{grantLabel(t, grant)}</div>}
+            </div>
+
+            <nav aria-label={t('nav.main', 'Main')} className="border-t border-slate-100 py-1 md:hidden">
+              {destinations.map((d) => (
+                <NavLink key={d.to} to={d.to} end={d.end} className={navItem} onClick={() => setOpen(false)}>
+                  {d.label}
+                </NavLink>
+              ))}
+              {grant?.role === 'parent' && (
+                <NavLink to="/notifications" className={navItem} onClick={() => setOpen(false)}>
+                  {t('nav.notifications', 'Notifications')}
+                  {unread > 0 && (
+                    <span className="ml-auto rounded-full bg-rose-100 px-2 text-sm font-semibold text-rose-800">
+                      {t('nav.unreadCount', '{{count}} new', { count: unread })}
+                    </span>
+                  )}
+                </NavLink>
+              )}
+            </nav>
+
+            {session.grants.length > 1 && (
+              <div className="border-t border-slate-100 py-1">
+                <div className="px-3 pb-1 pt-2 text-sm font-medium text-slate-600">{t('session.switchTo', 'Use the app as')}</div>
+                {session.grants.map((g, i) => {
+                  const current = i === session.grantIndex
+                  return (
+                    <button
+                      key={i}
+                      aria-current={current ? 'true' : undefined}
+                      className={`${item} ${current ? 'bg-arctic-50 font-semibold text-arctic-800' : 'text-slate-800 hover:bg-slate-50'}`}
+                      onClick={async () => {
+                        setOpen(false)
+                        if (current) return
+                        await backend.setActiveGrant(i)
+                        navigate(landingFor(g))
+                        toast.info(t('session.switched', 'You’re now using the app as {{role}}.', { role: grantLabel(t, g) }))
+                      }}
+                    >
+                      <span className="flex-1">{grantLabel(t, g)}</span>
+                      {current && <span className="text-sm font-normal text-slate-600">{t('session.current', 'Current')}</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="border-t border-slate-100 pt-1">
+              <button
+                className={`${item} text-slate-800 hover:bg-slate-50`}
+                onClick={async () => {
+                  setOpen(false)
+                  await backend.signOut()
+                  navigate('/')
+                }}
+              >
+                {t('session.signOut', 'Sign out')}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }

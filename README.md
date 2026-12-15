@@ -14,7 +14,7 @@ npm run test:db    # Supabase migrations + RLS tests (in-process Postgres)
 npm run build      # type-check + production build
 ```
 
-The app runs in **demo mode**: a local data adapter seeds realistic sample data into `localStorage`, and sign-in is a one-click account picker. Use the *Reset demo data* link in the banner to start fresh.
+The app runs in **demo mode**: a local data adapter seeds realistic sample data into `localStorage`, and sign-in is a one-click account picker. Use *Reset* in the demo banner to start fresh (it asks first, then signs you out).
 
 ### Demo accounts worth trying
 
