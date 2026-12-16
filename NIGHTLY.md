@@ -19,7 +19,7 @@ Write instructions for the next session here. A session handles these first, the
 1. Read this whole file, then skim `README.md` and the parts of `SPEC.md` that relate to tonight's task.
 2. If there's anything under **Notes from Will**, that comes first.
 3. Otherwise take the first unchecked item under **Up next**. If it's already done in the code, tick it off, log that, and take the next one. If it's too big for one session, split it, do the first piece, and put the remaining pieces back at the top of the list.
-4. **Do one task, then stop.** Don't start a second one, even if there's time left.
+4. **Do one task, then stop.** Don't start a second one, even if there's time left. (End-of-week sessions are the exception: see below.)
 5. Check the work before committing:
    - `npm ci`, `npm test`, `npm run build`
    - `npm run test:db` if anything under `supabase/` changed
@@ -34,6 +34,16 @@ Write instructions for the next session here. A session handles these first, the
    - add any new tasks you found to **Up next** or **Later**
    - put decisions that belong to Will under **Questions for Will** instead of guessing
 9. Stop. End with a short summary: what changed, the commit or branch, and any question for Will.
+
+### End-of-week sessions
+
+Will's weekly Claude usage resets on Saturday at 7:00 am Iqaluit time, and whatever is unused is lost. Sessions on Friday evening and early Saturday morning use up what's left. They follow everything above, with these differences:
+
+- After a task is checked, committed and pushed (steps 5 to 8), go back to step 3 and take the next one. Keep going until the stop time in the session's instructions, until only blocked items are left, or until usage runs out.
+- Commit and push after every task, so nothing is lost if the session is cut off. Before each push, pull and rebase onto `origin/main`.
+- Before starting each task, check the time with `TZ=America/Iqaluit date`. Don't start a new task after the stop time.
+- If an item is waiting on Will, skip it and take the next one that isn't. If only blocked items are left, take something from **Later** that doesn't depend on an open question. If there isn't one, stop.
+- Mark each log entry "(end-of-week)".
 
 ### Rules
 
