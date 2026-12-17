@@ -12,7 +12,21 @@ Working interpretation (edit if it's wrong): the people this is for should be ab
 
 Write instructions for the next session here. A session handles these first, then deletes the ones it has finished.
 
-(None right now.)
+- **A declined offer, or a second unanswered one, takes the child off that daycare's list.** Answered 2026-12-17; this replaces the 2026-12-16 question about declines.
+  - Will's words: *"After a parent declines, they should be taken off that list."* On offers that expire unanswered: *"Maybe they get offered twice, and then pulled off."*
+  - How this was read (edit if it's wrong):
+    - **Decline:** the child's place at the offering daycare is released straight away, the same as "Leave list". It can't be restored, and if it was the child's last list, the application closes. Other lists are untouched.
+    - **Unanswered:** the first expired offer leaves the child in the same place, so they're next in line and get a second offer. If a second offer from that daycare also expires, the place is released. Count expired offers per waitlist place (entry).
+    - Will said "maybe" about the expiry rule. Build it, and say in the log if anything argues against it.
+  - The work:
+    - Both backends: `declineOffer()` and `expireOffers()` in `src/domain/waitlist.ts`; `public.decline_offer()` and `public.expire_offers()` in SQL, changed in a new migration.
+    - Unit tests, `npm run test:db`, and `npm run test:parity`, since the waiting counts change.
+    - SPEC §4.2.3 (it still says the child stays on all their lists; Will has now decided).
+    - Parent copy:
+      - The decline dialog (it currently says the child stays on that daycare's list).
+      - The offer banner.
+      - The second offer, which should say that not answering takes the child off that daycare's list.
+    - Daycares still just see their list advance, with no reason given (SPEC §4.2.3, §5).
 
 ## How each session works
 
@@ -141,10 +155,10 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 ## Questions for Will
 
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
-- **What should a declined offer do at that daycare?** (2026-12-16) SPEC §4.2.3 says the spot then goes to the next eligible child, and the declining child stays on all their waitlists. But nothing marks the decline, so the child who just said no is straight back at the top of "Next eligible" and the admin's next offer goes to the same family. Checked against the engine (`nextEligible()`); in production, `daycare_waitlist()` rows only carry `has_open_offer`, so the page picks the same child there too. The new decline dialog tells parents "the spot goes to the next family", following SPEC. Options: (a) skip that child for this spot only, until a new spot opens; (b) keep them on the list but move them to the end of their tier; (c) take them off that daycare's list (SPEC would need to change); (d) let the admin choose each time. Which one?
 
 ## Log
 
+- **2026-12-17**: Will answered the decline question. A declined offer takes the child off that daycare's list; an unanswered offer may get a second try before the same happens. Recorded under *Notes from Will* for tonight's session.
 - **2026-12-16, Safe actions** (UX-2, persona review #12).
   - **Confirm first, with the consequence in plain words and a specific verb on the button.** Cancel buttons say what you keep ("Keep the offer", "Stay on the list"). Dialogs for destructive actions open with the focus on the cancel button.
     - Parent, **Decline**: the spot goes to the next family; the child stays on all their waitlists, in the same places.
