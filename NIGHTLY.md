@@ -74,7 +74,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - a one-line, plain-language demo banner.
 
   Pages get restyled in later tasks.
-- [ ] **Safe actions** (UX-2, persona review #12). Use the kit's `ConfirmDialog` and `useToast()` for these (see the comments in `ui.tsx`: `onConfirm` can return a promise, and the dialog then blocks double taps and shows failures inline; `Button` has `busy` for in-flight requests outside a dialog):
+- [x] **Safe actions** (UX-2, persona review #12). Done 2026-12-16. Use the kit's `ConfirmDialog` and `useToast()` for these (see the comments in `ui.tsx`: `onConfirm` can return a promise, and the dialog then blocks double taps and shows failures inline; `Button` has `busy` for in-flight requests outside a dialog):
   - declining an offer: say the spot goes to the next family and you stay on your other lists
   - "Offer the spot": name the child, and disable the button while the request is in flight so a double-tap can't send two offers
   - "share my contact info" with funders
@@ -84,11 +84,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
   Replace every native `confirm()` (leave list, withdraw, stop fee). Show a success toast for each of these and for application submit. IT settings get an explicit Save instead of saving on each keystroke.
 - [ ] **Daycare waitlist on a phone** (UX-1, part of UX-8).
-  - Below `sm`, show one card per child with an action sheet, instead of the 7-column table. The table is currently 278 px wider than the screen and its actions can't be reached.
+  - Below `sm`, show one card per child with an action sheet, instead of the 7-column table. Since 2026-12-16 the table scrolls sideways inside its card (the page no longer overflows, so dialogs fit), but its actions still need a sideways swipe to reach.
   - Disable ↑/↓ at tier boundaries and say why, instead of silently ignoring the tap.
   - Show the offer's expiry on "Offer out".
   - Tier names wrap into three-line pills in the table on phones (14 px badges since 2026-12-14). The card layout fixes this.
-  - The walk's `32-admin-note-modal` step fails on phones because "Note" is off-screen. It should pass once this is done.
+  - Give the remaining row actions the Safe-actions treatment: Flag/Unflag, ↑/↓, Note save and Mark ineligible have no busy state, no error handling and no toast.
 - [ ] **Offer response** (UX-3).
   - Show the deadline as weekday, date, time and days left (America/Iqaluit).
   - Name the waitlists that accepting releases.
@@ -117,7 +117,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Add a "data as of" time.
   - Say that per-daycare waitlist counts include children waiting at several daycares.
   - Add recipient counts to the broadcast history.
-- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply. Use the kit's `Field`/`inputClass` for the form editor (47 of its 52 phone tap targets are under 44 px) and fix the phone overflow on Users & roles (+16 px) and Audit log (+75 px).
+- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply. Use the kit's `Field`/`inputClass` for the form editor (47 of its 52 phone tap targets are under 44 px) and fix the phone overflow on Users & roles (+16 px) and Audit log (+78 px). The form editor's rename, "required", ↑/↓ and "Add field" still save instantly with no feedback; only delete asks first (2026-12-16).
 - [ ] Persona review #13, #14, #15: wait-time explainer, audit log filters and export, and a seeded admin account for each daycare.
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
@@ -141,9 +141,33 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 ## Questions for Will
 
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
+- **What should a declined offer do at that daycare?** (2026-12-16) SPEC §4.2.3 says the spot then goes to the next eligible child, and the declining child stays on all their waitlists. But nothing marks the decline, so the child who just said no is straight back at the top of "Next eligible" and the admin's next offer goes to the same family. Checked against the engine (`nextEligible()`); in production, `daycare_waitlist()` rows only carry `has_open_offer`, so the page picks the same child there too. The new decline dialog tells parents "the spot goes to the next family", following SPEC. Options: (a) skip that child for this spot only, until a new spot opens; (b) keep them on the list but move them to the end of their tier; (c) take them off that daycare's list (SPEC would need to change); (d) let the admin choose each time. Which one?
 
 ## Log
 
+- **2026-12-16, Safe actions** (UX-2, persona review #12).
+  - **Confirm first, with the consequence in plain words and a specific verb on the button.** Cancel buttons say what you keep ("Keep the offer", "Stay on the list"). Dialogs for destructive actions open with the focus on the cancel button.
+    - Parent, **Decline**: the spot goes to the next family; the child stays on all their waitlists, in the same places.
+    - Parent, **Leave list**: names the place given up (#2), says it can't be restored, and mentions when an open offer from that daycare is cancelled too, or when this is the last list and the application closes.
+    - Parent, **Withdraw everywhere**: lists the daycares and mentions cancelled offers. **Stop the holding fee**: names the lists it releases and the spot kept, and says there's no refund (SPEC §4.2.4).
+    - Parent, **share contact details**: the dialog shows the actual name, email and mobile that funders will see, and says they see nothing about the children. The button is now secondary, not primary. Removing the flag stays one tap, since it only takes privacy back.
+    - Daycare, **Offer the spot**: names the child, tier and age group, and says how many days the family has. The child is fixed when the dialog opens, and the confirm ignores repeat taps. Checked: a double tap sends exactly one offer.
+    - Funder, **broadcast**: a preview of the exact text and the recipient count. The toast reports how many it actually reached. The textarea now has a label.
+    - IT, **delete a form field**: says the form changes for every parent at once, and that sent applications keep their answers.
+  - **Priority rules.** Removing a tier, adding a template and adding a custom tier ask first. The dialog says where the new tier goes, how many children are in a tier being removed, and warns when the change leaves a tier that can never match anyone (a duplicate kind, or removing the only catch-all). ↑/↓ and renames save straight away. Every rules change ends with a toast that has an **Undo** button (added to the kit: `toast.success(msg, { action })`, shown for 10 s). Controls lock while a save is in flight, so two quick taps can't both build on a stale list.
+    - My calls, easy to revisit: ↑/↓ use Undo rather than a confirm each time, because moving a tier from #5 to #1 would otherwise take four dialogs. Custom tiers now go in just above the catch-all, like templates already did, instead of at the top (the audit called that surprising).
+    - On phones, tier rows now wrap, so names show in full and the buttons stay inside the card.
+  - **IT settings** have an explicit **Save settings** button, plus "Discard changes" and a "Not saved yet" note. Clearing a box no longer snaps it back. Inline errors with focus on the first one, plain-language hints, and a toast when saved.
+  - **Toasts** for every action above, plus accept and application submit. Accept and submit also block a second tap, so a double tap can't send two acceptances or create the child twice (both checked).
+  - No native `confirm()` left anywhere.
+  - **Page overflow.** Dialogs are fixed to the screen, and Chromium stretches the screen to fit a page that is too wide. So on the admin waitlist (+288 px) and the IT form (+102 px), the new dialogs were cut off and couldn't be confirmed on a phone. The waitlist table now scrolls sideways inside its card, and the form editor's rows wrap. Both pages are 0 px over now, and the walk's `32-admin-note-modal` step passes on phones. The card layout is still next.
+  - **Walk script** follows the new dialogs and captures them: `18a`, `19a`, `20a`, `31a`, `33a`, `41`, `51a`.
+  - **Checks:** `npm ci`, 28 unit tests, build, i18n extract (335 strings).
+    - Walk at 390 px and 1280 px: every step passes, no native dialogs, no console errors. Phone tap targets under 44 px are 39 % (268 of 691). The total is higher because the walk now includes dialog screens.
+    - A throwaway Playwright script (not committed) ran 40 behaviour checks at both widths and all passed: double taps on offer, accept, broadcast and submit; Escape; Undo; settings validation, persistence and discard; flag on and off; leave, withdraw and stop fee.
+    - JS is +6.6 KB gzipped (126.6 KB), mostly new copy, which appears both inline and in `en.json`. No `supabase/` or availability changes, so `test:db` and `test:parity` weren't needed.
+  - **Found:** after a decline, that child is "Next eligible" again at the same daycare (see *Questions for Will*). Also still without feedback: the waitlist's Flag, ↑/↓, Note and Ineligible, and the form editor's other edits. Both are added to their tasks.
+  - Next: **Daycare waitlist on a phone**.
 - **2026-12-14, Design foundations + phone header** (UX-9, UX-4).
   - **Kit** (`src/components/ui.tsx`, documented at the top of the file):
     - Type scale with a 14 px floor for must-read text. `Badge`, `Stat` hints and the new `Note` follow it; 12 px is kept for incidental metadata only.

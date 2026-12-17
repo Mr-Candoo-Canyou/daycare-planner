@@ -1,30 +1,55 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import type { FamilyChild, OfferView } from '../../backend/types'
-import { Badge, Button, Card, EmptyState, Modal, SectionTitle, Stat } from '../../components/ui'
+import type { FamilyChild, OfferView, PositionRow, SessionInfo } from '../../backend/types'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Modal, Note, SectionTitle, Stat, useToast } from '../../components/ui'
 
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-CA')
 }
 
+/** "A, B and C" in the UI language. */
+function listOf(lang: string, items: string[]): string {
+  return new Intl.ListFormat(lang, { type: 'conjunction' }).format(items)
+}
+
 function OfferModal({ offer, child, onClose }: { offer: OfferView; child: FamilyChild; onClose: () => void }) {
   const { t } = useTranslation()
+  const toast = useToast()
   const settings = useQuery(() => backend.getSettings())
   // Opt-in (Will, 2026-12-11): no higher-ranked list is kept, and no holding
   // fee is charged, unless the parent ticks one.
   const [retained, setRetained] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const inFlight = useRef(false)
   const fee = settings.data?.holdingFeeAnnual ?? 0
 
   const accept = async () => {
-    await backend.acceptOffer(offer.id, retained)
+    // A double tap must not send a second acceptance.
+    if (inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setFailed(false)
+    try {
+      await backend.acceptOffer(offer.id, retained)
+    } catch {
+      inFlight.current = false
+      setBusy(false)
+      setFailed(true)
+      return
+    }
+    toast.success(t('offer.acceptedToast', '{{child}} has a spot at {{daycare}}.', { child: child.name, daycare: offer.daycareName }))
     onClose()
+  }
+  const close = () => {
+    if (!inFlight.current) onClose()
   }
 
   return (
-    <Modal title={t('offer.modalTitle', 'Accept spot at {{daycare}}', { daycare: offer.daycareName })} onClose={onClose}>
+    <Modal title={t('offer.modalTitle', 'Accept spot at {{daycare}}', { daycare: offer.daycareName })} onClose={close}>
       <p className="text-sm text-slate-600">
         {t('offer.acceptIntro', '{{child}} will be enrolled at {{daycare}}. Waitlists you ranked below this daycare are released automatically.', {
           child: child.name,
@@ -63,11 +88,16 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
           </div>
         </div>
       )}
+      {failed && (
+        <Note tone="error" className="mt-4">
+          <p role="alert">{t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.')}</p>
+        </Note>
+      )}
       <div className="mt-4 flex justify-end gap-2">
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="secondary" onClick={close} disabled={busy}>
           {t('common.cancel', 'Cancel')}
         </Button>
-        <Button onClick={accept}>
+        <Button onClick={accept} busy={busy}>
           {retained.length > 0
             ? t('offer.acceptWithFee', 'Accept & pay ${{fee}} holding fee', { fee })
             : t('offer.acceptPlain', 'Accept spot')}
@@ -77,9 +107,127 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
   )
 }
 
+// One pending consequential action per child card, confirmed in a dialog.
+type Pending =
+  | { kind: 'decline'; offer: OfferView }
+  | { kind: 'leave'; position: PositionRow }
+  | { kind: 'withdraw' }
+  | { kind: 'stopFee' }
+
+function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending: Pending; onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const toast = useToast()
+  const name = child.name
+
+  switch (pending.kind) {
+    case 'decline': {
+      const daycare = pending.offer.daycareName
+      return (
+        <ConfirmDialog
+          title={t('offer.declineTitle', 'Decline the spot at {{daycare}}?', { daycare })}
+          confirmLabel={t('offer.declineConfirm', 'Decline the spot')}
+          cancelLabel={t('offer.declineCancel', 'Keep the offer')}
+          tone="danger"
+          onConfirm={async () => {
+            await backend.declineOffer(pending.offer.id)
+            toast.success(t('offer.declinedToast', 'You declined the spot at {{daycare}}. {{child}} is still on your waitlists.', { daycare, child: name }))
+          }}
+          onClose={onClose}
+        >
+          <p>{t('offer.declineBody', 'The spot goes to the next family on {{daycare}}’s waitlist.', { daycare })}</p>
+          <p>
+            {t('offer.declineStays', '{{child}} stays on all your waitlists, including {{daycare}}’s, in the same places.', {
+              child: name,
+              daycare,
+            })}
+          </p>
+        </ConfirmDialog>
+      )
+    }
+    case 'leave': {
+      const p = pending.position
+      const daycare = p.daycareName
+      const hasOffer = child.offers.some((o) => o.daycareId === p.daycareId)
+      const isLast = child.positions.length === 1 && !child.enrolledDaycareName
+      return (
+        <ConfirmDialog
+          title={t('family.leaveTitle', 'Take {{child}} off {{daycare}}’s waitlist?', { child: name, daycare })}
+          confirmLabel={t('family.leaveConfirm', 'Leave the waitlist')}
+          cancelLabel={t('family.leaveCancel', 'Stay on the list')}
+          tone="danger"
+          onConfirm={async () => {
+            await backend.withdraw(child.applicationId!, [p.daycareId])
+            toast.success(t('family.leftToast', '{{child}} is off {{daycare}}’s waitlist.', { child: name, daycare }))
+          }}
+          onClose={onClose}
+        >
+          <p>
+            {p.position !== null
+              ? t('family.leaveBodyPos', '{{child}} gives up place #{{pos}} right away.', { child: name, pos: p.position })
+              : t('family.leaveBody', '{{child}} gives up their place right away.', { child: name })}{' '}
+            {t('family.leavePermanent', 'It can’t be restored: joining again later would count from the new date.')}
+          </p>
+          {hasOffer && <p>{t('family.leaveCancelsOffer', 'The open offer from {{daycare}} is cancelled too.', { daycare })}</p>}
+          {isLast && <p>{t('family.leaveLast', 'This is {{child}}’s last waitlist, so the application closes.', { child: name })}</p>}
+        </ConfirmDialog>
+      )
+    }
+    case 'withdraw': {
+      const daycares = listOf(i18n.language, child.positions.map((p) => p.daycareName))
+      return (
+        <ConfirmDialog
+          title={t('family.withdrawTitle', 'Withdraw {{child}}’s application?', { child: name })}
+          confirmLabel={t('family.withdrawConfirm', 'Withdraw from every waitlist')}
+          cancelLabel={t('family.withdrawCancel', 'Keep the application')}
+          tone="danger"
+          onConfirm={async () => {
+            await backend.withdraw(child.applicationId!, null)
+            toast.success(t('family.withdrawnToast', '{{child}}’s application is withdrawn.', { child: name }))
+          }}
+          onClose={onClose}
+        >
+          <p>{t('family.withdrawBody', '{{child}} comes off every waitlist right away: {{daycares}}.', { child: name, daycares })}</p>
+          {child.offers.length > 0 && <p>{t('family.withdrawCancelsOffers', 'Open offers are cancelled too.')}</p>}
+          <p>{t('family.withdrawPermanent', 'Places can’t be restored: applying again later would count from the new date.')}</p>
+        </ConfirmDialog>
+      )
+    }
+    case 'stopFee': {
+      const held = child.positions.filter((p) => p.heldByFee).map((p) => p.daycareName)
+      return (
+        <ConfirmDialog
+          title={t('family.stopFeeTitle', 'Stop the holding fee?')}
+          confirmLabel={t('family.stopFeeConfirm', 'Stop the fee and leave those lists')}
+          cancelLabel={t('family.stopFeeCancel', 'Keep the fee')}
+          tone="danger"
+          onConfirm={async () => {
+            await backend.lapseHoldingFee(child.holdingFee!.id)
+            toast.success(t('family.stopFeeToast', 'Holding fee stopped. {{child}} is off the waitlists it kept.', { child: name }))
+          }}
+          onClose={onClose}
+        >
+          <p>
+            {held.length > 0
+              ? t('family.stopFeeBodyList', '{{child}} comes off the waitlists the fee keeps, right away: {{daycares}}.', {
+                  child: name,
+                  daycares: listOf(i18n.language, held),
+                })
+              : t('family.stopFeeBody', '{{child}} comes off the waitlists the fee keeps, right away.', { child: name })}
+          </p>
+          {child.enrolledDaycareName && (
+            <p>{t('family.stopFeeKeepsSpot', '{{child}} keeps their spot at {{daycare}}.', { child: name, daycare: child.enrolledDaycareName })}</p>
+          )}
+          <p>{t('family.stopFeePermanent', 'Those places can’t be restored, and fees already paid aren’t refunded.')}</p>
+        </ConfirmDialog>
+      )
+    }
+  }
+}
+
 function ChildCard({ child }: { child: FamilyChild }) {
   const { t } = useTranslation()
   const [offerModal, setOfferModal] = useState<OfferView | null>(null)
+  const [pending, setPending] = useState<Pending | null>(null)
 
   const totalAhead = child.positions.reduce((s, p) => s + Math.max(0, (p.position ?? 1) - 1), 0)
   const totalOpenSpots = child.positions.reduce((s, p) => s + p.openSpots, 0)
@@ -122,7 +270,7 @@ function ChildCard({ child }: { child: FamilyChild }) {
             </div>
             <div className="flex gap-2">
               <Button onClick={() => setOfferModal(offer)}>{t('offer.accept', 'Accept…')}</Button>
-              <Button variant="secondary" onClick={() => backend.declineOffer(offer.id)}>
+              <Button variant="secondary" onClick={() => setPending({ kind: 'decline', offer })}>
                 {t('offer.decline', 'Decline')}
               </Button>
             </div>
@@ -161,13 +309,7 @@ function ChildCard({ child }: { child: FamilyChild }) {
                       : '—'}
                   </td>
                   <td className="text-right">
-                    <Button
-                      variant="danger"
-                      onClick={() => {
-                        if (confirm(t('family.confirmLeave', 'Leave this waitlist? Your place cannot be restored — rejoining starts a new application date.')))
-                          backend.withdraw(child.applicationId!, [p.daycareId])
-                      }}
-                    >
+                    <Button variant="danger" onClick={() => setPending({ kind: 'leave', position: p })}>
                       {t('family.leaveList', 'Leave list')}
                     </Button>
                   </td>
@@ -183,13 +325,7 @@ function ChildCard({ child }: { child: FamilyChild }) {
           </p>
           {child.applicationStatus === 'pending' && (
             <div className="mt-2">
-              <Button
-                variant="danger"
-                onClick={() => {
-                  if (confirm(t('family.confirmWithdraw', 'Withdraw this application from all daycares?')))
-                    backend.withdraw(child.applicationId!, null)
-                }}
-              >
+              <Button variant="danger" onClick={() => setPending({ kind: 'withdraw' })}>
                 {t('family.withdrawAll', 'Withdraw application everywhere')}
               </Button>
             </div>
@@ -206,13 +342,7 @@ function ChildCard({ child }: { child: FamilyChild }) {
                 count: child.holdingFee.retainedCount,
               })}
             </span>
-            <Button
-              variant="danger"
-              onClick={() => {
-                if (confirm(t('family.confirmStopFee', 'Stop paying the holding fee? Your held places are released immediately and cannot be restored.')))
-                  backend.lapseHoldingFee(child.holdingFee!.id)
-              }}
-            >
+            <Button variant="danger" onClick={() => setPending({ kind: 'stopFee' })}>
               {t('family.stopFee', 'Stop paying / release held places')}
             </Button>
           </div>
@@ -228,6 +358,87 @@ function ChildCard({ child }: { child: FamilyChild }) {
       )}
 
       {offerModal && <OfferModal offer={offerModal} child={child} onClose={() => setOfferModal(null)} />}
+      {pending && <ChildConfirm child={child} pending={pending} onClose={() => setPending(null)} />}
+    </Card>
+  )
+}
+
+// Sharing contact details with funders (SPEC §4.8.1) is consent, so it's
+// asked for in a dialog that shows exactly what is shared. Removing the
+// flag only takes privacy back, so it happens straight away.
+function OutreachCard({ session }: { session: SessionInfo }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [asking, setAsking] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const flagged = !!session.willingFlagAt
+
+  const remove = async () => {
+    setRemoving(true)
+    try {
+      await backend.setWillingFlag(false)
+      toast.success(t('outreach.removedToast', 'Your contact details are hidden from funders.'))
+    } catch {
+      toast.error(t('outreach.removeFailed', 'Your details are still shared: that didn’t go through. Check your connection and try again.'))
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  return (
+    <Card className="mt-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-xl">
+          <div className="font-semibold text-arctic-800">{t('outreach.title', 'Help start a new daycare in Iqaluit')}</div>
+          <p className="mt-1 text-sm text-slate-600">
+            {t(
+              'outreach.body',
+              'Iqaluit needs more childcare capacity. If you flag yourself here, you consent to funders and government bodies seeing your name and contact information so they can invite you to planning meetings and share grants for starting new childcare organizations. You can remove the flag at any time; removal immediately hides your details.'
+            )}
+          </p>
+        </div>
+        {flagged ? (
+          <Button variant="danger" busy={removing} onClick={remove}>
+            {t('outreach.remove', 'Remove my flag')}
+          </Button>
+        ) : (
+          <Button variant="secondary" onClick={() => setAsking(true)}>
+            {t('outreach.set', 'I’m willing to help — share my contact info')}
+          </Button>
+        )}
+      </div>
+      {flagged && (
+        <p className="mt-2 text-sm text-emerald-800">
+          {t('outreach.activeSince', 'Flag active since {{date}}. Funders can see your name and contact details.', {
+            date: fmtDate(session.willingFlagAt!),
+          })}
+        </p>
+      )}
+      <ConfirmDialog
+        open={asking}
+        title={t('outreach.confirmTitle', 'Share your contact details with funders?')}
+        confirmLabel={t('outreach.confirm', 'Share my contact details')}
+        cancelLabel={t('outreach.confirmCancel', 'Not now')}
+        onConfirm={async () => {
+          await backend.setWillingFlag(true)
+          toast.success(t('outreach.sharedToast', 'Your contact details are now shared with funders.'))
+        }}
+        onClose={() => setAsking(false)}
+      >
+        <p>{t('outreach.confirmBody', 'Funders and government staff working on childcare will see:')}</p>
+        <ul className="list-disc space-y-1 pl-6 font-medium text-slate-900">
+          <li>{session.name}</li>
+          <li>{session.email}</li>
+          {session.mobile && <li>{session.mobile}</li>}
+        </ul>
+        <p>
+          {t(
+            'outreach.confirmUse',
+            'They may contact you about planning meetings and grants for starting new childcare. They don’t see anything about your children.'
+          )}
+        </p>
+        <p>{t('outreach.confirmRemove', 'You can remove this here at any time, and your details are hidden straight away.')}</p>
+      </ConfirmDialog>
     </Card>
   )
 }
@@ -255,32 +466,7 @@ export function FamilyPage() {
         <ChildCard key={c.childId} child={c} />
       ))}
 
-      <Card className="mt-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="max-w-xl">
-            <div className="font-semibold text-arctic-800">{t('outreach.title', 'Help start a new daycare in Iqaluit')}</div>
-            <p className="mt-1 text-sm text-slate-600">
-              {t(
-                'outreach.body',
-                'Iqaluit needs more childcare capacity. If you flag yourself here, you consent to funders and government bodies seeing your name and contact information so they can invite you to planning meetings and share grants for starting new childcare organizations. You can remove the flag at any time; removal immediately hides your details.'
-              )}
-            </p>
-          </div>
-          <Button
-            variant={session.willingFlagAt ? 'danger' : 'primary'}
-            onClick={() => backend.setWillingFlag(!session.willingFlagAt)}
-          >
-            {session.willingFlagAt ? t('outreach.remove', 'Remove my flag') : t('outreach.set', 'I’m willing to help — share my contact info')}
-          </Button>
-        </div>
-        {session.willingFlagAt && (
-          <p className="mt-2 text-xs text-emerald-700">
-            {t('outreach.activeSince', 'Flag active since {{date}}. Funders can see your name and contact details.', {
-              date: fmtDate(session.willingFlagAt),
-            })}
-          </p>
-        )}
-      </Card>
+      <OutreachCard session={session} />
     </div>
   )
 }

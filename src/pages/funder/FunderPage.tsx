@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import { Badge, Button, Card, EmptyState, SectionTitle, Stat } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, SectionTitle, Stat, inputClass, useToast } from '../../components/ui'
 
 function downloadCsv(filename: string, rows: (string | number)[][]) {
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -24,6 +24,9 @@ export function FunderPage() {
   const flaggedQ = useQuery(() => backend.listFlaggedParents(), [session?.userId])
   const broadcastsQ = useQuery(() => backend.listBroadcasts(), [session?.userId])
   const [message, setMessage] = useState('')
+  // The message as it was when Send was tapped: the preview must match what goes out.
+  const [toSend, setToSend] = useState<string | null>(null)
+  const toast = useToast()
   if (!session || !overviewQ.data) return null
 
   const agg = overviewQ.data
@@ -38,11 +41,11 @@ export function FunderPage() {
       ...agg.perDaycare.map((p) => [p.name, p.capacity, p.enrolled, p.waitlist]),
     ])
 
-  const sendBroadcast = async () => {
-    const body = message.trim()
-    if (!body) return
-    await backend.sendBroadcast(body)
+  const sendBroadcast = async (body: string) => {
+    // The backend counts recipients at send time; someone may have removed their flag meanwhile.
+    const reached = await backend.sendBroadcast(body)
     setMessage('')
+    toast.success(t('funder.broadcastSent', 'Message sent. Parents it went to: {{count}}.', { count: reached }))
   }
 
   return (
@@ -151,21 +154,44 @@ export function FunderPage() {
 
         <Card>
           <h3 className="mb-2 font-semibold text-arctic-800">{t('funder.broadcastTitle', 'Message flagged parents')}</h3>
-          <textarea
-            className="w-full rounded-lg border border-slate-300 p-2 text-sm"
-            rows={4}
-            placeholder={t('funder.broadcastPh', 'e.g. Invitation: community childcare planning meeting, grants available for starting new childcare organizations…')}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-          />
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-xs text-slate-500">
+          <Field label={t('funder.broadcastLabel', 'Message')}>
+            <textarea
+              className={inputClass}
+              rows={4}
+              placeholder={t('funder.broadcastPh', 'e.g. Invitation: community childcare planning meeting, grants available for starting new childcare organizations…')}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+          </Field>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm text-slate-600">
               {t('funder.broadcastCount', 'Will reach {{count}} parent(s) via their preferred channels.', { count: flagged.length })}
             </span>
-            <Button disabled={!message.trim() || flagged.length === 0} onClick={sendBroadcast}>
+            <Button disabled={!message.trim() || flagged.length === 0} onClick={() => setToSend(message.trim())}>
               {t('funder.broadcastSend', 'Send broadcast')}
             </Button>
           </div>
+          <ConfirmDialog
+            open={toSend !== null}
+            title={t('funder.broadcastConfirmTitle', 'Send this message to every flagged parent?')}
+            confirmLabel={t('funder.broadcastConfirm', 'Send the message')}
+            cancelLabel={t('funder.broadcastKeepEditing', 'Keep editing')}
+            onConfirm={() => sendBroadcast(toSend!)}
+            onClose={() => setToSend(null)}
+          >
+            <p className="font-medium text-slate-900">
+              {t('funder.broadcastRecipients', 'Parents who will get it: {{count}}', { count: flagged.length })}
+            </p>
+            <blockquote className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-3 text-slate-900">
+              {toSend}
+            </blockquote>
+            <p>
+              {t(
+                'funder.broadcastHow',
+                'Each parent gets it by text message, app notification or email, depending on what they’ve set up. It can’t be unsent.'
+              )}
+            </p>
+          </ConfirmDialog>
           {broadcasts.length > 0 && (
             <div className="mt-3 border-t border-slate-100 pt-2">
               <div className="mb-1 text-xs font-medium text-slate-500">{t('funder.broadcastHistory', 'Sent messages')}</div>

@@ -456,19 +456,25 @@ function ConfirmDialogPanel({
 // ------------------------------------------------------------------- toasts
 
 type ToastTone = 'success' | 'error' | 'info'
-interface ToastItem {
+export interface ToastOptions {
+  /** One follow-up, such as "Undo". Tapping it runs onClick and closes the toast. */
+  action?: { label: string; onClick: () => void }
+}
+interface ToastItem extends ToastOptions {
   id: number
   tone: ToastTone
   message: ReactNode
 }
 export interface ToastApi {
-  success: (message: ReactNode) => void
-  error: (message: ReactNode) => void
-  info: (message: ReactNode) => void
+  success: (message: ReactNode, options?: ToastOptions) => void
+  error: (message: ReactNode, options?: ToastOptions) => void
+  info: (message: ReactNode, options?: ToastOptions) => void
 }
 
 const ToastContext = createContext<ToastApi | null>(null)
 const TOAST_MS = 6000
+// Long enough to read the message and reach the button.
+const TOAST_ACTION_MS = 10000
 
 /** Mount once near the root. Success and info toasts clear themselves; errors stay until dismissed. */
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -476,15 +482,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(0)
   const dismiss = useCallback((id: number) => setItems((xs) => xs.filter((x) => x.id !== id)), [])
   const show = useCallback(
-    (tone: ToastTone, message: ReactNode) => {
+    (tone: ToastTone, message: ReactNode, options?: ToastOptions) => {
       const id = ++nextId.current
-      setItems((xs) => [...xs.slice(-2), { id, tone, message }])
-      if (tone !== 'error') setTimeout(() => dismiss(id), TOAST_MS)
+      setItems((xs) => [...xs.slice(-2), { id, tone, message, action: options?.action }])
+      if (tone !== 'error') setTimeout(() => dismiss(id), options?.action ? TOAST_ACTION_MS : TOAST_MS)
     },
     [dismiss]
   )
   const api = useMemo<ToastApi>(
-    () => ({ success: (m) => show('success', m), error: (m) => show('error', m), info: (m) => show('info', m) }),
+    () => ({
+      success: (m, o) => show('success', m, o),
+      error: (m, o) => show('error', m, o),
+      info: (m, o) => show('info', m, o),
+    }),
     [show]
   )
   return (
@@ -528,6 +538,17 @@ function ToastRegion({ items, onDismiss }: { items: ToastItem[]; onDismiss: (id:
               {tone.glyph}
             </span>
             <div className="min-w-0 flex-1 py-2 text-sm">{item.message}</div>
+            {item.action && (
+              <button
+                className={`shrink-0 rounded-lg px-3 text-sm font-semibold text-white underline underline-offset-2 hover:bg-white/10 ${focusRing} min-h-9 pointer-coarse:min-h-11`}
+                onClick={() => {
+                  onDismiss(item.id)
+                  item.action!.onClick()
+                }}
+              >
+                {item.action.label}
+              </button>
+            )}
             <button
               className={`flex shrink-0 items-center justify-center rounded-lg text-white/80 hover:bg-white/10 hover:text-white ${focusRing} min-h-9 min-w-9 pointer-coarse:min-h-11 pointer-coarse:min-w-11`}
               onClick={() => onDismiss(item.id)}

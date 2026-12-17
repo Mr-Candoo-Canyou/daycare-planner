@@ -205,18 +205,30 @@ async function walk(browser, vp) {
     await shot(page, vp, '17-parent-family-after-accept')
   })
 
-  // Parent declining (one tap)
+  // Parent declining (asks first since 2026-12-16)
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Leah Qanatsiaq')
     await page.getByRole('button', { name: /^Decline$/ }).click()
+    await page.waitForSelector('[role="alertdialog"]')
+    await shot(page, vp, '18a-parent-decline-confirm')
+    await page.getByRole('button', { name: 'Decline the spot' }).click()
+    await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
     await shot(page, vp, '18-parent-after-decline')
   })
 
-  // Parent withdrawing everywhere
+  // Parent sharing contact details with funders, then withdrawing everywhere
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Dora Angutialuk')
     await shot(page, vp, '19-parent-dora-family')
+    await page.getByRole('button', { name: /willing to help/ }).click()
+    await page.waitForSelector('[role="alertdialog"]')
+    await shot(page, vp, '19a-parent-outreach-confirm')
+    await page.getByRole('button', { name: 'Not now' }).click()
     await page.getByRole('button', { name: /Withdraw application everywhere/ }).click()
+    await page.waitForSelector('[role="alertdialog"]')
+    await shot(page, vp, '20a-parent-withdraw-confirm')
+    await page.getByRole('button', { name: 'Withdraw from every waitlist' }).click()
+    await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
     await shot(page, vp, '20-parent-after-withdraw')
   })
 
@@ -239,6 +251,10 @@ async function walk(browser, vp) {
     const offer = page.getByRole('button', { name: 'Offer the spot' })
     if (await offer.isEnabled()) {
       await offer.click()
+      await page.waitForSelector('[role="alertdialog"]')
+      await shot(page, vp, '31a-admin-offer-confirm')
+      await page.getByRole('button', { name: /^Offer the spot to / }).click()
+      await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
       await shot(page, vp, '31-admin-after-offer')
     }
     await tryStep(vp, '32-admin-note-modal', async () => {
@@ -249,6 +265,10 @@ async function walk(browser, vp) {
     await page.goto(BASE + '/policies')
     await page.waitForSelector('h3')
     await shot(page, vp, '33-admin-policies')
+    await page.getByRole('button', { name: /^Remove “/ }).first().click()
+    await page.waitForSelector('[role="alertdialog"]')
+    await shot(page, vp, '33a-admin-policy-remove-confirm')
+    await page.getByRole('button', { name: 'Cancel' }).click()
   })
 
   // Daycare staff
@@ -261,6 +281,11 @@ async function walk(browser, vp) {
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Meeka Arnaquq')
     await shot(page, vp, '40-funder-dashboard')
+    await page.getByLabel('Message').fill('Planning meeting at the Elders Centre, Thursday 7 pm. Grants for new childcare organizations will be explained.')
+    await page.getByRole('button', { name: 'Send broadcast' }).click()
+    await page.waitForSelector('[role="alertdialog"]')
+    await shot(page, vp, '41-funder-broadcast-confirm')
+    await page.getByRole('button', { name: 'Keep editing' }).click()
   })
 
   // IT admin
@@ -275,6 +300,12 @@ async function walk(browser, vp) {
     ]) {
       await page.getByRole('button', { name: label }).click()
       await shot(page, vp, slug)
+      if (slug === '51-it-form') {
+        await page.locator('button[aria-label^="Delete “"]:not([disabled])').first().click()
+        await page.waitForSelector('[role="alertdialog"]')
+        await shot(page, vp, '51a-it-field-delete-confirm')
+        await page.getByRole('button', { name: 'Cancel' }).click()
+      }
     }
   })
 }

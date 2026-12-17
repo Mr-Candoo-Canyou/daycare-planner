@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../../backend'
 import type { FormField } from '../../domain/types'
-import { Badge, Button, Card, SectionTitle } from '../../components/ui'
+import { Badge, Button, Card, SectionTitle, useToast } from '../../components/ui'
 import { AvailabilityStrip } from '../../components/Availability'
 
 // Unified application (SPEC §4.2.1). The form renders dynamically from the
@@ -17,6 +17,10 @@ export function ApplyPage() {
   const [values, setValues] = useState<Record<string, string | boolean>>({})
   const [ranked, setRanked] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  // A double tap must not send two applications.
+  const inFlight = useRef(false)
+  const toast = useToast()
 
   const schema = schemaQ.data
   const daycares = daycaresQ.data ?? []
@@ -37,6 +41,7 @@ export function ApplyPage() {
     })
 
   const submit = async () => {
+    if (inFlight.current) return
     for (const f of schema.fields) {
       if (f.required && !values[f.id]) {
         setError(t('apply.missingField', 'Please fill in “{{field}}”.', { field: f.label }))
@@ -48,6 +53,9 @@ export function ApplyPage() {
       return
     }
     const systemIds = ['name', 'dob', 'desiredStartDate', 'indigenous', 'sibling', 'staffChild', 'neighbourhood']
+    inFlight.current = true
+    setSubmitting(true)
+    setError(null)
     try {
       await backend.submitApplication({
         name: String(values.name ?? ''),
@@ -62,8 +70,13 @@ export function ApplyPage() {
         formData: Object.fromEntries(Object.entries(values).filter(([k]) => !systemIds.includes(k))),
         rankedDaycareIds: ranked,
       })
+      toast.success(
+        t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: String(values.name ?? '').trim() })
+      )
       navigate('/family')
     } catch (e) {
+      inFlight.current = false
+      setSubmitting(false)
       setError((e as Error).message)
     }
   }
@@ -177,7 +190,9 @@ export function ApplyPage() {
 
       {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}
       <div className="mt-4 flex items-center gap-3">
-        <Button onClick={submit}>{t('apply.submit', 'Submit application — free')}</Button>
+        <Button onClick={submit} busy={submitting}>
+          {t('apply.submit', 'Submit application — free')}
+        </Button>
         <span className="text-xs text-slate-500">
           {t('apply.submitNote', 'You can edit rankings, leave individual waitlists, or withdraw at any time.')}
         </span>

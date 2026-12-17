@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import type { FormFieldType } from '../../domain/types'
-import { Badge, Button, Card, SectionTitle } from '../../components/ui'
+import type { FormField, FormFieldType, Settings } from '../../domain/types'
+import { Badge, Button, Card, ConfirmDialog, Field, SectionTitle, inputClass, useToast } from '../../components/ui'
 
 type Tab = 'settings' | 'form' | 'templates' | 'users' | 'audit'
 
@@ -47,59 +47,136 @@ export function ItAdminPage() {
 }
 
 function SettingsTab() {
-  const { t } = useTranslation()
   const q = useQuery(() => backend.getSettings())
   if (!q.data) return null
-  const s = q.data
+  return <SettingsForm saved={q.data} />
+}
+
+type SettingsDraft = Record<keyof Settings, string>
+const settingKeys: (keyof Settings)[] = ['offerWindowDays', 'holdingFeeAnnual', 'graceDays']
+const toDraft = (s: Settings): SettingsDraft => ({
+  offerWindowDays: String(s.offerWindowDays),
+  holdingFeeAnnual: String(s.holdingFeeAnnual),
+  graceDays: String(s.graceDays),
+})
+
+// Edits stay local until Save: clearing a box to retype it no longer saves
+// (or snaps back to a minimum) on every keystroke.
+function SettingsForm({ saved }: { saved: Settings }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [draft, setDraft] = useState<SettingsDraft>(() => toDraft(saved))
+  const [errors, setErrors] = useState<Partial<Record<keyof Settings, string>>>({})
+  const [busy, setBusy] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const dirty = settingKeys.some((k) => draft[k].trim() !== String(saved[k]))
+
+  const parse = (): { values: Settings | null; errors: Partial<Record<keyof Settings, string>> } => {
+    const errs: Partial<Record<keyof Settings, string>> = {}
+    const whole = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s.trim()) : NaN)
+    const offerWindowDays = whole(draft.offerWindowDays)
+    if (!(offerWindowDays >= 1)) errs.offerWindowDays = t('it.errDaysMin1', 'Enter a whole number of days, 1 or more.')
+    const fee = /^\d+(\.\d{1,2})?$/.test(draft.holdingFeeAnnual.trim()) ? Number(draft.holdingFeeAnnual.trim()) : NaN
+    if (!(fee >= 0)) errs.holdingFeeAnnual = t('it.errFee', 'Enter an amount in dollars, 0 or more, like 150 or 150.50.')
+    const graceDays = whole(draft.graceDays)
+    if (!(graceDays >= 0)) errs.graceDays = t('it.errDaysMin0', 'Enter a whole number of days, 0 or more.')
+    return Object.keys(errs).length ? { values: null, errors: errs } : { values: { offerWindowDays, holdingFeeAnnual: fee, graceDays }, errors: errs }
+  }
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (busy) return
+    const { values, errors: errs } = parse()
+    setErrors(errs)
+    if (!values) {
+      requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+      return
+    }
+    const patch: Partial<Settings> = {}
+    for (const k of settingKeys) if (values[k] !== saved[k]) patch[k] = values[k]
+    setBusy(true)
+    try {
+      await backend.updateSettings(patch)
+      setDraft(toDraft({ ...saved, ...patch }))
+      toast.success(t('it.settingsSaved', 'Settings saved.'))
+    } catch {
+      toast.error(t('it.settingsFailed', 'Settings weren’t saved. Check your connection and try again.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const input = (key: keyof Settings, mode: 'numeric' | 'decimal') => (
+    <input
+      className={`${inputClass} max-w-40`}
+      inputMode={mode}
+      autoComplete="off"
+      value={draft[key]}
+      onChange={(e) => {
+        setDraft((d) => ({ ...d, [key]: e.target.value }))
+        if (errors[key]) setErrors((x) => ({ ...x, [key]: undefined }))
+      }}
+    />
+  )
+
   return (
     <Card className="max-w-xl">
-      <div className="space-y-4">
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-600">{t('it.offerWindow', 'Offer acceptance window (days)')}</span>
-          <input
-            type="number"
-            min={1}
-            className="w-32 rounded-lg border border-slate-300 px-2 py-1.5"
-            value={s.offerWindowDays}
-            onChange={(e) => backend.updateSettings({ offerWindowDays: Math.max(1, Number(e.target.value) || 1) })}
-          />
-          <span className="ml-2 text-xs text-slate-500">
-            {t('it.offerWindowNote', 'Applies to new offers; expiry is computed server-side at offer creation (SPEC §4.2.3).')}
-          </span>
-        </label>
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-600">{t('it.holdingFee', 'Annual holding fee, per child ($)')}</span>
-          <input
-            type="number"
-            min={0}
-            className="w-32 rounded-lg border border-slate-300 px-2 py-1.5"
-            value={s.holdingFeeAnnual}
-            onChange={(e) => backend.updateSettings({ holdingFeeAnnual: Math.max(0, Number(e.target.value) || 0) })}
-          />
-        </label>
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-slate-600">{t('it.graceDays', 'Holding fee renewal grace period (days)')}</span>
-          <input
-            type="number"
-            min={0}
-            className="w-32 rounded-lg border border-slate-300 px-2 py-1.5"
-            value={s.graceDays}
-            onChange={(e) => backend.updateSettings({ graceDays: Math.max(0, Number(e.target.value) || 0) })}
-          />
-        </label>
+      <form ref={form} noValidate onSubmit={submit} className="space-y-5">
+        <Field
+          label={t('it.offerWindow', 'Offer acceptance window (days)')}
+          hint={t('it.offerWindowHint', 'How long a family has to answer an offer. Applies to offers made after you save; offers already sent keep their deadline.')}
+          error={errors.offerWindowDays}
+        >
+          {input('offerWindowDays', 'numeric')}
+        </Field>
+        <Field
+          label={t('it.holdingFee', 'Annual holding fee, per child ($)')}
+          hint={t('it.holdingFeeHint', 'What a family pays each year to keep places on higher-ranked waitlists after accepting a spot.')}
+          error={errors.holdingFeeAnnual}
+        >
+          {input('holdingFeeAnnual', 'decimal')}
+        </Field>
+        <Field
+          label={t('it.graceDays', 'Holding fee renewal grace period (days)')}
+          hint={t('it.graceDaysHint', 'Extra days a family has to renew the holding fee before their kept places are released.')}
+          error={errors.graceDays}
+        >
+          {input('graceDays', 'numeric')}
+        </Field>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+          <Button type="submit" busy={busy} disabled={!dirty}>
+            {t('it.saveSettings', 'Save settings')}
+          </Button>
+          {dirty && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setDraft(toDraft(saved))
+                setErrors({})
+              }}
+            >
+              {t('it.discardSettings', 'Discard changes')}
+            </Button>
+          )}
+          {dirty && !busy && <span className="text-sm text-slate-600">{t('it.unsaved', 'Not saved yet')}</span>}
+        </div>
         <p className="text-xs text-slate-500">
           {t('it.credsNote', 'In production this tab also holds Twilio (SMS) and Firebase Cloud Messaging (push) credentials — omitted from the demo build.')}
         </p>
-      </div>
+      </form>
     </Card>
   )
 }
 
 function FormTab() {
   const { t } = useTranslation()
+  const toast = useToast()
   const q = useQuery(() => backend.getFormSchema())
   const [newFieldLabel, setNewFieldLabel] = useState('')
   const [newFieldType, setNewFieldType] = useState<FormFieldType>('text')
+  const [deleting, setDeleting] = useState<FormField | null>(null)
   if (!q.data) return null
   const schema = q.data
   const fields = schema.fields
@@ -112,9 +189,10 @@ function FormTab() {
       <ol className="space-y-2">
         {fields.map((f, i) => (
           <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2">
-            <div className="flex items-center gap-2">
+            {/* Wraps on phones: a page wider than the screen stretches dialogs off-screen. */}
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <input
-                className="w-72 rounded border border-transparent px-1 text-sm font-medium hover:border-slate-300"
+                className="w-72 max-w-full rounded border border-transparent px-1 text-sm font-medium hover:border-slate-300"
                 defaultValue={f.label}
                 onBlur={(e) => {
                   if (e.target.value.trim() && e.target.value !== f.label) {
@@ -164,7 +242,8 @@ function FormTab() {
               <Button
                 variant="danger"
                 disabled={f.system}
-                onClick={() => backend.saveFormSchema(fields.filter((x) => x.id !== f.id))}
+                aria-label={t('it.deleteField', 'Delete “{{field}}”', { field: f.label })}
+                onClick={() => setDeleting(f)}
               >
                 ✕
               </Button>
@@ -209,6 +288,21 @@ function FormTab() {
       <p className="mt-2 text-xs text-slate-400">
         {t('it.schemaVersion', 'Schema version {{v}} — applications record the version they were submitted under.', { v: schema.version })}
       </p>
+      {deleting && (
+        <ConfirmDialog
+          title={t('it.deleteFieldTitle', 'Delete the “{{field}}” field?', { field: deleting.label })}
+          confirmLabel={t('it.deleteFieldConfirm', 'Delete the field')}
+          tone="danger"
+          onConfirm={async () => {
+            await backend.saveFormSchema(fields.filter((x) => x.id !== deleting.id))
+            toast.success(t('it.fieldDeleted', 'Deleted “{{field}}” from the application form.', { field: deleting.label }))
+          }}
+          onClose={() => setDeleting(null)}
+        >
+          <p>{t('it.deleteFieldBody', 'The application form changes for every parent straight away: new applications won’t ask this.')}</p>
+          <p>{t('it.deleteFieldKept', 'Applications already sent keep their answers.')}</p>
+        </ConfirmDialog>
+      )}
     </Card>
   )
 }
