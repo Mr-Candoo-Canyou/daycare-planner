@@ -14,13 +14,13 @@ Write instructions for the next session here. A session handles these first, the
 
 - **A declined offer takes the child off that daycare's list. An unanswered offer skips them once; a second unanswered offer counts as a decline.** Answered 2026-12-17; this replaces the 2026-12-16 question about declines.
   - Will's words: *"After a parent declines, they should be taken off that list."* Then, on offers that expire unanswered: *"Not answering => skipped for the open spot but keep their place on next eligible. Not answering a 2nd time equals a decline."*
+  - Will's example (2026-12-18), which settles how it works: *"A daycare offers child 1 a spot. After a certain amount of time they hear nothing back so they offer the spot to child 2 who is next on their list. Next time something opens up, they offer child 1 the spot again; if they hear nothing back, child 1 is removed from their list."*
   - What that means:
     - **Decline:** the child's place at the offering daycare is released straight away, the same as "Leave list". It can't be restored, and if it was the child's last list, the application closes. Other lists are untouched.
-    - **First unanswered offer:** the spot they didn't answer goes to the next eligible child. The child keeps their place on the list and is back in line for the next spot.
+    - **First unanswered offer:** that spot goes to the next child on the list. The skipped child keeps their place, so the next time a spot opens, they're offered it again in their usual order.
     - **Second unanswered offer from the same daycare:** treated exactly like a decline. Count unanswered offers per waitlist place (entry), not per child.
-  - Decide and log, since Will didn't say:
-    - When "skipped for the open spot" ends. A suggested rule: the child is passed over for that daycare's next offer (the one that refills the spot they missed), then is back in their usual place.
-    - What happens if nobody else is eligible: probably offer it to them again rather than leave the spot empty.
+    - So the skip lasts for one offer: the daycare's next offer after the expiry, which refills the spot the child missed. After that offer goes out, the child is back in their usual place.
+  - Decide and log, since Will didn't say: what happens if nobody else is eligible when the spot is refilled. Probably offer it to the skipped child again rather than leave the spot empty (that would count as their second offer).
   - The work:
     - Both backends:
       - Engine (`src/domain/waitlist.ts`): `declineOffer()`, `expireOffers()` and `nextEligible()`.
@@ -165,7 +165,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
-- **2026-12-17**: Will answered the decline question. A declined offer takes the child off that daycare's list. An unanswered offer passes the child over for that spot but keeps their place; a second unanswered offer counts as a decline. Recorded under *Notes from Will* for tonight's session.
+- **2026-12-17**: Will answered the decline question. A declined offer takes the child off that daycare's list. An unanswered offer passes the child over for that spot but keeps their place, so they're offered the next spot that opens; a second unanswered offer counts as a decline. Recorded under *Notes from Will* (with Will's worked example from 2026-12-18) for the next session.
 - **2026-12-16, Safe actions** (UX-2, persona review #12).
   - **Confirm first, with the consequence in plain words and a specific verb on the button.** Cancel buttons say what you keep ("Keep the offer", "Stay on the list"). Dialogs for destructive actions open with the focus on the cancel button.
     - Parent, **Decline**: the spot goes to the next family; the child stays on all their waitlists, in the same places.
