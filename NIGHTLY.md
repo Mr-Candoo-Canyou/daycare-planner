@@ -12,29 +12,6 @@ Working interpretation (edit if it's wrong): the people this is for should be ab
 
 Write instructions for the next session here. A session handles these first, then deletes the ones it has finished.
 
-- **A declined offer takes the child off that daycare's list. An unanswered offer skips them once; a second unanswered offer counts as a decline.** Answered 2026-12-17; this replaces the 2026-12-16 question about declines.
-  - Will's words: *"After a parent declines, they should be taken off that list."* Then, on offers that expire unanswered: *"Not answering => skipped for the open spot but keep their place on next eligible. Not answering a 2nd time equals a decline."*
-  - Will's example (2026-12-18), which settles how it works: *"A daycare offers child 1 a spot. After a certain amount of time they hear nothing back so they offer the spot to child 2 who is next on their list. Next time something opens up, they offer child 1 the spot again; if they hear nothing back, child 1 is removed from their list."*
-  - What that means:
-    - **Decline:** the child's place at the offering daycare is released straight away, the same as "Leave list". It can't be restored, and if it was the child's last list, the application closes. Other lists are untouched.
-    - **First unanswered offer:** that spot goes to the next child on the list. The skipped child keeps their place, so the next time a spot opens, they're offered it again in their usual order.
-    - **Second unanswered offer from the same daycare:** treated exactly like a decline. Count unanswered offers per waitlist place (entry), not per child.
-    - So the skip lasts for one offer: the daycare's next offer after the expiry, which refills the spot the child missed. After that offer goes out, the child is back in their usual place.
-  - Decide and log, since Will didn't say: what happens if nobody else is eligible when the spot is refilled. Probably offer it to the skipped child again rather than leave the spot empty (that would count as their second offer).
-  - The work:
-    - Both backends:
-      - Engine (`src/domain/waitlist.ts`): `declineOffer()`, `expireOffers()` and `nextEligible()`.
-      - SQL, in a new migration: `public.decline_offer()` and `public.expire_offers()`, plus whatever the skip needs on `waitlist_entries`.
-      - The admin page picks "Next eligible" from the waitlist rows (`rows.find(r => !r.hasOpenOffer)`), so the skip also has to reach those rows, including in `public.daycare_waitlist()`.
-    - Unit tests, `npm run test:db`, and `npm run test:parity`, since who counts as waiting can change.
-    - SPEC §4.2.3: it still says a declining child stays on all their lists, and it treats declines and expiry the same. Will has now decided both.
-    - Parent copy:
-      - The decline dialog, which currently says the child stays on that daycare's list.
-      - The offer banner.
-      - After a first unanswered offer: they missed it, and they kept their place.
-      - On the second offer: not answering this time takes the child off that daycare's list.
-    - Daycares still just see their list advance, with no reason given (SPEC §4.2.3, §5).
-
 ## How each session works
 
 1. Read this whole file, then skim `README.md` and the parts of `SPEC.md` that relate to tonight's task.
@@ -110,6 +87,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Show the offer's expiry on "Offer out".
   - Tier names wrap into three-line pills in the table on phones (14 px badges since 2026-12-14). The card layout fixes this.
   - Give the remaining row actions the Safe-actions treatment: Flag/Unflag, ↑/↓, Note save and Mark ineligible have no busy state, no error handling and no toast.
+  - Keep the "Next eligible" card and its one-line pass-over hint (2026-12-20) on the card layout. Rows carry `nextEligible` and `passedOver`; don't recompute who's next on the page.
 - [ ] **Offer response** (UX-3).
   - Show the deadline as weekday, date, time and days left (America/Iqaluit).
   - Name the waitlists that accepting releases.
@@ -126,6 +104,8 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Replace the "children ahead / open spots" totals, which double-count and ignore age group. `application_positions()` still returns a whole-daycare open-spot total; the per-group counts now exist (`groupCounts()` / `app.group_counts()`).
   - Move Leave and Withdraw into a per-child "Manage" menu.
   - Move the outreach card to the bottom, styled as secondary.
+  - The holding-fee line ("Covers N higher-ranked waitlists") counts places that were since released by Leave list or a decline, in both adapters. Count only active places.
+  - Missed-offer notes (2026-12-20) sit above the positions table, one per daycare. Fold them into the per-child sentence if that reads better.
 - [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (11 places). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
 - [ ] **Applicant view for daycares** (UX-8). A row detail showing date of birth, desired start date and the application's form answers, limited to what SPEC §4.3 allows for the daycare's own applicants. If any Supabase query or RLS changes, `npm run test:db` must pass.
 - [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and SQL. Use the shared per-group helpers from 2026-12-12: `openSpotsByGroup()` / `groupCounts()` and `app.group_counts()` (internal; call it only from role-checked functions). Run `npm run test:parity`.
@@ -138,7 +118,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Add a "data as of" time.
   - Say that per-daycare waitlist counts include children waiting at several daycares.
   - Add recipient counts to the broadcast history.
-- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply. Use the kit's `Field`/`inputClass` for the form editor (47 of its 52 phone tap targets are under 44 px) and fix the phone overflow on Users & roles (+16 px) and Audit log (+78 px). The form editor's rename, "required", ↑/↓ and "Add field" still save instantly with no feedback; only delete asks first (2026-12-16).
+- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply. Use the kit's `Field`/`inputClass` for the form editor (47 of its 52 phone tap targets are under 44 px) and fix the phone overflow on Users & roles (+16 px) and Audit log (+112 px since 2026-12-20: the expiry entries are longer and carry IDs that don't wrap). The form editor's rename, "required", ↑/↓ and "Add field" still save instantly with no feedback; only delete asks first (2026-12-16).
 - [ ] Persona review #13, #14, #15: wait-time explainer, audit log filters and export, and a seeded admin account for each daycare.
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
@@ -151,6 +131,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
 - Daycare waitlist rows and the funder's waitlist-by-age-group still take "today" from the server in SQL (`current_date`) and from UTC in the engine, so the two can disagree for a few hours on a child's month-birthday. Switch both to `app.today()` / `iqaluitDate()`, as availability does.
+- The blanket `grant execute on all functions in schema app` in `00003_rls.sql` also covers definer helpers like `app.release_entry()`. Harmless while PostgREST exposes only `public`, but revoke them from client roles for defence in depth (00007 and 00008 already revoke their own helpers). `npm run test:db` must pass.
 - Accessibility pass (keyboard, screen reader labels, contrast). Also: modal semantics (`role="dialog"`, focus trap, Escape to close) and one `h1` per page.
 - Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
 - Real daycare photos in place of emoji (SPEC §4.1). This needs content from the daycares.
@@ -161,10 +142,31 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Questions for Will
 
+- **Can a daycare know its own offer was declined?** The app never shows it: a decline, a second unanswered offer, acceptance elsewhere and withdrawal all look like the list advancing. But daycare accounts can read their own offers' raw status through the database API, where a decline says "declined" and the other exits say "superseded". Since a decline now takes the child off the list, that tells a daycare why that child left. Is that fine (the family said no to *their* offer), or should daycares see their offers without that detail? Masking it means moving their offer reads behind a function. Asked 2026-12-20.
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
 
 ## Log
 
+- **2026-12-20, Will's note: declined and unanswered offers.**
+  - **Decline** now takes the child off that daycare's list straight away, the same as Leave list: not restorable, and the application closes if it was the last list. Other lists are untouched. A declining child can't come up as "Next eligible" there again (the bug found on 2026-12-16).
+  - **First unanswered offer:** the child keeps their place but is passed over for the daycare's next offer. Once that offer goes out (to anyone), they're back in their usual place. **Second unanswered offer on the same place:** same as a decline. Misses are counted per waitlist place, from the expired offers; the pass-over is a new `skip_next_offer` flag on the place.
+  - **Both backends:** engine `declineOffer`, `expireOffers`, `nextEligible`, `makeOffer`, `missedOffers`; migration `00008_decline_and_expiry.sql` with `decline_offer`, `expire_offers`, `make_offer`, internal `app.next_eligible_entry()` / `app.missed_offers()` / `app.close_if_no_lists_left()` (revoked from client roles), and `daycare_waitlist()` gains `passed_over` and `next_eligible`. The admin page now takes "Next eligible" from the backend instead of `rows.find(r => !r.hasOpenOffer)`.
+  - **Parents:** the decline dialog says the child leaves that list (with "Decline and leave the list" on the button) and what happens to the rest. The offer banner says what not answering means; on a second offer it warns, in bold amber, that not answering takes the child off that list. After a miss, My family shows a note per daycare: they missed it, kept their place, who gets the next spot, and the warning. Each expiry sends a notification (no names, as before), and a second offer's notification carries the warning. Deadline text in the banner is 14 px now (was 12).
+  - **Daycares:** no reason is shown when a child leaves. The "Next eligible" card adds one line when it passes someone over ("Elisapee didn't answer your last offer, so the next offer passes them over…") or offers the spot back to them. It's only about the daycare's own offer, which it already sees expire. See the question above about raw offer statuses.
+  - **My calls, easy to revisit:**
+    - If nobody else is eligible for the refill, it goes back to the passed-over child (their second offer), rather than leave the spot empty.
+    - Any offer the daycare makes after the expiry ends every pending pass-over there, so two children who each missed an offer are both passed over once, by the same next offer.
+    - Passed-over children still count as waiting for the directory's Open/Waitlist status. The pass-over lasts one offer, so leaving them out would show "Open" when the spots are really spoken for. Parity unaffected.
+    - A decline sent after the deadline but before the expiry sweep counts as a decline.
+    - Demo seed: Elisapee missed Aakuluk's infant-spot offer 3 days ago, so Rhoda's next offer passes her over to Maata, and Dora (her parent) sees the note and a notification. Added to the README's demo accounts.
+  - **SPEC §4.2.3** now states Will's rules for declines and expiry, and its "list advancing" line names both.
+  - **Checks:** `npm ci`, 35 unit tests (8 new), 38 DB tests (9 new), build, i18n extract (343 strings).
+    - `test:parity` now also loads tiers, priority criteria, dates and the pass-over flag, and compares who's next at every daycare: 64 picks (17 with someone passed over, 5 offered back, 1 with nobody), plus the 192 group statuses, 0 mismatches. Making the SQL ignore the flag, or reverse it, gives 17 and 53 mismatches; breaking the skip-clearing or the second-miss release in SQL fails a DB test each.
+    - Walk at 390 px and 1280 px: every step passes, no console errors. Phone tap targets under 44 px: 39 % (267 of 689). Only overflow is the IT pages already on the list (audit log now +112 px).
+    - A throwaway Playwright script (not committed) ran 32 checks at both widths: refill passes Elisapee over and then she's next again; second-offer warning; second miss closes her application and notifies; two first misses for Maata keep both places; offer-back when nobody else is eligible; no sideways overflow on any of those screens.
+    - JS is +1.5 KB gzipped (128.1 KB).
+  - **Found:** the holding-fee line counts released places (added to *My family clarity*); the `app` helpers' blanket execute grant (added to *Later*); the raw offer status question (above).
+  - Next: **Daycare waitlist on a phone**.
 - **2026-12-17**: Will answered the decline question. A declined offer takes the child off that daycare's list. An unanswered offer passes the child over for that spot but keeps their place, so they're offered the next spot that opens; a second unanswered offer counts as a decline. Recorded under *Notes from Will* (with Will's worked example from 2026-12-18) for the next session.
 - **2026-12-16, Safe actions** (UX-2, persona review #12).
   - **Confirm first, with the consequence in plain words and a specific verb on the button.** Cancel buttons say what you keep ("Keep the offer", "Stay on the list"). Dialogs for destructive actions open with the focus on the cancel button.

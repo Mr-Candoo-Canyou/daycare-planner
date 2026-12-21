@@ -30,12 +30,13 @@ integration-tested against a live instance — do that on the staging deploy
 | `orderedWaitlist` + tier labels | `public.daycare_waitlist(daycare_id)` | staff/admin of that daycare; **rank never exposed** |
 | `makeOffer` | `public.make_offer(entry_id)` | daycare admin of the entry's daycare |
 | `acceptOffer` | `public.accept_offer(offer_id, retained[])` | parent of the child |
-| `declineOffer` | `public.decline_offer(offer_id)` | parent of the child |
+| `declineOffer` (releases that place) | `public.decline_offer(offer_id)` | parent of the child |
+| `nextEligible` | `daycare_waitlist().next_eligible` via `app.next_eligible_entry()` (internal) | staff/admin of that daycare |
 | `withdraw` | `public.withdraw_application(application_id, daycares[]?)` | parent |
 | `lapseHoldingFee` | `public.lapse_holding_fee(fee_id)` | parent (or system) |
 | `markIneligible` | `public.mark_ineligible(entry_id, reason)` | daycare admin; reason required |
 | `moveEntry` | `public.move_entry(entry_id, direction)` | daycare admin; within-tier only |
-| `expireOffers` (on load) | `public.expire_offers()` | **service role only** (pg_cron) |
+| `expireOffers` (on load; 1st miss passes over, 2nd releases) | `public.expire_offers()` | **service role only** (pg_cron) |
 | `funderAggregates` | `public.funder_overview()` | funder/IT; small cells pre-suppressed |
 | broadcast (FunderPage inline) | `public.send_broadcast(body)` | funder; recipients snapshotted |
 | `notify` (simulated channels) | `notify` Edge Function drains `public.notifications` | service role |

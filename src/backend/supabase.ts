@@ -226,7 +226,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async getFamily(): Promise<FamilyChild[]> {
       const me = await uid()
       if (!me) return []
-      const [children, applications, offers, holdingFees, feeEntries, enrolments, names] =
+      const [children, applications, offerRows, entryFlags, holdingFees, feeEntries, enrolments, names] =
         await Promise.all([
           select<{ id: string; name: string; dob: string; desired_start_date: string }[]>(
             sb.from('children').select('id, name, dob, desired_start_date').eq('parent_user_id', me)
@@ -236,7 +236,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           ),
           select<
             { id: string; child_id: string; daycare_id: string; waitlist_entry_id: string; expires_at: string; status: string }[]
-          >(sb.from('offers').select('*').eq('status', 'open')),
+          >(sb.from('offers').select('*').in('status', ['open', 'expired'])),
+          // RLS: a parent reads only their own children's places.
+          select<{ id: string; skip_next_offer: boolean }[]>(
+            sb.from('waitlist_entries').select('id, skip_next_offer').eq('status', 'active')
+          ),
           select<{ id: string; child_id: string; status: string; term_end: string }[]>(
             sb.from('holding_fees').select('*').eq('status', 'paid')
           ),
@@ -248,6 +252,14 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           ),
           daycareNames(),
         ])
+
+      const offers = offerRows.filter((o) => o.status === 'open')
+      // Offers that expired unanswered, newest first, for the missed-offer
+      // notes and the second-offer warning (Will, 2026-12-17).
+      const missed = offerRows
+        .filter((o) => o.status === 'expired')
+        .sort((a, b) => b.expires_at.localeCompare(a.expires_at))
+      const passedOver = new Set(entryFlags.filter((e) => e.skip_next_offer).map((e) => e.id))
 
       const out: FamilyChild[] = []
       for (const child of children) {
@@ -272,6 +284,10 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
             totalActive: Number(r.total_active),
             openSpots: Number(r.open_spots),
             heldByFee: held.has(r.entry_id),
+            missedOffer: (() => {
+              const m = missed.find((o) => o.waitlist_entry_id === r.entry_id)
+              return m ? { expiredAt: m.expires_at, passedOver: passedOver.has(r.entry_id) } : null
+            })(),
           }))
         }
 
@@ -286,6 +302,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
               daycareName: names.get(o.daycare_id) ?? '',
               rank,
               expiresAt: o.expires_at,
+              lastChance: missed.some((m) => m.waitlist_entry_id === o.waitlist_entry_id),
               higherRanked: positions
                 .filter((p) => p.rank < rank)
                 .map((p) => ({
@@ -409,7 +426,10 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async getDaycareWaitlist(daycareId): Promise<DaycareWaitlist> {
       const [rows, notes, daycare, enrolledCount, openOfferCount] = await Promise.all([
         rpc<
-          { entry_id: string; child_name: string; age_group: AgeGroup; tier_label: string; date_added: string; flagged: boolean; has_open_offer: boolean; list_position: number }[]
+          {
+            entry_id: string; child_name: string; age_group: AgeGroup; tier_label: string; date_added: string
+            flagged: boolean; has_open_offer: boolean; list_position: number; passed_over: boolean; next_eligible: boolean
+          }[]
         >('daycare_waitlist', { p_daycare: daycareId }),
         rpc<{ entry_id: string; body: string }[]>('daycare_entry_notes', { p_daycare: daycareId }),
         select<{ capacity_infant: number; capacity_toddler: number; capacity_preschool: number }[]>(
@@ -431,6 +451,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           dateAdded: r.date_added,
           flagged: r.flagged,
           hasOpenOffer: r.has_open_offer,
+          passedOver: r.passed_over,
+          nextEligible: r.next_eligible,
           notes: notes.filter((n) => n.entry_id === r.entry_id).map((n) => n.body),
         })),
         openSpots: Math.max(0, capacity - (enrolledCount.count ?? 0) - openOffers),

@@ -75,6 +75,10 @@ export interface PositionRow {
   totalActive: number
   openSpots: number
   heldByFee: boolean
+  // The latest offer on this place that expired unanswered, if any. One
+  // more unanswered offer from this daycare takes the child off its list;
+  // passedOver: its next offer goes to the next family (Will, 2026-12-17).
+  missedOffer: { expiredAt: string; passedOver: boolean } | null
 }
 
 export interface OfferView {
@@ -83,6 +87,9 @@ export interface OfferView {
   daycareName: string
   rank: number
   expiresAt: string
+  // An earlier offer on this place went unanswered, so not answering this
+  // one takes the child off this daycare's list.
+  lastChance: boolean
   // higher-ranked active entries the parent may retain on accept (§4.2.4)
   higherRanked: { entryId: string; rank: number; daycareName: string; position: number | null }[]
 }
@@ -119,6 +126,12 @@ export interface WaitlistRow {
   dateAdded: string
   flagged: boolean
   hasOpenOffer: boolean
+  // Didn't answer this daycare's last offer, so its next offer passes them
+  // over; they keep their place.
+  passedOver: boolean
+  // Who "Offer the spot" goes to (engine nextEligible / SQL
+  // app.next_eligible_entry); at most one row.
+  nextEligible: boolean
   notes: string[]
 }
 

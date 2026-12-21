@@ -333,7 +333,9 @@ export function buildSeed(now = Date.now()): DB {
       { id: 'we_aput_tb', applicationId: 'app_aput', childId: 'c_aput', daycareId: 'dc_tundra', rank: 2, dateAdded: daysAgo(45, now), status: 'active', notes: [] },
       { id: 'we_nuka_tb', applicationId: 'app_nuka', childId: 'c_nuka', daycareId: 'dc_tundra', rank: 1, dateAdded: daysAgo(30, now), status: 'active', notes: [] },
       { id: 'we_nuka_sk', applicationId: 'app_nuka', childId: 'c_nuka', daycareId: 'dc_sikusiilaq', rank: 2, dateAdded: daysAgo(30, now), status: 'active', notes: [] },
-      { id: 'we_elisapee_aa', applicationId: 'app_elisapee', childId: 'c_elisapee', daycareId: 'dc_aakuluk', rank: 1, dateAdded: daysAgo(150, now), status: 'active', notes: [] },
+      // Elisapee's offer from Aakuluk went unanswered (below), so Aakuluk's
+      // next offer passes over her; she keeps her place (Will, 2026-12-17).
+      { id: 'we_elisapee_aa', applicationId: 'app_elisapee', childId: 'c_elisapee', daycareId: 'dc_aakuluk', rank: 1, dateAdded: daysAgo(150, now), status: 'active', notes: [], skipNextOffer: true },
       { id: 'we_sila_tb', applicationId: 'app_sila', childId: 'c_sila', daycareId: 'dc_tundra', rank: 1, dateAdded: daysAgo(20, now), status: 'active', notes: [] },
     ],
     offers: [
@@ -347,6 +349,17 @@ export function buildSeed(now = Date.now()): DB {
         createdAt: daysAgo(2, now),
         expiresAt: new Date(now + 5 * DAY_MS).toISOString(),
         status: 'open',
+      },
+      // Aakuluk's infant spot, offered to Elisapee and not answered in time.
+      // A second unanswered offer from Aakuluk would take her off its list.
+      {
+        id: 'off_elisapee_aa',
+        waitlistEntryId: 'we_elisapee_aa',
+        childId: 'c_elisapee',
+        daycareId: 'dc_aakuluk',
+        createdAt: daysAgo(10, now),
+        expiresAt: daysAgo(3, now),
+        status: 'expired',
       },
     ],
     enrolments: [
@@ -382,10 +395,25 @@ export function buildSeed(now = Date.now()): DB {
         at: daysAgo(2, now),
         read: false,
       },
+      {
+        id: 'ntf_seed_missed',
+        userId: 'u_dora',
+        event: 'offer_expired',
+        body: 'A daycare offer expired without an answer. Your child keeps their place on that waitlist. Sign in for details.',
+        channels: [
+          { channel: 'sms', delivered: false },
+          { channel: 'push', delivered: false },
+          { channel: 'email', delivered: true },
+        ],
+        at: daysAgo(3, now),
+        read: false,
+      },
     ],
     broadcasts: [],
     audit: [
       { id: 'aud_seed_1', actor: 'u_admin_sikusiilaq', action: 'offer.created', detail: 'Offer created for child c_maata at Sikusiilaq Childcare Centre', at: daysAgo(2, now) },
+      { id: 'aud_seed_3', actor: 'system', action: 'offer.expired', detail: 'Offer off_elisapee_aa expired unanswered; entry we_elisapee_aa passed over for the next offer', at: daysAgo(3, now) },
+      { id: 'aud_seed_2', actor: 'u_admin_aakuluk', action: 'offer.created', detail: 'Offer created for child c_elisapee at Aakuluk Daycare', at: daysAgo(10, now) },
       { id: 'aud_seed_0', actor: 'system', action: 'platform.seeded', detail: 'Demo data initialised', at: daysAgo(2, now) },
     ],
     session: { userId: null, grantIndex: 0 },

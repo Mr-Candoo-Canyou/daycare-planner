@@ -211,7 +211,7 @@ async function walk(browser, vp) {
     await page.getByRole('button', { name: /^Decline$/ }).click()
     await page.waitForSelector('[role="alertdialog"]')
     await shot(page, vp, '18a-parent-decline-confirm')
-    await page.getByRole('button', { name: 'Decline the spot' }).click()
+    await page.getByRole('button', { name: 'Decline and leave the list' }).click()
     await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
     await shot(page, vp, '18-parent-after-decline')
   })

@@ -28,8 +28,10 @@ import {
   lapseHoldingFee,
   makeOffer,
   markIneligible,
+  missedOffers,
   moveEntry,
   newId,
+  nextEligible,
   notify,
   openSpots,
   orderedWaitlist,
@@ -66,6 +68,14 @@ function change<T>(fn: (db: DB) => T): T {
   const r = mutate(fn)
   bump()
   return r
+}
+
+// The latest offer on a place that expired unanswered (Will, 2026-12-17).
+function lastMissed(db: DB, entryId: string, passedOver: boolean): PositionRow['missedOffer'] {
+  const missed = db.offers
+    .filter((o) => o.waitlistEntryId === entryId && o.status === 'expired')
+    .sort((a, b) => b.expiresAt.localeCompare(a.expiresAt))[0]
+  return missed ? { expiredAt: missed.expiresAt, passedOver } : null
 }
 
 export function createLocalBackend(): Backend {
@@ -191,6 +201,7 @@ export function createLocalBackend(): Backend {
                   ).length,
                   openSpots: openSpots(db, e.daycareId),
                   heldByFee: !!holdingFee?.retainedEntryIds.includes(e.id),
+                  missedOffer: lastMissed(db, e.id, !!e.skipNextOffer),
                 }))
             : []
 
@@ -219,6 +230,7 @@ export function createLocalBackend(): Backend {
                 daycareName: daycareById(db, o.daycareId).name,
                 rank: entry.rank,
                 expiresAt: o.expiresAt,
+                lastChance: missedOffers(db, entry.id) > 0,
                 higherRanked,
               }
             })
@@ -335,6 +347,7 @@ export function createLocalBackend(): Backend {
       const db = loadDB()
       const daycare = daycareById(db, daycareId)
       const now = new Date().toISOString()
+      const next = nextEligible(db, daycareId)
       const rows: WaitlistRow[] = orderedWaitlist(db, daycareId).map((e) => {
         const child = childById(db, e.childId)
         return {
@@ -345,6 +358,8 @@ export function createLocalBackend(): Backend {
           dateAdded: e.dateAdded,
           flagged: !!e.flagged,
           hasOpenOffer: db.offers.some((o) => o.waitlistEntryId === e.id && o.status === 'open'),
+          passedOver: !!e.skipNextOffer,
+          nextEligible: e.id === next?.id,
           notes: e.notes.map((n) => n.text),
         }
       })

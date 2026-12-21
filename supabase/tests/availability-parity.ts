@@ -3,6 +3,10 @@
 // availabilityByGroup in src/domain/waitlist.ts). Both backends must agree
 // (NIGHTLY.md, Will's note of 2026-12-11).
 //
+// Also compares who an offer goes to next (00008, app.next_eligible_entry
+// against nextEligible): priority tiers, date order, open offers, and
+// children passed over after an unanswered offer (Will, 2026-12-17).
+//
 // Loads the demo seed, then randomized data with birthdays clustered around
 // the 18- and 36-month boundaries, into PGlite with every migration applied,
 // and compares counts and statuses for every daycare and age group. Each run
@@ -15,7 +19,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { buildSeed } from '../../src/domain/seed'
-import { availabilityByGroup, groupCounts } from '../../src/domain/waitlist'
+import { availabilityByGroup, groupCounts, nextEligible } from '../../src/domain/waitlist'
 import { AGE_GROUPS } from '../../src/domain/types'
 import type { DB, GroupStatus } from '../../src/domain/types'
 
@@ -53,13 +57,23 @@ async function load(pg: PGlite, db: DB): Promise<void> {
   const sql: string[] = []
   for (const p of new Set(db.children.map((c) => c.parentUserId)))
     sql.push(row('profiles', { id: uuid(p), name: p, email: 'parent@example.com' }))
-  for (const d of db.daycares)
+  for (const d of db.daycares) {
     sql.push(row('daycares', { id: uuid(d.id), name: d.name, capacity_infant: d.capacity.infant, capacity_toddler: d.capacity.toddler, capacity_preschool: d.capacity.preschool }))
+    d.tiers.forEach((t, i) => sql.push(row('daycare_tiers', { daycare_id: uuid(d.id), kind: t.kind, label: t.label, sort_order: i })))
+  }
+  const flag = (b?: boolean) => (b ? 'true' : 'false')
   for (const c of db.children)
-    sql.push(row('children', { id: uuid(c.id), parent_user_id: uuid(c.parentUserId), name: c.name, dob: c.dob, desired_start_date: c.desiredStartDate }))
+    sql.push(row('children', {
+      id: uuid(c.id), parent_user_id: uuid(c.parentUserId), name: c.name, dob: c.dob, desired_start_date: c.desiredStartDate,
+      criteria_sibling: flag(c.criteria.sibling), criteria_indigenous: flag(c.criteria.indigenous),
+      criteria_staff_child: flag(c.criteria.staffChild), criteria_neighbourhood: flag(c.criteria.neighbourhood),
+    }))
   for (const a of db.applications) sql.push(row('applications', { id: uuid(a.id), child_id: uuid(a.childId), status: a.status }))
   for (const e of db.entries)
-    sql.push(row('waitlist_entries', { id: uuid(e.id), application_id: uuid(e.applicationId), child_id: uuid(e.childId), daycare_id: uuid(e.daycareId), rank: e.rank, status: e.status }))
+    sql.push(row('waitlist_entries', {
+      id: uuid(e.id), application_id: uuid(e.applicationId), child_id: uuid(e.childId), daycare_id: uuid(e.daycareId), rank: e.rank, status: e.status,
+      date_added: e.dateAdded, skip_next_offer: flag(e.skipNextOffer),
+    }))
   for (const o of db.offers)
     sql.push(row('offers', { id: uuid(o.id), waitlist_entry_id: uuid(o.waitlistEntryId), child_id: uuid(o.childId), daycare_id: uuid(o.daycareId), expires_at: o.expiresAt, status: o.status }))
   for (const e of db.enrolments)
@@ -68,6 +82,8 @@ async function load(pg: PGlite, db: DB): Promise<void> {
 }
 
 const seen: Record<GroupStatus, number> = { open: 0, waitlist: 0, not_offered: 0 }
+// How often the next-eligible comparison exercised each case.
+const nextSeen = { compared: 0, nobody: 0, passedOver: 0, offeredAgain: 0 }
 
 async function compare(pg: PGlite, db: DB, label: string): Promise<number> {
   const now = new Date().toISOString()
@@ -90,6 +106,18 @@ async function compare(pg: PGlite, db: DB, label: string): Promise<number> {
         console.log(`MISMATCH ${label} ${d.name} ${g}: sql ${JSON.stringify(sqlView)} engine ${JSON.stringify(engineView)}`)
       }
     }
+
+    const engineNext = nextEligible(db, d.id)
+    const sqlNext = (await pg.query<{ id: string | null }>(`select app.next_eligible_entry(${lit(uuid(d.id))}) as id`)).rows[0].id
+    nextSeen.compared += 1
+    if (!engineNext) nextSeen.nobody += 1
+    else if (engineNext.skipNextOffer) nextSeen.offeredAgain += 1
+    else if (nextEligible({ ...db, entries: db.entries.map((e) => ({ ...e, skipNextOffer: false })) }, d.id)?.id !== engineNext.id)
+      nextSeen.passedOver += 1
+    if ((engineNext ? uuid(engineNext.id) : null) !== sqlNext) {
+      mismatches += 1
+      console.log(`MISMATCH ${label} ${d.name} next eligible: sql ${sqlNext} engine ${engineNext ? uuid(engineNext.id) : null} (${engineNext?.id})`)
+    }
   }
   return mismatches
 }
@@ -105,12 +133,15 @@ function randomDb(run: number): DB {
   const today = new Date()
   const id = (s: string) => `r${run}_${s}`
   const db = { ...buildSeed(), children: [], applications: [], entries: [], daycares: [], offers: [], enrolments: [] } as DB
+  const seedTiers = buildSeed().daycares.map((d) => d.tiers)
   for (let i = 0; i < 4; i++) {
     db.daycares.push({
       ...buildSeed().daycares[0],
       id: id(`d${i}`),
       name: `Daycare ${i}`,
       capacity: { infant: pick([0, 1, 2, 3]), toddler: pick([0, 1, 2, 3]), preschool: pick([0, 1, 2, 4]) },
+      // Sometimes without a catch-all, so some children match no tier.
+      tiers: pick([...seedTiers, seedTiers[0].filter((t) => t.kind !== 'general')]),
     })
   }
   const openEntries = new Set<string>()
@@ -120,13 +151,16 @@ function randomDb(run: number): DB {
     const start = new Date(today.getTime() + pick([-200, -1, 0, 1, 15, 40, 120, 300]) * 86400000)
     const childId = id(`c${i}`)
     const appId = id(`a${i}`)
-    db.children.push({ id: childId, parentUserId: id('parent'), name: childId, dob: day(dob), desiredStartDate: day(start), criteria: {}, formData: {}, formSchemaVersion: 1 })
+    const criteria = { sibling: rnd() < 0.2, indigenous: rnd() < 0.5, staffChild: rnd() < 0.15, neighbourhood: rnd() < 0.2 }
+    db.children.push({ id: childId, parentUserId: id('parent'), name: childId, dob: day(dob), desiredStartDate: day(start), criteria, formData: {}, formSchemaVersion: 1 })
     db.applications.push({ id: appId, childId, submittedAt: today.toISOString(), status: 'pending', rankedDaycareIds: [] })
     db.daycares
       .filter(() => rnd() < 0.5)
       .forEach((d, k) => {
         const entryId = id(`e${i}_${k}`)
-        db.entries.push({ id: entryId, applicationId: appId, childId, daycareId: d.id, rank: k + 1, dateAdded: today.toISOString(), status: pick(['active', 'active', 'active', 'released', 'ineligible']), notes: [] })
+        // Distinct dates, so both backends break ties the same way.
+        const dateAdded = new Date(today.getTime() - (400 - i * 7 - k) * 3600000).toISOString()
+        db.entries.push({ id: entryId, applicationId: appId, childId, daycareId: d.id, rank: k + 1, dateAdded, status: pick(['active', 'active', 'active', 'released', 'ineligible']), notes: [], skipNextOffer: rnd() < 0.3 })
         if (rnd() < 0.25) {
           const status = pick(['open', 'open', 'declined', 'expired'] as const)
           if (status === 'open' && openEntries.has(entryId)) return
@@ -138,6 +172,9 @@ function randomDb(run: number): DB {
     if (rnd() < 0.4)
       db.enrolments.push({ id: id(`en${i}`), childId, daycareId: pick(db.daycares).id, startDate: today.toISOString(), status: pick(['active', 'active', 'ended']) })
   }
+  // Every third run, everyone at one daycare was passed over: the spot must
+  // go back to the first of them.
+  if (run % 3 === 0) for (const e of db.entries) if (e.daycareId === id('d3')) e.skipNextOffer = true
   return db
 }
 
@@ -162,7 +199,11 @@ for (let run = 0; run < RANDOM_RUNS; run++) {
   compared += db.daycares.length * AGE_GROUPS.length
   await pg.close()
 }
-console.log(`${compared} age-group statuses compared (${JSON.stringify(seen)}): ${mismatches} mismatches`)
+console.log(`${compared} age-group statuses compared (${JSON.stringify(seen)})`)
+console.log(`${nextSeen.compared} next-eligible picks compared (${JSON.stringify(nextSeen)})`)
+console.log(`${mismatches} mismatches`)
 const allStatusesCovered = Object.values(seen).every((n) => n > 0)
 if (!allStatusesCovered) console.log('FAIL: the scenarios did not exercise every status')
-process.exit(mismatches === 0 && allStatusesCovered ? 0 : 1)
+const allPicksCovered = Object.values(nextSeen).every((n) => n > 0)
+if (!allPicksCovered) console.log('FAIL: the scenarios did not exercise every next-eligible case')
+process.exit(mismatches === 0 && allStatusesCovered && allPicksCovered ? 0 : 1)

@@ -20,9 +20,10 @@ The app runs in **demo mode**: a local data adapter seeds realistic sample data 
 
 | Account | Why |
 |---|---|
-| **Leah Qanatsiaq** (parent) | Has an open offer from her **2nd-choice** daycare — accept it to walk the holding-fee decision (§4.2.4), or decline and watch nothing else change. |
+| **Leah Qanatsiaq** (parent) | Has an open offer from her **2nd-choice** daycare — accept it to walk the holding-fee decision (§4.2.4), or decline it and see Maata leave that daycare's list while her other lists stay put. |
 | **Siula Ipeelie** (parent + staff) | Dual role grant (§7.5) — switch context from the header menu. Also flagged for the funder outreach tool. |
-| **Rhoda Nauyuq** (daycare admin, Aakuluk) | Priority tiers in action, manual reordering, notes/flags/ineligible, and one-click "offer the spot" to the next eligible child. |
+| **Rhoda Nauyuq** (daycare admin, Aakuluk) | Priority tiers in action, manual reordering, notes/flags/ineligible, and one-click "offer the spot" to the next eligible child. Elisapee didn't answer Aakuluk's last offer, so the next one passes her over once. |
+| **Dora Angutialuk** (parent) | Missed Aakuluk's offer for Elisapee: kept her place, and a second unanswered offer would take her off that list. |
 | **Meeka Arnaquq** (funder) | Aggregates with small-cell suppression ("<5"), CSV export, flagged-parent list, broadcast messaging. |
 | **Will Thomas** (IT admin) | System settings, the no-code application form editor, policy template library, users, audit log. |
 
@@ -41,7 +42,8 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            29 tests: migrations + RLS + cascade + availability against real Postgres
+  tests/            38 tests: migrations + RLS + cascade + availability + declined/unanswered offers against real Postgres;
+                    availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)
   BACKEND.md        Domain-function → RPC mapping and adapter swap plan
@@ -74,4 +76,4 @@ The app is an installable PWA (manifest + app-shell service worker). Offline que
 
 ## Tests
 
-`npm test` runs 27 unit tests over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
+`npm test` runs 35 unit tests over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.

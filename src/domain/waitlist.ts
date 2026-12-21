@@ -157,7 +157,9 @@ export interface GroupCounts {
   // capacity − children enrolled in the group − open offers to children in it
   openSpots: number
   // active entries for children in the group, minus those already holding an
-  // open offer here or enrolled here (the same children nextEligible skips)
+  // open offer here or enrolled here (the same children nextEligible skips).
+  // A child passed over after an unanswered offer still counts: they keep
+  // their place, and the pass-over lasts for one offer only.
   waiting: number
 }
 
@@ -205,9 +207,21 @@ export function availabilityByGroup(db: DB, daycareId: string, nowIso: string): 
   return { infant: groupStatus(c.infant), toddler: groupStatus(c.toddler), preschool: groupStatus(c.preschool) }
 }
 
+// Offers on this waitlist place that expired unanswered. Counted per place,
+// not per child (Will, 2026-12-17). SQL twin: app.missed_offers().
+export function missedOffers(db: DB, entryId: string): number {
+  return db.offers.filter((o) => o.waitlistEntryId === entryId && o.status === 'expired').length
+}
+
 // Next eligible child for an offer: first active entry without an open offer
 // whose child is not already enrolled at this daycare (§4.3).
+// A child whose offer from this daycare just expired unanswered is passed
+// over for the daycare's next offer (Will, 2026-12-17), keeping their place.
+// If nobody else is eligible, the spot goes to them again rather than stay
+// empty, and that counts as their second offer.
+// SQL twin: app.next_eligible_entry() in 00008_decline_and_expiry.sql.
 export function nextEligible(db: DB, daycareId: string): WaitlistEntry | null {
+  let passedOver: WaitlistEntry | null = null
   for (const e of orderedWaitlist(db, daycareId)) {
     const hasOpenOffer = db.offers.some(
       (o) => o.waitlistEntryId === e.id && o.status === 'open'
@@ -215,9 +229,13 @@ export function nextEligible(db: DB, daycareId: string): WaitlistEntry | null {
     if (hasOpenOffer) continue
     const enr = activeEnrolment(db, e.childId)
     if (enr && enr.daycareId === daycareId) continue
+    if (e.skipNextOffer) {
+      passedOver ??= e
+      continue
+    }
     return e
   }
-  return null
+  return passedOver
 }
 
 // ---------------------------------------------------------------- audit
@@ -273,20 +291,42 @@ export function makeOffer(db: DB, entryId: string, actor: string, nowIso: string
     status: 'open',
   }
   db.offers.unshift(offer)
+  // This is the daycare's next offer, so any child it passed over after an
+  // unanswered offer is back in their usual place (Will, 2026-12-18).
+  for (const e of db.entries) {
+    if (e.daycareId === entry.daycareId && e.skipNextOffer) e.skipNextOffer = false
+  }
   const daycare = daycareById(db, entry.daycareId)
   // Audit details reference IDs, never child names — IT admins read this
   // log but hold no child-level access (SPEC §3; persona review #2).
   audit(db, actor, 'offer.created', `Offer created for child ${entry.childId} at ${daycare.name}`, nowIso)
   // Notification bodies are pushed over SMS/lock screens: no child or
   // daycare names — details live in the app (persona review #3).
+  const respondBy = `You have a daycare offer waiting. Sign in to respond by ${new Date(expiresAt).toLocaleDateString('en-CA')}.`
   notifyParentOfChild(
     db,
     entry.childId,
     'offer',
-    `You have a daycare offer waiting. Sign in to respond by ${new Date(expiresAt).toLocaleDateString('en-CA')}.`,
+    missedOffers(db, entry.id) > 0 ? `${respondBy} ${LAST_CHANCE_NOTICE}` : respondBy,
     nowIso
   )
   return offer
+}
+
+// Notification copy shared with the SQL functions (00008); keep in step.
+const LAST_CHANCE_NOTICE =
+  'An earlier offer from this daycare went unanswered: if this one does too, your child comes off its waitlist.'
+const MISSED_FIRST_NOTICE =
+  'A daycare offer expired without an answer. Your child keeps their place on that waitlist. Sign in for details.'
+const MISSED_SECOND_NOTICE =
+  'Another offer from the same daycare expired without an answer, so your child is off that daycare’s waitlist. Your other waitlists are unchanged.'
+
+// An application closes once the child has no list left and no spot (§4.2.6).
+function closeIfNoListsLeft(db: DB, applicationId: string): void {
+  const application = db.applications.find((a) => a.id === applicationId)
+  if (!application) return
+  const anyActive = db.entries.some((e) => e.applicationId === applicationId && e.status === 'active')
+  if (!anyActive && !activeEnrolment(db, application.childId)) application.status = 'withdrawn'
 }
 
 function releaseEntry(db: DB, entry: WaitlistEntry): void {
@@ -397,23 +437,45 @@ export function acceptOffer(
   }
 }
 
+// Declining takes the child off the offering daycare's list straight away,
+// the same as leaving it: not restorable, and the application closes if it
+// was the last list (Will, 2026-12-17). Other lists are untouched (§4.2.3).
+// The daycare just sees its list advance, with no reason (§5).
 export function declineOffer(db: DB, offerId: string, actor: string, nowIso: string): void {
   const offer = db.offers.find((o) => o.id === offerId)
   if (!offer || offer.status !== 'open') throw new Error('offer not open')
   offer.status = 'declined'
-  // A decline never affects standing elsewhere (§4.2.3).
+  const entry = db.entries.find((e) => e.id === offer.waitlistEntryId)
+  if (entry) {
+    releaseEntry(db, entry)
+    closeIfNoListsLeft(db, entry.applicationId)
+  }
   const daycare = daycareById(db, offer.daycareId)
-  audit(db, actor, 'offer.declined', `Child ${offer.childId} declined offer at ${daycare.name}`, nowIso)
+  audit(db, actor, 'offer.declined', `Child ${offer.childId} declined offer at ${daycare.name}; left that waitlist`, nowIso)
 }
 
 // Server-side expiry sweep (§7.3) — the local adapter runs it on every load.
+// An unanswered offer passes the child over for the daycare's next offer but
+// keeps their place; a second unanswered offer on the same place counts as a
+// decline (Will, 2026-12-17). SQL twin: public.expire_offers().
 export function expireOffers(db: DB, nowIso: string): number {
   let n = 0
   for (const o of db.offers) {
-    if (o.status === 'open' && new Date(o.expiresAt) < new Date(nowIso)) {
-      o.status = 'expired'
-      n += 1
+    if (o.status !== 'open' || new Date(o.expiresAt) >= new Date(nowIso)) continue
+    o.status = 'expired'
+    n += 1
+    const entry = db.entries.find((e) => e.id === o.waitlistEntryId)
+    if (!entry || entry.status !== 'active') {
       audit(db, 'system', 'offer.expired', `Offer ${o.id} expired unanswered`, nowIso)
+    } else if (missedOffers(db, entry.id) >= 2) {
+      releaseEntry(db, entry)
+      closeIfNoListsLeft(db, entry.applicationId)
+      audit(db, 'system', 'offer.expired', `Offer ${o.id} expired unanswered, the second on entry ${entry.id}; entry released`, nowIso)
+      notifyParentOfChild(db, o.childId, 'offer_expired', MISSED_SECOND_NOTICE, nowIso)
+    } else {
+      entry.skipNextOffer = true
+      audit(db, 'system', 'offer.expired', `Offer ${o.id} expired unanswered; entry ${entry.id} passed over for the next offer`, nowIso)
+      notifyParentOfChild(db, o.childId, 'offer_expired', MISSED_FIRST_NOTICE, nowIso)
     }
   }
   return n
@@ -438,12 +500,7 @@ export function withdraw(
       (daycareIds === null || daycareIds.includes(e.daycareId))
   )
   for (const e of targets) releaseEntry(db, e)
-  const anyActive = db.entries.some(
-    (e) => e.applicationId === applicationId && e.status === 'active'
-  )
-  if (!anyActive && !activeEnrolment(db, application.childId)) {
-    application.status = 'withdrawn'
-  }
+  closeIfNoListsLeft(db, applicationId)
   audit(
     db,
     actor,

@@ -152,17 +152,86 @@ describe('offers (§4.2.3)', () => {
     expect(second.childId).not.toBe(first.childId)
   })
 
-  it('declining keeps the child on all their waitlists', () => {
-    declineOffer(db, 'off_maata_sk', 'u_leah', nowIso)
-    expect(positionOf(db, 'dc_sikusiilaq', 'c_maata')).not.toBeNull()
-    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull()
-    expect(positionOf(db, 'dc_tundra', 'c_maata')).not.toBeNull()
-  })
-
   it('expiry sweep expires overdue offers only', () => {
     const later = new Date(NOW + 6 * 86400000).toISOString()
     expect(expireOffers(db, later)).toBe(1)
     expect(db.offers.find((o) => o.id === 'off_maata_sk')!.status).toBe('expired')
+  })
+})
+
+describe('declined and unanswered offers (Will, 2026-12-17)', () => {
+  const later = new Date(NOW + 6 * 86400000).toISOString() // after off_maata_sk expires
+  const entry = (id: string) => db.entries.find((e) => e.id === id)!
+  const lastNotification = (userId: string) => db.notifications.find((n) => n.userId === userId)!
+
+  it('declining takes the child off that daycare’s list only', () => {
+    declineOffer(db, 'off_maata_sk', 'u_leah', nowIso)
+    expect(positionOf(db, 'dc_sikusiilaq', 'c_maata')).toBeNull()
+    expect(entry('we_maata_sk').status).toBe('released')
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull()
+    expect(positionOf(db, 'dc_tundra', 'c_maata')).not.toBeNull()
+    expect(db.applications.find((a) => a.id === 'app_maata')!.status).toBe('pending')
+    expect(nextEligible(db, 'dc_sikusiilaq')?.childId).not.toBe('c_maata')
+  })
+
+  it('declining the last list closes the application', () => {
+    const offer = makeOffer(db, 'we_elisapee_aa', 'u_admin_aakuluk', nowIso) // Aakuluk is her only list
+    declineOffer(db, offer.id, 'u_dora', nowIso)
+    expect(db.applications.find((a) => a.id === 'app_elisapee')!.status).toBe('withdrawn')
+  })
+
+  it('a first unanswered offer passes the child over once and keeps their place', () => {
+    const before = positionOf(db, 'dc_sikusiilaq', 'c_maata')
+    expireOffers(db, later)
+    expect(entry('we_maata_sk').status).toBe('active')
+    expect(entry('we_maata_sk').skipNextOffer).toBe(true)
+    expect(positionOf(db, 'dc_sikusiilaq', 'c_maata')).toBe(before)
+    expect(lastNotification('u_leah').event).toBe('offer_expired')
+    expect(lastNotification('u_leah').body).toMatch(/keeps their place/)
+  })
+
+  it('Will’s example: the refill goes to the next child, then the skipped child is offered again', () => {
+    // Seed: Elisapee (#1 at Aakuluk) didn't answer Aakuluk's offer.
+    const refill = nextEligible(db, 'dc_aakuluk')!
+    expect(refill.childId).toBe('c_maata')
+    makeOffer(db, refill.id, 'u_admin_aakuluk', nowIso)
+    expect(entry('we_elisapee_aa').skipNextOffer).toBe(false)
+    expect(nextEligible(db, 'dc_aakuluk')!.childId).toBe('c_elisapee')
+    expect(positionOf(db, 'dc_aakuluk', 'c_elisapee')).toBe(1)
+  })
+
+  it('a second unanswered offer from the same daycare counts as a decline', () => {
+    const second = makeOffer(db, 'we_elisapee_aa', 'u_admin_aakuluk', nowIso)
+    expect(lastNotification('u_dora').body).toMatch(/if this one does too, your child comes off its waitlist/)
+    expireOffers(db, new Date(new Date(second.expiresAt).getTime() + 60000).toISOString())
+    expect(db.offers.find((o) => o.id === second.id)!.status).toBe('expired')
+    expect(entry('we_elisapee_aa').status).toBe('released')
+    expect(positionOf(db, 'dc_aakuluk', 'c_elisapee')).toBeNull()
+    expect(db.applications.find((a) => a.id === 'app_elisapee')!.status).toBe('withdrawn')
+    expect(lastNotification('u_dora').body).toMatch(/off that daycare’s waitlist/)
+  })
+
+  it('counts unanswered offers per waitlist place, not per child', () => {
+    expireOffers(db, later) // Maata misses Sikusiilaq's offer
+    const tundra = makeOffer(db, 'we_maata_tb', 'u_admin_tundra', later)
+    expireOffers(db, new Date(new Date(tundra.expiresAt).getTime() + 60000).toISOString())
+    // Her first miss at Tundra: passed over there, not removed.
+    expect(entry('we_maata_tb').status).toBe('active')
+    expect(entry('we_maata_tb').skipNextOffer).toBe(true)
+    expect(entry('we_maata_sk').status).toBe('active')
+  })
+
+  it('offers the spot to the skipped child again when nobody else is eligible', () => {
+    for (const e of orderedWaitlist(db, 'dc_aakuluk')) {
+      if (e.childId !== 'c_elisapee') markIneligible(db, e.id, 'test', 'u_admin_aakuluk', nowIso)
+    }
+    expect(nextEligible(db, 'dc_aakuluk')!.childId).toBe('c_elisapee')
+  })
+
+  it('a passed-over child still counts as waiting for availability', () => {
+    const withSkip = groupCounts(db, 'dc_aakuluk', nowIso)
+    entry('we_elisapee_aa').skipNextOffer = false
+    expect(groupCounts(db, 'dc_aakuluk', nowIso)).toEqual(withSkip)
   })
 })
 

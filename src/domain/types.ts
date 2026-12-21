@@ -62,6 +62,10 @@ export interface WaitlistEntry {
   notes: { by: string; text: string; at: string }[]
   flagged?: boolean
   ineligibleReason?: string
+  // Set when an offer on this place expires unanswered for the first time:
+  // the daycare's next offer passes over this child, then it clears (Will,
+  // 2026-12-17). The count of unanswered offers is derived from the offers.
+  skipNextOffer?: boolean
 }
 
 export type TierKind = 'sibling' | 'indigenous' | 'staff_child' | 'neighbourhood' | 'general'

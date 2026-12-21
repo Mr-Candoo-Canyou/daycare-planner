@@ -10,7 +10,7 @@ import { Badge, Button, Card, ConfirmDialog, EmptyState, Modal, SectionTitle, St
 // and trigger offers. Cross-daycare data (rankings, other applications) is
 // never shown — data minimization (§5).
 export function WaitlistPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { grant, session } = useSession()
   const daycareId = grant?.daycareId
   const q = useQuery(
@@ -30,7 +30,13 @@ export function WaitlistPage() {
   if (!daycareId || !session || !q.data) return null
   const isAdmin = grant.role === 'daycare_admin'
   const { rows, openSpots, openOffers } = q.data
-  const next = rows.find((r) => !r.hasOpenOffer) ?? null
+  // Picked by the backend (nextEligible / app.next_eligible_entry): children
+  // who didn't answer this daycare's last offer are passed over once.
+  const next = rows.find((r) => r.nextEligible) ?? null
+  // Named only when they sit above the child the offer goes to.
+  const passedOver = next
+    ? rows.slice(0, rows.indexOf(next)).filter((r) => r.passedOver && !r.hasOpenOffer).map((r) => r.childName)
+    : []
   const windowDays = settingsQ.data?.offerWindowDays
 
   const ageLabel: Record<string, string> = {
@@ -71,6 +77,17 @@ export function WaitlistPage() {
               {t('waitlist.makeOffer', 'Offer the spot')}
             </Button>
           </div>
+          {next && (next.passedOver || passedOver.length > 0) && (
+            <p className="mt-1 text-sm text-slate-600">
+              {next.passedOver
+                ? t('waitlist.offeredAgain', '{{child}} didn’t answer your last offer, but nobody else is waiting for one, so the spot can go to them again.', {
+                    child: next.childName,
+                  })
+                : t('waitlist.passedOver', '{{children}} didn’t answer your last offer, so the next offer passes them over. They keep their place and are back in line after it.', {
+                    children: new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(passedOver),
+                  })}
+            </p>
+          )}
           {openSpots === 0 && (
             <p className="mt-1 text-xs text-slate-500">
               {t('waitlist.noSpots', 'No open spots right now — offers unlock when capacity frees up.')}

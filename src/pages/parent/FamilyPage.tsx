@@ -121,26 +121,36 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
 
   switch (pending.kind) {
     case 'decline': {
+      // Declining takes the child off that daycare's list, like leaving it
+      // (Will, 2026-12-17). Other lists are untouched.
       const daycare = pending.offer.daycareName
+      const others = child.positions.filter((p) => p.daycareId !== pending.offer.daycareId).length
       return (
         <ConfirmDialog
           title={t('offer.declineTitle', 'Decline the spot at {{daycare}}?', { daycare })}
-          confirmLabel={t('offer.declineConfirm', 'Decline the spot')}
+          confirmLabel={t('offer.declineLeaveConfirm', 'Decline and leave the list')}
           cancelLabel={t('offer.declineCancel', 'Keep the offer')}
           tone="danger"
           onConfirm={async () => {
             await backend.declineOffer(pending.offer.id)
-            toast.success(t('offer.declinedToast', 'You declined the spot at {{daycare}}. {{child}} is still on your waitlists.', { daycare, child: name }))
+            toast.success(t('offer.declinedLeftToast', 'You declined the spot at {{daycare}}. {{child}} is off its waitlist.', { daycare, child: name }))
           }}
           onClose={onClose}
         >
-          <p>{t('offer.declineBody', 'The spot goes to the next family on {{daycare}}’s waitlist.', { daycare })}</p>
           <p>
-            {t('offer.declineStays', '{{child}} stays on all your waitlists, including {{daycare}}’s, in the same places.', {
+            {t('offer.declineLeaves', 'The spot goes to the next family, and {{child}} comes off {{daycare}}’s waitlist right away.', {
               child: name,
               daycare,
-            })}
+            })}{' '}
+            {t('offer.declinePermanent', 'It can’t be undone: joining that list again later would count from the new date.')}
           </p>
+          {others > 0 ? (
+            <p>{t('offer.declineOthersStay', '{{child}} stays on your other waitlists, in the same places.', { child: name })}</p>
+          ) : child.enrolledDaycareName ? (
+            <p>{t('family.stopFeeKeepsSpot', '{{child}} keeps their spot at {{daycare}}.', { child: name, daycare: child.enrolledDaycareName })}</p>
+          ) : (
+            <p>{t('family.leaveLast', 'This is {{child}}’s last waitlist, so the application closes.', { child: name })}</p>
+          )}
         </ConfirmDialog>
       )
     }
@@ -262,11 +272,21 @@ function ChildCard({ child }: { child: FamilyChild }) {
                   rank: offer.rank,
                 })}
               </div>
-              <div className="text-xs text-emerald-800">
-                {t('offer.bannerExpiry', 'Respond by {{date}} — after that the spot goes to the next family.', {
-                  date: fmtDate(offer.expiresAt),
-                })}
+              <div className="text-sm text-emerald-800">
+                {t('offer.bannerRespondBy', 'Respond by {{date}}.', { date: fmtDate(offer.expiresAt) })}{' '}
+                {!offer.lastChance &&
+                  t('offer.bannerIfUnanswered', 'If you don’t answer by then, the spot goes to the next family and {{child}} keeps their place on the list.', {
+                    child: child.name,
+                  })}
               </div>
+              {offer.lastChance && (
+                <p className="mt-1 text-sm font-medium text-amber-900">
+                  {t('offer.bannerLastChance', 'You didn’t answer an earlier offer from {{daycare}}, so if this one isn’t answered by then, {{child}} comes off {{daycare}}’s waitlist.', {
+                    child: child.name,
+                    daycare: offer.daycareName,
+                  })}
+                </p>
+              )}
             </div>
             <div className="flex gap-2">
               <Button onClick={() => setOfferModal(offer)}>{t('offer.accept', 'Accept…')}</Button>
@@ -277,6 +297,35 @@ function ChildCard({ child }: { child: FamilyChild }) {
           </div>
         </div>
       ))}
+
+      {child.positions
+        .filter((p) => p.missedOffer && !child.offers.some((o) => o.daycareId === p.daycareId))
+        .map((p) => (
+          <Note key={p.entryId} tone="warning" className="mt-3 space-y-1">
+            {p.missedOffer!.passedOver ? (
+              <p>
+                {t('family.missedPassedOver', 'You missed {{daycare}}’s offer for {{child}}: it ran out on {{date}}. They kept their place, but the next spot there goes to the next family. After that, they’re back in line as usual.', {
+                  child: child.name,
+                  daycare: p.daycareName,
+                  date: fmtDate(p.missedOffer!.expiredAt),
+                })}
+              </p>
+            ) : (
+              <p>
+                {t('family.missedEarlier', 'You missed an earlier offer from {{daycare}} for {{child}}. They kept their place.', {
+                  child: child.name,
+                  daycare: p.daycareName,
+                })}
+              </p>
+            )}
+            <p className="font-medium">
+              {t('family.missedWarning', 'If another offer from {{daycare}} goes unanswered, {{child}} comes off its waitlist.', {
+                child: child.name,
+                daycare: p.daycareName,
+              })}
+            </p>
+          </Note>
+        ))}
 
       {child.applicationId && child.positions.length > 0 && (
         <div className="mt-4">

@@ -104,10 +104,14 @@ The core innovation of the platform. Parents submit one application per child an
   - The child is enrolled at the offering daycare.
   - The child is automatically removed from the waitlists of all daycares ranked *below* the offering daycare.
   - The child may remain on the waitlists of daycares ranked *above* the offering daycare, subject to the holding fee (§4.2.4). The parent chooses which higher-ranked lists to retain at acceptance time.
-- If the parent **declines** the offer, or the window **expires**:
+- If the parent **declines** the offer (decided by Will, December 2026):
   - The spot is offered to the next eligible child on that daycare's waitlist.
-  - The child remains on all their original waitlists (a decline at one daycare never affects standing elsewhere).
-- Daycares are never told why a list moved: acceptance elsewhere, withdrawal, and holding-fee lapse are all presented identically as the list advancing.
+  - The child is taken off **that daycare's** waitlist straight away, the same as leaving it (§4.2.6). The place can't be restored; if it was the child's last waitlist, the application closes. Their other waitlists are untouched.
+- If the window **expires** without an answer (decided by Will, December 2026):
+  - The spot is offered to the next eligible child on that daycare's waitlist. The child keeps their place but is passed over for that one offer: the daycare's next offer after the expiry, which refills the spot they missed. After it goes out, the child is back in their usual place and is offered the next spot that opens in their usual order. If nobody else is eligible for the refill, it is offered to the passed-over child again.
+  - A **second** unanswered offer from the same daycare counts as a decline. Unanswered offers are counted per waitlist place, not per child, so missing one daycare's offer never affects standing elsewhere.
+  - The parent is told when an offer they missed has expired and whether they kept their place, and a second offer from the same daycare warns that leaving it unanswered takes the child off that list.
+- Daycares are never told why a list moved: acceptance elsewhere, withdrawal, holding-fee lapse, a declined offer and a second unanswered offer are all presented identically as the list advancing.
 
 #### 4.2.4 Holding Fee for Higher-Ranked Waitlists
 

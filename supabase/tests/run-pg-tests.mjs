@@ -447,5 +447,133 @@ await test('anon reads statuses only, and no child, entry, offer or enrolment ro
   await expectError(as(ANA, `select * from app.group_counts('${QILAK}')`), 'permission denied')
 })
 
+// --- declined and unanswered offers (00008; Will, 2026-12-17) ---------------
+// Fresh daycares again. Will is their admin; Paul's children apply in order.
+const SIKU = '10000000-0000-4000-8000-000000000005'
+const UKIUQ = '10000000-0000-4000-8000-000000000006'
+const PAUL = '00000000-0000-4000-8000-000000000008' // parent
+await pg.exec(`
+  insert into public.profiles (id, name, email, mobile) values ('${PAUL}', 'Paul Akavak', 'paul@example.com', '+18672220008');
+  insert into public.role_grants (user_id, role, daycare_id) values ('${PAUL}', 'parent', null);
+  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values
+    ('${SIKU}', 'Siku Test Centre', 4, 4, 4), ('${UKIUQ}', 'Ukiuq Test Centre', 4, 4, 4);
+  insert into public.daycare_tiers (daycare_id, kind, label, sort_order) values
+    ('${SIKU}', 'general', 'General', 0), ('${UKIUQ}', 'general', 'General', 0);
+  insert into public.role_grants (user_id, role, daycare_id) values
+    ('${U.will}', 'daycare_admin', '${SIKU}'), ('${U.will}', 'daycare_admin', '${UKIUQ}');
+`)
+async function paulApplies(name, daycares) {
+  const r = await as(PAUL, `select public.submit_application(
+    '${name}', ${TODDLER_DOB}, ${PAST_START}, '{}', '{}', array[${daycares.map((d) => `'${d}'`).join(',')}]::uuid[]) as id`)
+  const app = r.rows[0].id
+  const e = await as(PAUL, `select id, daycare_id from waitlist_entries where application_id = '${app}'`)
+  return { app, entry: Object.fromEntries(e.rows.map((x) => [x.daycare_id, x.id])) }
+}
+async function sikuList() {
+  const r = await as(U.will, `select child_name, has_open_offer, passed_over, next_eligible from public.daycare_waitlist('${SIKU}')`)
+  return r.rows
+}
+async function offer(entry) {
+  return (await as(U.will, `select public.make_offer('${entry}') as id`)).rows[0].id
+}
+async function lapse(offerId) {
+  await pg.exec(`update public.offers set expires_at = now() - interval '1 minute' where id = '${offerId}'`)
+  await pg.exec('set role service_role')
+  try {
+    return (await pg.query('select public.expire_offers() as n')).rows[0].n
+  } finally {
+    await pg.exec('reset role')
+  }
+}
+async function paulsLatest() {
+  return (await as(PAUL, `select event, body from notifications order by created_at desc, id limit 1`)).rows[0]
+}
+const status = async (table, id) => (await as(PAUL, `select status from ${table} where id = '${id}'`)).rows[0].status
+
+const aki = await paulApplies('Aki Akavak', [SIKU, UKIUQ])
+const bea = await paulApplies('Bea Akavak', [SIKU])
+const cal = await paulApplies('Cal Akavak', [SIKU])
+const dan = await paulApplies('Dan Akavak', [SIKU])
+
+await test('declining takes the child off that daycare’s list only', async () => {
+  const o = await offer(aki.entry[SIKU])
+  await as(PAUL, `select public.decline_offer('${o}')`)
+  assert((await status('waitlist_entries', aki.entry[SIKU])) === 'released', 'Siku place released')
+  assert((await status('waitlist_entries', aki.entry[UKIUQ])) === 'active', 'Ukiuq place untouched')
+  assert((await status('applications', aki.app)) === 'pending', 'application still open')
+  const list = await sikuList()
+  assert(!list.some((r) => r.child_name === 'Aki Akavak'), 'Aki is off Siku’s list')
+  assert(list.find((r) => r.next_eligible).child_name === 'Bea Akavak', 'the next child is up')
+})
+
+await test('declining the last list closes the application', async () => {
+  const o = await offer(bea.entry[SIKU])
+  await as(PAUL, `select public.decline_offer('${o}')`)
+  assert((await status('applications', bea.app)) === 'withdrawn', 'application closed')
+})
+
+let calSecond
+await test('a first unanswered offer passes the child over once; they keep their place', async () => {
+  const o = await offer(cal.entry[SIKU])
+  assert((await lapse(o)) === 1, 'one offer expired')
+  assert((await status('waitlist_entries', cal.entry[SIKU])) === 'active', 'Cal keeps the place')
+  const list = await sikuList()
+  assert(list[0].child_name === 'Cal Akavak' && list[0].passed_over, `Cal still first, passed over: ${JSON.stringify(list[0])}`)
+  assert(list.find((r) => r.next_eligible).child_name === 'Dan Akavak', 'the refill goes to Dan')
+  const n = await paulsLatest()
+  assert(n.event === 'offer_expired' && /keeps their place/.test(n.body), `parent told: ${n.body}`)
+})
+
+await test('once the refill goes out, the skipped child is next again', async () => {
+  await offer(dan.entry[SIKU])
+  const list = await sikuList()
+  const calRow = list.find((r) => r.child_name === 'Cal Akavak')
+  assert(!calRow.passed_over && calRow.next_eligible, `Cal back in his usual place: ${JSON.stringify(calRow)}`)
+})
+
+await test('a second offer warns; a second unanswered offer counts as a decline', async () => {
+  calSecond = await offer(cal.entry[SIKU])
+  const warn = await paulsLatest()
+  assert(/if this one does too, your child comes off its waitlist/.test(warn.body), `second offer warns: ${warn.body}`)
+  await lapse(calSecond)
+  assert((await status('offers', calSecond)) === 'expired', 'offer expired')
+  assert((await status('waitlist_entries', cal.entry[SIKU])) === 'released', 'Cal is off Siku’s list')
+  assert((await status('applications', cal.app)) === 'withdrawn', 'his only list, so the application closes')
+  const n = await paulsLatest()
+  assert(/off that daycare’s waitlist/.test(n.body), `parent told: ${n.body}`)
+})
+
+await test('unanswered offers count per waitlist place, not per child', async () => {
+  // Aki declined Siku earlier; his first miss at Ukiuq only passes him over there.
+  const o = (await as(U.will, `select public.make_offer('${aki.entry[UKIUQ]}') as id`)).rows[0].id
+  await lapse(o)
+  assert((await status('waitlist_entries', aki.entry[UKIUQ])) === 'active', 'first miss on this place keeps it')
+})
+
+await test('with nobody else eligible, the skipped child is offered the spot again', async () => {
+  const r = await as(U.will, `select child_name, passed_over, next_eligible from public.daycare_waitlist('${UKIUQ}')`)
+  assert(r.rows.length === 1 && r.rows[0].passed_over && r.rows[0].next_eligible, JSON.stringify(r.rows))
+})
+
+await test('the new helpers are internal; parents can’t decline others’ offers', async () => {
+  for (const fn of [`app.missed_offers('${aki.entry[UKIUQ]}')`, `app.close_if_no_lists_left('${aki.app}')`, `app.next_eligible_entry('${SIKU}')`]) {
+    await expectError(as(PAUL, `select ${fn}`), 'permission denied')
+  }
+  const o = await offer(dan.entry[SIKU]).catch(() => null) // Dan already holds one
+  assert(o === null, 'one open offer per place')
+  const open = await as(PAUL, `select id from offers where waitlist_entry_id = '${dan.entry[SIKU]}' and status = 'open'`)
+  await expectError(as(ANA, `select public.decline_offer('${open.rows[0].id}')`), 'not your offer')
+  await expectError(as(PAUL, 'select public.expire_offers()'), 'permission denied')
+})
+
+await test('daycares see no reason, and notifications and audit carry no names', async () => {
+  const cols = (await as(U.will, `select * from public.daycare_waitlist('${SIKU}')`)).fields.map((f) => f.name)
+  assert(!cols.includes('rank') && !cols.some((c) => /declin|expir|missed|reason/.test(c)), `columns: ${cols}`)
+  const aud = await as(U.will, `select count(*)::int n from audit_log where detail ~* 'akavak'`)
+  assert(aud.rows[0].n === 0, 'audit rows leaking child names')
+  const ntf = await as(PAUL, `select count(*)::int n from notifications where body ~* 'akavak|siku|ukiuq'`)
+  assert(ntf.rows[0].n === 0, 'notification bodies leaking child or daycare names')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
