@@ -111,6 +111,8 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and SQL. Use the shared per-group helpers from 2026-12-12: `openSpotsByGroup()` / `groupCounts()` and `app.group_counts()` (internal; call it only from role-checked functions). Run `npm run test:parity`.
 - [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`. The apply page already promises "You can edit rankings".
 - [ ] Persona review #7: notifications for daycare admins (accepted, declined, expired, new application).
+  - Will, 2026-12-21: **daycares must be told when a family declines their offer, and when a second unanswered offer takes the child off their list.** Both ways: a line on the waitlist page (e.g. "Maata's family declined your offer on Tue 22 Dec") and a notification to the daycare admin. Only these two exits are named; acceptance elsewhere, withdrawal and fee lapse still look like the list advancing. Will chose to keep this here in the queue rather than do it first.
+  - The data is there: a decline leaves the offer `declined`, a second miss leaves it `expired` with the place released. Update the waitlist page's privacy note ("when a family leaves the list, no reason is attached") to match, and keep names out of notification bodies as for parents. SPEC §4.2.3, §5 and §8 already say this.
 - [ ] Persona review #8: flag waitlisted children who have aged out of what a daycare serves.
 - [ ] Persona review #9: band public waitlist sizes on the directory and detail pages (the SQL side is `directory_waitlist_sizes()`), and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is done (2026-12-12).
 - [ ] **Funder dashboard clarity** (UX-11).
@@ -142,11 +144,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Questions for Will
 
-- **Can a daycare know its own offer was declined?** The app never shows it: a decline, a second unanswered offer, acceptance elsewhere and withdrawal all look like the list advancing. But daycare accounts can read their own offers' raw status through the database API, where a decline says "declined" and the other exits say "superseded". Since a decline now takes the child off the list, that tells a daycare why that child left. Is that fine (the family said no to *their* offer), or should daycares see their offers without that detail? Masking it means moving their offer reads behind a function. Asked 2026-12-20.
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
 
 ## Log
 
+- **2026-12-21**: Will answered the raw-offer-status question: daycares *should* know when their offer is declined, and when a second unanswered offer takes the child off their list. Nothing gets masked. They're to be told with a line on the waitlist page and a notification to the admin; acceptance elsewhere, withdrawal and fee lapse stay unexplained. Will chose to keep it in the queue: folded into persona review #7 in *Up next*. Updated SPEC §4.2.3, §5 and §8 and the engine comment to match. No code change yet.
 - **2026-12-20, Will's note: declined and unanswered offers.**
   - **Decline** now takes the child off that daycare's list straight away, the same as Leave list: not restorable, and the application closes if it was the last list. Other lists are untouched. A declining child can't come up as "Next eligible" there again (the bug found on 2026-12-16).
   - **First unanswered offer:** the child keeps their place but is passed over for the daycare's next offer. Once that offer goes out (to anyone), they're back in their usual place. **Second unanswered offer on the same place:** same as a decline. Misses are counted per waitlist place, from the expired offers; the pass-over is a new `skip_next_offer` flag on the place.
@@ -165,7 +167,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
     - Walk at 390 px and 1280 px: every step passes, no console errors. Phone tap targets under 44 px: 39 % (267 of 689). Only overflow is the IT pages already on the list (audit log now +112 px).
     - A throwaway Playwright script (not committed) ran 32 checks at both widths: refill passes Elisapee over and then she's next again; second-offer warning; second miss closes her application and notifies; two first misses for Maata keep both places; offer-back when nobody else is eligible; no sideways overflow on any of those screens.
     - JS is +1.5 KB gzipped (128.1 KB).
-  - **Found:** the holding-fee line counts released places (added to *My family clarity*); the `app` helpers' blanket execute grant (added to *Later*); the raw offer status question (above).
+  - **Found:** the holding-fee line counts released places (added to *My family clarity*); the `app` helpers' blanket execute grant (added to *Later*); the raw offer status question (answered 2026-12-21).
   - Next: **Daycare waitlist on a phone**.
 - **2026-12-17**: Will answered the decline question. A declined offer takes the child off that daycare's list. An unanswered offer passes the child over for that spot but keeps their place, so they're offered the next spot that opens; a second unanswered offer counts as a decline. Recorded under *Notes from Will* (with Will's worked example from 2026-12-18) for the next session.
 - **2026-12-16, Safe actions** (UX-2, persona review #12).

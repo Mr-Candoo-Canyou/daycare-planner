@@ -440,7 +440,8 @@ export function acceptOffer(
 // Declining takes the child off the offering daycare's list straight away,
 // the same as leaving it: not restorable, and the application closes if it
 // was the last list (Will, 2026-12-17). Other lists are untouched (§4.2.3).
-// The daycare just sees its list advance, with no reason (§5).
+// The daycare is told it was declined (Will, 2026-12-21; not built yet, see
+// persona review #7 in NIGHTLY.md).
 export function declineOffer(db: DB, offerId: string, actor: string, nowIso: string): void {
   const offer = db.offers.find((o) => o.id === offerId)
   if (!offer || offer.status !== 'open') throw new Error('offer not open')

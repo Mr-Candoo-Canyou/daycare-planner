@@ -111,7 +111,8 @@ The core innovation of the platform. Parents submit one application per child an
   - The spot is offered to the next eligible child on that daycare's waitlist. The child keeps their place but is passed over for that one offer: the daycare's next offer after the expiry, which refills the spot they missed. After it goes out, the child is back in their usual place and is offered the next spot that opens in their usual order. If nobody else is eligible for the refill, it is offered to the passed-over child again.
   - A **second** unanswered offer from the same daycare counts as a decline. Unanswered offers are counted per waitlist place, not per child, so missing one daycare's offer never affects standing elsewhere.
   - The parent is told when an offer they missed has expired and whether they kept their place, and a second offer from the same daycare warns that leaving it unanswered takes the child off that list.
-- Daycares are never told why a list moved: acceptance elsewhere, withdrawal, holding-fee lapse, a declined offer and a second unanswered offer are all presented identically as the list advancing.
+- When a child leaves a daycare's list because of that daycare's own offer, the daycare is told: a decline, or a second unanswered offer. It sees this on its waitlist page and its admin gets a notification (decided by Will, December 2026).
+- Daycares are never told why a list moved for any other reason: acceptance elsewhere, withdrawal, and holding-fee lapse are all presented identically as the list advancing.
 
 #### 4.2.4 Holding Fee for Higher-Ranked Waitlists
 
@@ -196,7 +197,7 @@ A read-only aggregate view of system-wide data. No individual child data is acce
 
 | Principle | Design Implication |
 |-----------|--------------------|
-| **Data Minimization** | Each role sees only what it needs. Daycares cannot see cross-daycare application data, rankings, or why a list advanced (acceptance elsewhere, withdrawal, and fee lapse all look identical). Funders see only aggregates, with small-cell suppression. |
+| **Data Minimization** | Each role sees only what it needs. Daycares cannot see cross-daycare application data, rankings, or why a list advanced (acceptance elsewhere, withdrawal, and fee lapse all look identical). They are told when a family declines their own offer or leaves a second one unanswered (§4.2.3). Funders see only aggregates, with small-cell suppression. |
 | **Daycare Autonomy** | Daycares fully control their priority rules and waitlist ordering. The platform enforces inter-daycare mechanics only. |
 | **Parent Transparency** | Parents always have a clear, real-time view of where they stand — at each daycare and globally — including honest communication that positions can move backward. |
 | **Cultural Sensitivity** | Priority rules accommodate Indigenous community membership and other culturally relevant criteria without requiring sensitive data to be shared broadly. |
@@ -301,7 +302,7 @@ Formerly "Open Questions"; all resolved with stakeholders:
 5. English-only at v1; i18n architecture from day one for Inuktitut and others.
 6. Indigenous membership self-declared, unverified in-platform; daycares verify offline.
 7. IT Administrator governs all funder-role access.
-8. Daycares never see why a list advanced (acceptance elsewhere, withdrawal, fee lapse are indistinguishable).
+8. Daycares never see why a list advanced (acceptance elsewhere, withdrawal, fee lapse are indistinguishable), except that they are told when their own offer is declined or goes unanswered a second time (§4.2.3).
 
 ## 9. Next Steps
 
