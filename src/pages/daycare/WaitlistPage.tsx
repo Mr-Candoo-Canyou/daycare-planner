@@ -1,35 +1,116 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { WaitlistRow } from '../../backend/types'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Modal, SectionTitle, Stat, useToast } from '../../components/ui'
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  Field,
+  Loading,
+  Modal,
+  MoreIcon,
+  Note,
+  SectionTitle,
+  SheetAction,
+  Spinner,
+  inputClass,
+  useToast,
+} from '../../components/ui'
+import { formatDate, formatTime, formatWeekdayDate, timeLeft } from '../../i18n/dates'
+
+type Direction = -1 | 1
+type Outcome = 'done' | 'failed' | 'skipped'
 
 // Daycare waitlist management (SPEC §4.3). Staff see the list and can add
 // notes/flags; admins additionally reorder within tiers, mark ineligible,
 // and trigger offers. Cross-daycare data (rankings, other applications) is
 // never shown — data minimization (§5).
+//
+// Phones get one card per child, grouped by tier, with everything you can
+// do to that child in a "⋯" action sheet. Wider screens keep the table.
 export function WaitlistPage() {
   const { t, i18n } = useTranslation()
+  const lang = i18n.language
   const { grant, session } = useSession()
   const daycareId = grant?.daycareId
   const q = useQuery(
     () => (daycareId ? backend.getDaycareWaitlist(daycareId) : Promise.resolve(null)),
     [daycareId]
   )
-  const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
-  const [noteText, setNoteText] = useState('')
-  const [ineligibleFor, setIneligibleFor] = useState<WaitlistRow | null>(null)
-  const [ineligibleReason, setIneligibleReason] = useState('')
-  // The child is fixed when the dialog opens: once the offer lands, "next
-  // eligible" moves on, and the dialog must not follow it.
-  const [offerTo, setOfferTo] = useState<WaitlistRow | null>(null)
   const settingsQ = useQuery(() => backend.getSettings())
   const toast = useToast()
 
-  if (!daycareId || !session || !q.data) return null
+  // The child is fixed when the dialog opens: once the offer lands, "next
+  // eligible" moves on, and the dialog must not follow it.
+  const [offerTo, setOfferTo] = useState<WaitlistRow | null>(null)
+  // The sheet follows the child, not the row index, so it stays right while they move.
+  const [sheetFor, setSheetFor] = useState<string | null>(null)
+  const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
+  const [ineligibleFor, setIneligibleFor] = useState<WaitlistRow | null>(null)
+
+  // One reorder or flag change at a time, and the next waits until the list
+  // has reloaded. On a slow connection the request can finish well before
+  // the new list arrives, and a tap in between would aim at a stale row
+  // (wrong position in the toast, a tier boundary that has moved).
+  const inFlight = useRef(false)
+  const reloading = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [justMoved, setJustMoved] = useState<string | null>(null)
+  const refocus = useRef<{ entryId: string; dir: Direction } | null>(null)
+
+  const release = () => {
+    if (reloading.current) clearTimeout(reloading.current)
+    reloading.current = null
+    inFlight.current = false
+    setBusy(null)
+  }
+  // Waits for the reloaded list, or 5 s if it never comes.
+  const holdUntilReload = () => {
+    reloading.current = setTimeout(release, 5000)
+  }
+  useEffect(() => () => {
+    if (reloading.current) clearTimeout(reloading.current)
+  }, [])
+
+  const data = q.data
+  const sheetRow = sheetFor ? (data?.rows.find((r) => r.entryId === sheetFor) ?? null) : null
+
+  useEffect(() => {
+    if (reloading.current) release()
+    // Reordering in the table can move the focused row's DOM node, which
+    // drops focus. Put it back on the arrow that was used.
+    const f = refocus.current
+    if (!f || !data) return
+    refocus.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const arrows = document.querySelectorAll<HTMLElement>(`[data-move="${f.dir}"][data-entry="${f.entryId}"]`)
+    ;[...arrows].find((el) => el.offsetParent !== null)?.focus()
+  }, [data])
+
+  useEffect(() => {
+    if (!justMoved) return
+    const timer = setTimeout(() => setJustMoved(null), 1500)
+    return () => clearTimeout(timer)
+  }, [justMoved])
+
+  // The child left the list while their sheet was open (marked ineligible,
+  // or their family accepted elsewhere).
+  useEffect(() => {
+    if (sheetFor && data && !sheetRow) setSheetFor(null)
+  }, [sheetFor, data, sheetRow])
+
+  if (!daycareId || !session) return null
+  if (q.error && !data) return <ErrorState onRetry={q.reload} />
+  if (!data) return <Loading />
+  const dcId: string = daycareId
   const isAdmin = grant.role === 'daycare_admin'
-  const { rows, openSpots, openOffers } = q.data
+  const { rows, openSpots, openOffers } = data
   // Picked by the backend (nextEligible / app.next_eligible_entry): children
   // who didn't answer this daycare's last offer are passed over once.
   const next = rows.find((r) => r.nextEligible) ?? null
@@ -44,52 +125,155 @@ export function WaitlistPage() {
     toddler: t('ageGroup.toddlerShort', 'Toddler'),
     preschool: t('ageGroup.preschoolShort', 'Preschool'),
   }
+  const tierName = (r: WaitlistRow) => r.tierLabel || t('waitlist.noTier', 'Unmatched')
+
+  // Manual reordering stays inside a tier (§4.3). Rows come in list order, so
+  // a neighbour with another tier index is a boundary.
+  const blockedReason = (i: number, dir: Direction): string | null => {
+    const row = rows[i]
+    const j = i + dir
+    if (j < 0) return t('waitlist.atTop', '{{child}} is already first on your list.', { child: row.childName })
+    if (j >= rows.length) return t('waitlist.atBottom', '{{child}} is already last on your list.', { child: row.childName })
+    if (rows[j].tierIndex === row.tierIndex) return null
+    return dir < 0
+      ? t('waitlist.tierTop', '{{child}} is first in “{{tier}}”. Children can’t move above a higher-priority tier.', { child: row.childName, tier: tierName(row) })
+      : t('waitlist.tierBottom', '{{child}} is last in “{{tier}}”. Children can’t move below a lower-priority tier.', { child: row.childName, tier: tierName(row) })
+  }
+
+  const move = async (row: WaitlistRow, dir: Direction): Promise<Outcome> => {
+    if (inFlight.current) return 'skipped'
+    inFlight.current = true
+    setBusy(`${row.entryId}:${dir}`)
+    try {
+      await backend.moveEntry(dcId, row.entryId, dir)
+    } catch {
+      release()
+      return 'failed'
+    }
+    holdUntilReload()
+    setJustMoved(row.entryId)
+    return 'done'
+  }
+
+  const movedMessage = (row: WaitlistRow, position: number, dir: Direction) =>
+    dir < 0
+      ? t('waitlist.movedUp', '{{child}} moved up to #{{position}}.', { child: row.childName, position })
+      : t('waitlist.movedDown', '{{child}} moved down to #{{position}}.', { child: row.childName, position })
+
+  const moveFromTable = async (row: WaitlistRow, i: number, dir: Direction) => {
+    if (inFlight.current) return
+    const reason = blockedReason(i, dir)
+    if (reason) {
+      toast.info(reason, { key: 'reorder' })
+      return
+    }
+    refocus.current = { entryId: row.entryId, dir }
+    const result = await move(row, dir)
+    if (result === 'done') toast.success(movedMessage(row, i + 1 + dir, dir), { key: 'reorder' })
+    if (result === 'failed') {
+      refocus.current = null
+      toast.error(t('waitlist.moveFailed', 'Couldn’t move {{child}}. Check your connection and try again.', { child: row.childName }), { key: 'reorder' })
+    }
+  }
+
+  const flagFailed = (row: WaitlistRow) =>
+    t('waitlist.flagFailed', 'Couldn’t change the flag on {{child}}. Check your connection and try again.', { child: row.childName })
+
+  const setFlag = async (row: WaitlistRow, flagged: boolean): Promise<Outcome> => {
+    if (inFlight.current) return 'skipped'
+    inFlight.current = true
+    setBusy(`${row.entryId}:flag`)
+    try {
+      await backend.setEntryFlag(row.entryId, flagged)
+    } catch {
+      release()
+      return 'failed'
+    }
+    holdUntilReload()
+    toast.success(
+      flagged
+        ? t('waitlist.flaggedToast', '{{child}} is flagged.', { child: row.childName })
+        : t('waitlist.unflaggedToast', 'Flag removed from {{child}}.', { child: row.childName }),
+      {
+        action: {
+          label: t('waitlist.undo', 'Undo'),
+          onClick: async () => {
+            if ((await setFlag(row, !flagged)) === 'failed') toast.error(flagFailed(row))
+          },
+        },
+      }
+    )
+    return 'done'
+  }
+
+  // Consecutive rows with the same tier, for the phone layout's headings.
+  const groups: { tierIndex: number; label: string; rows: { row: WaitlistRow; i: number }[] }[] = []
+  rows.forEach((row, i) => {
+    const last = groups[groups.length - 1]
+    if (last && last.tierIndex === row.tierIndex) last.rows.push({ row, i })
+    else groups.push({ tierIndex: row.tierIndex, label: tierName(row), rows: [{ row, i }] })
+  })
 
   return (
     <div>
       <SectionTitle>
         {t('waitlist.title', 'Waitlist — {{daycare}}', { daycare: grant.daycareName ?? '' })}
       </SectionTitle>
-      <div className="mb-4 flex flex-wrap gap-3">
-        <Stat label={t('waitlist.statWaiting', 'children waiting')} value={rows.length} />
-        <Stat
-          label={t('waitlist.statSpots', 'open spots (capacity minus enrolled and pending offers)')}
-          value={openSpots}
-        />
-        <Stat label={t('waitlist.statOffers', 'offers awaiting a reply')} value={openOffers} />
-      </div>
+
+      <Card className="mb-4">
+        <dl className="grid grid-cols-3 gap-3">
+          {(
+            [
+              ['waiting', rows.length, t('waitlist.statWaiting', 'children waiting')],
+              ['spots', openSpots, t('waitlist.statOpenSpots', 'open spots')],
+              ['offers', openOffers, t('waitlist.statOffers', 'offers awaiting a reply')],
+            ] as const
+          ).map(([key, value, label]) => (
+            <div key={key} className="flex flex-col-reverse justify-end">
+              <dt className="text-sm text-slate-600">{label}</dt>
+              <dd className="text-2xl font-bold text-arctic-800">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-2 text-sm text-slate-600">
+          {t('waitlist.statSpotsHint', 'Open spots are your capacity minus enrolled children and offers awaiting a reply.')}
+        </p>
+      </Card>
 
       {isAdmin && (
         <Card className="mb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
               {next ? (
                 <>
                   {t('waitlist.nextEligible', 'Next eligible child per your priority rules:')}{' '}
-                  <span className="font-semibold">{next.childName}</span>{' '}
-                  <Badge tone="arctic">{next.tierLabel || t('waitlist.noTier', 'Unmatched')}</Badge>
+                  <span className="font-semibold">{next.childName}</span> <Badge tone="arctic">{tierName(next)}</Badge>
                 </>
               ) : (
                 t('waitlist.noneEligible', 'No eligible children without a pending offer.')
               )}
             </div>
-            <Button disabled={!next || openSpots === 0 || offerTo !== null} onClick={() => next && setOfferTo(next)}>
+            <Button
+              className="w-full sm:w-auto"
+              disabled={!next || openSpots === 0 || offerTo !== null}
+              onClick={() => next && setOfferTo(next)}
+            >
               {t('waitlist.makeOffer', 'Offer the spot')}
             </Button>
           </div>
           {next && (next.passedOver || passedOver.length > 0) && (
-            <p className="mt-1 text-sm text-slate-600">
+            <p className="mt-2 text-sm text-slate-600">
               {next.passedOver
                 ? t('waitlist.offeredAgain', '{{child}} didn’t answer your last offer, but nobody else is waiting for one, so the spot can go to them again.', {
                     child: next.childName,
                   })
                 : t('waitlist.passedOver', '{{children}} didn’t answer your last offer, so the next offer passes them over. They keep their place and are back in line after it.', {
-                    children: new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(passedOver),
+                    children: new Intl.ListFormat(lang, { type: 'conjunction' }).format(passedOver),
                   })}
             </p>
           )}
           {openSpots === 0 && (
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-2 text-sm text-slate-600">
               {t('waitlist.noSpots', 'No open spots right now — offers unlock when capacity frees up.')}
             </p>
           )}
@@ -99,93 +283,173 @@ export function WaitlistPage() {
       {rows.length === 0 ? (
         <EmptyState>{t('waitlist.empty', 'The waitlist is empty.')}</EmptyState>
       ) : (
-        <Card>
-          {/* Until phones get a card layout, the table scrolls inside its card. A page
-              wider than the screen stretches every dialog off-screen with it. */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
-                  <th className="py-1.5">#</th>
-                  <th>{t('waitlist.colChild', 'Child')}</th>
-                  <th>{t('waitlist.colAge', 'Age group')}</th>
-                  <th>{t('waitlist.colTier', 'Priority tier')}</th>
-                  <th>{t('waitlist.colAdded', 'Added')}</th>
-                  <th>{t('waitlist.colStatus', 'Status')}</th>
-                  <th className="text-right">{t('waitlist.colActions', 'Actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((e, i) => (
-                  <tr key={e.entryId} className="border-b border-slate-100 align-top">
-                    <td className="py-2 font-semibold text-arctic-800">{i + 1}</td>
-                    <td>
-                      <div className="font-medium">{e.childName}</div>
-                      {e.notes.length > 0 && (
-                        <div className="mt-0.5 text-xs text-slate-500">
-                          {e.notes.map((n, j) => (
-                            <div key={j}>💬 {n}</div>
-                          ))}
-                        </div>
-                      )}
-                    </td>
-                    <td>{ageLabel[e.ageGroup]}</td>
-                    <td>
-                      <Badge tone="arctic">{e.tierLabel || t('waitlist.noTier', 'Unmatched')}</Badge>
-                    </td>
-                    <td className="whitespace-nowrap">{new Date(e.dateAdded).toLocaleDateString('en-CA')}</td>
-                    <td>
-                      {e.hasOpenOffer && <Badge tone="green">{t('waitlist.offerPending', 'Offer out')}</Badge>}
-                      {e.flagged && <Badge tone="amber">{t('waitlist.flagged', 'Flagged')}</Badge>}
-                    </td>
-                    <td className="whitespace-nowrap text-right">
-                      {isAdmin && (
-                        <>
-                          <Button variant="secondary" className="mr-1 px-2" onClick={() => backend.moveEntry(daycareId, e.entryId, -1)}>
-                            ↑
-                          </Button>
-                          <Button variant="secondary" className="mr-1 px-2" onClick={() => backend.moveEntry(daycareId, e.entryId, 1)}>
-                            ↓
-                          </Button>
-                        </>
-                      )}
+        <>
+          {/* Phones and tablets: one card per child, grouped by priority tier.
+              The table needs about 900 px, more with touch-sized controls. */}
+          <div className="space-y-4 lg:hidden">
+            {groups.map((g) => (
+              <section key={g.rows[0].row.entryId} aria-labelledby={`tier-${g.rows[0].row.entryId}`}>
+                <h3 id={`tier-${g.rows[0].row.entryId}`} className="mb-1.5 px-1 text-sm font-semibold text-slate-700">
+                  {g.label} <span className="font-normal text-slate-500">({g.rows.length})</span>
+                </h3>
+                <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                  {g.rows.map(({ row, i }) => (
+                    <li
+                      key={row.entryId}
+                      className={`flex items-start gap-3 py-3 pl-3 pr-1.5 transition-colors duration-700 ${justMoved === row.entryId ? 'bg-arctic-50' : ''}`}
+                    >
+                      <span className="min-w-6 pt-0.5 text-base font-semibold text-arctic-800">{i + 1}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-slate-900">{row.childName}</p>
+                        <p className="text-sm text-slate-600">
+                          {ageLabel[row.ageGroup]} · {t('waitlist.addedOn', 'added {{date}}', { date: formatDate(row.dateAdded, lang) })}
+                        </p>
+                        <RowStatus row={row} />
+                        <RowNotes notes={row.notes} />
+                      </div>
                       <Button
-                        variant="secondary"
-                        className="mr-1"
-                        onClick={() => {
-                          setNoteFor(e)
-                          setNoteText('')
-                        }}
+                        variant="ghost"
+                        size="icon"
+                        className="shrink-0 text-slate-600"
+                        aria-haspopup="dialog"
+                        aria-label={t('waitlist.actionsFor', 'Actions for {{child}}', { child: row.childName })}
+                        onClick={() => setSheetFor(row.entryId)}
                       >
-                        {t('waitlist.note', 'Note')}
+                        <MoreIcon className="size-5" />
                       </Button>
-                      <Button variant="secondary" className="mr-1" onClick={() => backend.setEntryFlag(e.entryId, !e.flagged)}>
-                        {e.flagged ? t('waitlist.unflag', 'Unflag') : t('waitlist.flag', 'Flag')}
-                      </Button>
-                      {isAdmin && (
-                        <Button
-                          variant="danger"
-                          onClick={() => {
-                            setIneligibleFor(e)
-                            setIneligibleReason('')
-                          }}
-                        >
-                          {t('waitlist.ineligible', 'Ineligible')}
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
           </div>
-          <p className="mt-2 text-xs text-slate-500">
+
+          {/* Wider screens: the table, with every action on the row. It scrolls
+              inside its card if a long name or translation still won't fit:
+              a page wider than the screen drags every dialog off-screen with it. */}
+          <Card className="hidden lg:block">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+                    <th className="py-1.5">#</th>
+                    <th>{t('waitlist.colChild', 'Child')}</th>
+                    <th>{t('waitlist.colAge', 'Age group')}</th>
+                    <th>{t('waitlist.colTier', 'Priority tier')}</th>
+                    <th>{t('waitlist.colAdded', 'Added')}</th>
+                    <th>{t('waitlist.colStatus', 'Status')}</th>
+                    <th className="text-right">{t('waitlist.colActions', 'Actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row, i) => (
+                    <tr
+                      key={row.entryId}
+                      className={`border-b border-slate-100 align-top transition-colors duration-700 ${justMoved === row.entryId ? 'bg-arctic-50' : ''}`}
+                    >
+                      <td className="py-2 pr-2 font-semibold text-arctic-800">{i + 1}</td>
+                      <td className="py-2 pr-3">
+                        <div className="font-medium">{row.childName}</div>
+                        <RowNotes notes={row.notes} />
+                      </td>
+                      <td className="py-2 pr-3">{ageLabel[row.ageGroup]}</td>
+                      <td className="py-2 pr-3 text-slate-800">{tierName(row)}</td>
+                      <td className="whitespace-nowrap py-2 pr-3">{formatDate(row.dateAdded, lang)}</td>
+                      <td className="py-2 pr-3">
+                        <RowStatus row={row} />
+                      </td>
+                      <td className="whitespace-nowrap py-2 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          {isAdmin &&
+                            rows.length > 1 &&
+                            ([-1, 1] as const).map((dir) => {
+                              const reason = blockedReason(i, dir)
+                              const label =
+                                dir < 0
+                                  ? t('waitlist.moveUpLabel', 'Move {{child}} up', { child: row.childName })
+                                  : t('waitlist.moveDownLabel', 'Move {{child}} down', { child: row.childName })
+                              return (
+                                // aria-disabled, not disabled: a tap still says why, and focus stays put.
+                                <Button
+                                  key={dir}
+                                  variant="secondary"
+                                  size="icon"
+                                  data-move={dir}
+                                  data-entry={row.entryId}
+                                  aria-label={label}
+                                  aria-disabled={reason ? true : undefined}
+                                  aria-busy={busy === `${row.entryId}:${dir}` || undefined}
+                                  title={reason ?? label}
+                                  className={reason ? 'cursor-not-allowed text-slate-300 hover:bg-white' : ''}
+                                  onClick={(e) => {
+                                    // The second click of a double click would land on whichever
+                                    // child has just slid under the pointer. Keyboard clicks have
+                                    // detail 0, so Enter can still be pressed again and again.
+                                    if (e.detail > 1) return
+                                    moveFromTable(row, i, dir)
+                                  }}
+                                >
+                                  {busy === `${row.entryId}:${dir}` ? <Spinner className="size-4" /> : dir < 0 ? '↑' : '↓'}
+                                </Button>
+                              )
+                            })}
+                          <Button variant="secondary" className="ml-1" onClick={() => setNoteFor(row)}>
+                            {t('waitlist.note', 'Note')}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            busy={busy === `${row.entryId}:flag`}
+                            onClick={async () => {
+                              if ((await setFlag(row, !row.flagged)) === 'failed') toast.error(flagFailed(row))
+                            }}
+                          >
+                            {row.flagged ? t('waitlist.unflag', 'Unflag') : t('waitlist.flag', 'Flag')}
+                          </Button>
+                          {isAdmin && (
+                            <Button variant="danger" className="ml-2" onClick={() => setIneligibleFor(row)}>
+                              {t('waitlist.ineligibleOpen', 'Ineligible…')}
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Note className="mt-3">
             {t(
               'waitlist.privacyNote',
               'You see only applications to your centre. Family rankings and applications to other daycares are never shown; when a family leaves the list, no reason is attached.'
             )}
-          </p>
-        </Card>
+          </Note>
+        </>
+      )}
+
+      {sheetRow && (
+        <RowSheet
+          row={sheetRow}
+          index={rows.indexOf(sheetRow)}
+          rows={rows}
+          isAdmin={isAdmin}
+          tierName={tierName(sheetRow)}
+          ageGroup={ageLabel[sheetRow.ageGroup]}
+          busy={busy}
+          blockedReason={blockedReason}
+          onMove={(dir) => move(sheetRow, dir)}
+          onFlag={() => setFlag(sheetRow, !sheetRow.flagged)}
+          onNote={() => {
+            setSheetFor(null)
+            setNoteFor(sheetRow)
+          }}
+          onIneligible={() => {
+            setSheetFor(null)
+            setIneligibleFor(sheetRow)
+          }}
+          onClose={() => setSheetFor(null)}
+        />
       )}
 
       {offerTo && (
@@ -206,7 +470,7 @@ export function WaitlistPage() {
           <p>
             {t('waitlist.offerWho', '{{child}} is next under your priority rules: {{tier}}, {{ageGroup}}.', {
               child: offerTo.childName,
-              tier: offerTo.tierLabel || t('waitlist.noTier', 'Unmatched'),
+              tier: tierName(offerTo),
               ageGroup: ageLabel[offerTo.ageGroup],
             })}
           </p>
@@ -219,62 +483,359 @@ export function WaitlistPage() {
         </ConfirmDialog>
       )}
 
-      {noteFor && (
-        <Modal title={t('waitlist.noteTitle', 'Add note for {{child}}', { child: noteFor.childName })} onClose={() => setNoteFor(null)}>
-          <textarea
-            className="w-full rounded-lg border border-slate-300 p-2 text-sm"
-            rows={3}
-            value={noteText}
-            onChange={(e) => setNoteText(e.target.value)}
-          />
-          <div className="mt-3 flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setNoteFor(null)}>
-              {t('common.cancel', 'Cancel')}
-            </Button>
-            <Button
-              disabled={!noteText.trim()}
-              onClick={async () => {
-                await backend.addEntryNote(noteFor.entryId, noteText.trim())
-                setNoteFor(null)
-              }}
-            >
-              {t('common.save', 'Save')}
-            </Button>
-          </div>
-        </Modal>
-      )}
-
-      {ineligibleFor && (
-        <Modal
-          title={t('waitlist.ineligibleTitle', 'Mark {{child}} ineligible', { child: ineligibleFor.childName })}
-          onClose={() => setIneligibleFor(null)}
-        >
-          <p className="text-sm text-slate-600">
-            {t('waitlist.ineligibleBody', 'The child is removed from your waitlist. A reason is required and recorded in the audit log; the parent sees the entry as inactive at your centre.')}
-          </p>
-          <input
-            className="mt-3 w-full rounded-lg border border-slate-300 p-2 text-sm"
-            placeholder={t('waitlist.ineligibleReasonPh', 'Reason (internal, audited)')}
-            value={ineligibleReason}
-            onChange={(e) => setIneligibleReason(e.target.value)}
-          />
-          <div className="mt-3 flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setIneligibleFor(null)}>
-              {t('common.cancel', 'Cancel')}
-            </Button>
-            <Button
-              variant="danger"
-              disabled={!ineligibleReason.trim()}
-              onClick={async () => {
-                await backend.markIneligible(ineligibleFor.entryId, ineligibleReason.trim())
-                setIneligibleFor(null)
-              }}
-            >
-              {t('waitlist.ineligibleConfirm', 'Mark ineligible')}
-            </Button>
-          </div>
-        </Modal>
-      )}
+      {noteFor && <NoteDialog row={noteFor} onClose={() => setNoteFor(null)} />}
+      {ineligibleFor && <IneligibleDialog row={ineligibleFor} onClose={() => setIneligibleFor(null)} />}
     </div>
+  )
+}
+
+// ------------------------------------------------------------ row pieces
+
+/** Badges for what's going on with this child, plus the offer's deadline. */
+function RowStatus({ row }: { row: WaitlistRow }) {
+  const { t } = useTranslation()
+  const badges = []
+  if (row.hasOpenOffer) badges.push(<Badge key="offer" tone="green">{t('waitlist.offerPending', 'Offer out')}</Badge>)
+  else if (row.nextEligible) badges.push(<Badge key="next" tone="arctic">{t('waitlist.nextOffer', 'Next offer')}</Badge>)
+  else if (row.passedOver) badges.push(<Badge key="passed">{t('waitlist.passedOverBadge', 'Passed over once')}</Badge>)
+  if (row.flagged) badges.push(<Badge key="flag" tone="amber">{t('waitlist.flagged', 'Flagged')}</Badge>)
+  if (badges.length === 0) return null
+  return (
+    <div className="mt-1.5 space-y-1 lg:mt-0">
+      <div className="flex flex-wrap gap-1.5 *:whitespace-nowrap">{badges}</div>
+      {row.offerExpiresAt && <OfferDeadline iso={row.offerExpiresAt} />}
+    </div>
+  )
+}
+
+/** "Reply due Thu 24 Dec, 10:34 p.m. · 2 days left", on Iqaluit time. */
+function OfferDeadline({ iso }: { iso: string }) {
+  const { t, i18n } = useTranslation()
+  const when = t('waitlist.deadlineWhen', '{{day}}, {{time}}', { day: formatWeekdayDate(iso, i18n.language), time: formatTime(iso, i18n.language) })
+  const left = timeLeft(iso)
+  if (left.passed) return <p className="text-sm text-slate-700">{t('waitlist.replyWasDue', 'Reply was due {{when}}.', { when })}</p>
+  return (
+    <p className="text-sm text-slate-700">
+      {t('waitlist.replyDue', 'Reply due {{when}}', { when })} ·{' '}
+      <span className={`whitespace-nowrap ${left.underADay ? 'font-medium text-amber-800' : ''}`}>
+        {left.underADay
+          ? t('waitlist.underADayLeft', 'under a day left')
+          : left.days === 1
+            ? t('waitlist.oneDayLeft', '1 day left')
+            : t('waitlist.daysLeft', '{{days}} days left', { days: left.days })}
+      </span>
+    </p>
+  )
+}
+
+function RowNotes({ notes }: { notes: string[] }) {
+  const { t } = useTranslation()
+  if (notes.length === 0) return null
+  return (
+    <ul className="mt-1.5 space-y-0.5 text-sm text-slate-600" aria-label={t('waitlist.notesLabel', 'Notes')}>
+      {notes.map((n, j) => (
+        <li key={j} className="break-words">
+          <span aria-hidden="true">💬 </span>
+          {n}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// ------------------------------------------------------------ action sheet
+
+/**
+ * Everything you can do to one child, for phones. Moves happen here and the
+ * sheet stays open, so a child can go up several places in a row; the
+ * summary line shows where they are now.
+ */
+function RowSheet({
+  row,
+  index,
+  rows,
+  isAdmin,
+  tierName,
+  ageGroup,
+  busy,
+  blockedReason,
+  onMove,
+  onFlag,
+  onNote,
+  onIneligible,
+  onClose,
+}: {
+  row: WaitlistRow
+  index: number
+  rows: WaitlistRow[]
+  isAdmin: boolean
+  tierName: string
+  ageGroup: string
+  busy: string | null
+  blockedReason: (i: number, dir: Direction) => string | null
+  onMove: (dir: Direction) => Promise<Outcome>
+  onFlag: () => Promise<Outcome>
+  onNote: () => void
+  onIneligible: () => void
+  onClose: () => void
+}) {
+  const { t } = useTranslation()
+  const [status, setStatus] = useState('')
+  const [failed, setFailed] = useState(false)
+  const upRef = useRef<HTMLButtonElement>(null)
+  const downRef = useRef<HTMLButtonElement>(null)
+  const position = index + 1
+
+  // A move to the top (or bottom) disables the button that had focus; move
+  // focus to the other arrow so the keyboard isn't left outside the sheet.
+  useEffect(() => {
+    // Chrome moves focus off a newly disabled button only after this runs.
+    const active = document.activeElement as HTMLButtonElement | null
+    if (active && active !== document.body && !active.disabled) return
+    const other = [upRef.current, downRef.current].find((b) => b && !b.disabled)
+    other?.focus()
+  }, [position])
+
+  const move = async (dir: Direction) => {
+    setFailed(false)
+    const result = await onMove(dir)
+    if (result === 'failed') setFailed(true)
+    if (result === 'done')
+      setStatus(
+        dir < 0
+          ? t('waitlist.sheetMovedUp', 'Moved up to #{{position}}.', { position: position + dir })
+          : t('waitlist.sheetMovedDown', 'Moved down to #{{position}}.', { position: position + dir })
+      )
+  }
+
+  const flag = async () => {
+    setFailed(false)
+    const result = await onFlag()
+    if (result === 'failed') setFailed(true)
+    if (result === 'done') onClose()
+  }
+
+  const moveItem = (dir: Direction) => {
+    const reason = blockedReason(index, dir)
+    const neighbour = rows[index + dir]
+    return (
+      <SheetAction
+        ref={dir < 0 ? upRef : downRef}
+        disabled={!!reason}
+        busy={busy === `${row.entryId}:${dir}`}
+        hint={
+          reason ??
+          (dir < 0
+            ? t('waitlist.moveAbove', 'Above {{child}}', { child: neighbour.childName })
+            : t('waitlist.moveBelow', 'Below {{child}}', { child: neighbour.childName }))
+        }
+        onClick={() => move(dir)}
+      >
+        {dir < 0 ? t('waitlist.moveUp', 'Move up') : t('waitlist.moveDown', 'Move down')}
+      </SheetAction>
+    )
+  }
+
+  return (
+    <Modal title={row.childName} onClose={onClose}>
+      <p className="-mt-2 text-sm text-slate-600">
+        {t('waitlist.sheetSummary', '#{{position}} of {{total}} · {{ageGroup}} · {{tier}}', {
+          position,
+          total: rows.length,
+          ageGroup,
+          tier: tierName,
+        })}
+      </p>
+      {/* Always in the page, so screen readers announce what's put in it. */}
+      <p role="status" className="text-sm font-medium text-emerald-800">
+        {status}
+      </p>
+      {failed && (
+        <Note tone="error" className="mt-3">
+          <p role="alert">{t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.')}</p>
+        </Note>
+      )}
+      <div className="-mx-3 mt-3 divide-y divide-slate-100">
+        {isAdmin && rows.length > 1 && (
+          <div className="pb-1">
+            {moveItem(-1)}
+            {moveItem(1)}
+          </div>
+        )}
+        <div className="py-1">
+          <SheetAction onClick={onNote}>{t('waitlist.addNote', 'Add a note')}</SheetAction>
+          <SheetAction busy={busy === `${row.entryId}:flag`} onClick={flag}>
+            {row.flagged ? t('waitlist.removeFlag', 'Remove flag') : t('waitlist.flag', 'Flag')}
+          </SheetAction>
+        </div>
+        {isAdmin && (
+          <div className="pt-1">
+            <SheetAction
+              tone="danger"
+              hint={t('waitlist.ineligibleHint', 'Takes {{child}} off your waitlist.', { child: row.childName })}
+              onClick={onIneligible}
+            >
+              {t('waitlist.markIneligible', 'Mark ineligible…')}
+            </SheetAction>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+// ----------------------------------------------------------------- dialogs
+
+function NoteDialog({ row, onClose }: { row: WaitlistRow; onClose: () => void }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [text, setText] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
+  const field = useRef<HTMLTextAreaElement>(null)
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (inFlight.current) return
+    const body = text.trim()
+    if (!body) {
+      setError(t('waitlist.noteEmpty', 'Write the note first.'))
+      field.current?.focus()
+      return
+    }
+    inFlight.current = true
+    setBusy(true)
+    setFailed(false)
+    try {
+      await backend.addEntryNote(row.entryId, body)
+    } catch {
+      inFlight.current = false
+      setBusy(false)
+      setFailed(true)
+      return
+    }
+    toast.success(t('waitlist.noteSaved', 'Note added for {{child}}.', { child: row.childName }))
+    onClose()
+  }
+  const close = () => {
+    if (!inFlight.current) onClose()
+  }
+
+  return (
+    <Modal title={t('waitlist.noteTitle', 'Add a note for {{child}}', { child: row.childName })} onClose={close}>
+      <form onSubmit={save} noValidate>
+        <Field
+          label={t('waitlist.noteLabel', 'Note')}
+          hint={t('waitlist.noteHint', 'Only staff at your daycare can read notes.')}
+          error={error ?? undefined}
+        >
+          <textarea
+            ref={field}
+            className={inputClass}
+            rows={3}
+            value={text}
+            data-autofocus
+            onChange={(e) => {
+              setText(e.target.value)
+              if (error) setError(null)
+            }}
+          />
+        </Field>
+        {failed && (
+          <Note tone="error" className="mt-3">
+            <p role="alert">{t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.')}</p>
+          </Note>
+        )}
+        <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="secondary" onClick={close} disabled={busy}>
+            {t('common.cancel', 'Cancel')}
+          </Button>
+          <Button type="submit" busy={busy}>
+            {t('waitlist.noteSave', 'Save note')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function IneligibleDialog({ row, onClose }: { row: WaitlistRow; onClose: () => void }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const inFlight = useRef(false)
+  const field = useRef<HTMLInputElement>(null)
+
+  const confirm = async (e: FormEvent) => {
+    e.preventDefault()
+    if (inFlight.current) return
+    const why = reason.trim()
+    if (!why) {
+      setError(t('waitlist.ineligibleReasonMissing', 'Give a reason. It’s recorded in the audit log.'))
+      field.current?.focus()
+      return
+    }
+    inFlight.current = true
+    setBusy(true)
+    setFailed(false)
+    try {
+      await backend.markIneligible(row.entryId, why)
+    } catch {
+      inFlight.current = false
+      setBusy(false)
+      setFailed(true)
+      return
+    }
+    toast.success(t('waitlist.ineligibleDone', '{{child}} is off your waitlist.', { child: row.childName }))
+    onClose()
+  }
+  const close = () => {
+    if (!inFlight.current) onClose()
+  }
+
+  return (
+    <Modal title={t('waitlist.ineligibleTitle', 'Mark {{child}} ineligible?', { child: row.childName })} onClose={close}>
+      <div className="space-y-2 text-base text-slate-700">
+        <p>{t('waitlist.ineligibleWhat', '{{child}} comes off your waitlist for good. You can’t undo this from here.', { child: row.childName })}</p>
+        {row.hasOpenOffer && <p>{t('waitlist.ineligibleOffer', 'The offer you sent them is withdrawn.')}</p>}
+      </div>
+      <form onSubmit={confirm} noValidate className="mt-4">
+        <Field
+          label={t('waitlist.ineligibleReason', 'Reason')}
+          hint={t('waitlist.ineligibleReasonHint', 'Recorded in the audit log, with your name.')}
+          error={error ?? undefined}
+          required
+        >
+          <input
+            ref={field}
+            className={inputClass}
+            value={reason}
+            onChange={(e) => {
+              setReason(e.target.value)
+              if (error) setError(null)
+            }}
+          />
+        </Field>
+        {failed && (
+          <Note tone="error" className="mt-3">
+            <p role="alert">{t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.')}</p>
+          </Note>
+        )}
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          {/* Destructive: start on the safe choice, as ConfirmDialog does. */}
+          <Button type="button" variant="secondary" onClick={close} disabled={busy} data-autofocus>
+            {t('waitlist.ineligibleKeep', 'Keep on the list')}
+          </Button>
+          <Button type="submit" variant="dangerSolid" busy={busy}>
+            {t('waitlist.ineligibleConfirm', 'Mark ineligible')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   )
 }

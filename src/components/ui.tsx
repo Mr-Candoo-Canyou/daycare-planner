@@ -12,7 +12,7 @@
 // also stops iOS Safari zooming the page when one is focused.
 
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactElement, ReactNode, RefObject } from 'react'
+import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactElement, ReactNode, Ref, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
@@ -335,6 +335,46 @@ export function Modal({ title, children, onClose }: { title: string; children: R
 }
 
 /**
+ * One choice in an action sheet: a Modal that lists what can be done to one
+ * thing (a child on a waitlist, say), so a phone row needs only one "⋯"
+ * button. Full width and at least 48 px tall, with an optional hint under
+ * the label: when it's disabled, the hint is the place to say why.
+ * `danger` starts something destructive; its confirm step comes next.
+ * `busy` shows a spinner and ignores taps but keeps focus on the button,
+ * so a sheet that stays open after an action doesn't lose the keyboard.
+ */
+export function SheetAction({
+  tone = 'default',
+  hint,
+  busy = false,
+  disabled,
+  children,
+  className = '',
+  onClick,
+  ref,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'default' | 'danger'; hint?: ReactNode; busy?: boolean; ref?: Ref<HTMLButtonElement> }) {
+  return (
+    <button
+      ref={ref}
+      disabled={disabled}
+      aria-disabled={busy || undefined}
+      aria-busy={busy || undefined}
+      onClick={busy ? undefined : onClick}
+      className={`flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors enabled:hover:bg-slate-50 disabled:cursor-not-allowed ${focusRing} ${className}`}
+      {...rest}
+    >
+      {busy && <Spinner className="size-4 text-slate-500" />}
+      <span className="min-w-0 flex-1">
+        <span className={`block text-base font-medium ${disabled ? 'text-slate-400' : tone === 'danger' ? 'text-rose-700' : 'text-slate-900'}`}>{children}</span>
+        {/* Not faded when disabled: it's often the reason why. */}
+        {hint && <span className="mt-0.5 block text-sm text-slate-600">{hint}</span>}
+      </span>
+    </button>
+  )
+}
+
+/**
  * Asks before a consequential action. The body says what will happen in
  * plain words; the confirm button names the action ("Decline the spot",
  * never "OK"). If onConfirm returns a promise, the button shows progress and
@@ -459,6 +499,8 @@ type ToastTone = 'success' | 'error' | 'info'
 export interface ToastOptions {
   /** One follow-up, such as "Undo". Tapping it runs onClick and closes the toast. */
   action?: { label: string; onClick: () => void }
+  /** Replaces a toast still showing with the same key, so a run of quick actions (say, reordering) updates one toast instead of stacking. */
+  key?: string
 }
 interface ToastItem extends ToastOptions {
   id: number
@@ -484,7 +526,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback(
     (tone: ToastTone, message: ReactNode, options?: ToastOptions) => {
       const id = ++nextId.current
-      setItems((xs) => [...xs.slice(-2), { id, tone, message, action: options?.action }])
+      const key = options?.key
+      setItems((xs) => [...xs.filter((x) => !key || x.key !== key).slice(-2), { id, tone, message, action: options?.action, key }])
       if (tone !== 'error') setTimeout(() => dismiss(id), options?.action ? TOAST_ACTION_MS : TOAST_MS)
     },
     [dismiss]
@@ -627,6 +670,17 @@ export function MenuIcon({ className = 'size-6' }: { className?: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className}>
       <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  )
+}
+
+/** "⋯": opens an action sheet. */
+export function MoreIcon({ className = 'size-6' }: { className?: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className={className}>
+      <circle cx="5" cy="12" r="2" />
+      <circle cx="12" cy="12" r="2" />
+      <circle cx="19" cy="12" r="2" />
     </svg>
   )
 }

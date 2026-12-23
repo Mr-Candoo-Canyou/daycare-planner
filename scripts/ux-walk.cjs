@@ -257,10 +257,33 @@ async function walk(browser, vp) {
       await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
       await shot(page, vp, '31-admin-after-offer')
     }
+    // Phones keep each child's actions in a "⋯" sheet (2026-12-22); the 4th
+    // row is last in its tier, so the sheet shows a disabled "Move down" and why.
+    const openRowActions = async () => {
+      if (vp !== 'phone') return
+      await page.getByRole('button', { name: /^Actions for / }).nth(3).click({ timeout: 4000 })
+      await page.waitForSelector('[role="dialog"]')
+    }
     await tryStep(vp, '32-admin-note-modal', async () => {
-      await page.getByRole('button', { name: 'Note' }).first().click({ timeout: 4000 })
+      if (vp === 'phone') {
+        await openRowActions()
+        await shot(page, vp, '32a-admin-row-sheet')
+        await page.getByRole('button', { name: 'Add a note' }).click()
+      } else {
+        await page.getByRole('button', { name: 'Note' }).first().click({ timeout: 4000 })
+      }
+      await page.waitForSelector('[role="dialog"]')
       await shot(page, vp, '32-admin-note-modal')
       await page.getByRole('button', { name: 'Cancel' }).click()
+      await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+    })
+    await tryStep(vp, '32b-admin-ineligible-confirm', async () => {
+      await openRowActions()
+      await page.getByRole('button', { name: /^(Mark ineligible|Ineligible)…/ }).first().click({ timeout: 4000 })
+      await page.waitForSelector('[role="dialog"]')
+      await shot(page, vp, '32b-admin-ineligible-confirm')
+      await page.getByRole('button', { name: 'Keep on the list' }).click()
+      await page.waitForSelector('[role="dialog"]', { state: 'detached' })
     })
     await page.goto(BASE + '/policies')
     await page.waitForSelector('h3')

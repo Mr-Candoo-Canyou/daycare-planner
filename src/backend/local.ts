@@ -350,14 +350,18 @@ export function createLocalBackend(): Backend {
       const next = nextEligible(db, daycareId)
       const rows: WaitlistRow[] = orderedWaitlist(db, daycareId).map((e) => {
         const child = childById(db, e.childId)
+        const tierIndex = tierIndexFor(daycare, child)
+        const offer = db.offers.find((o) => o.waitlistEntryId === e.id && o.status === 'open')
         return {
           entryId: e.id,
           childName: child.name,
           ageGroup: ageGroupFor(child.dob, now),
-          tierLabel: daycare.tiers[tierIndexFor(daycare, child)]?.label ?? '',
+          tierLabel: daycare.tiers[tierIndex]?.label ?? '',
+          tierIndex,
           dateAdded: e.dateAdded,
           flagged: !!e.flagged,
-          hasOpenOffer: db.offers.some((o) => o.waitlistEntryId === e.id && o.status === 'open'),
+          hasOpenOffer: !!offer,
+          offerExpiresAt: offer?.expiresAt ?? null,
           passedOver: !!e.skipNextOffer,
           nextEligible: e.id === next?.id,
           notes: e.notes.map((n) => n.text),

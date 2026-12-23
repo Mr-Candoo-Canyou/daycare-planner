@@ -123,9 +123,16 @@ export interface WaitlistRow {
   childName: string
   ageGroup: AgeGroup
   tierLabel: string
+  // Where the child's tier sits in the daycare's rules: 0 is the first
+  // tier; the number of tiers means they match none. Rows come in list
+  // order, so neighbours with the same index share a tier, and manual
+  // reordering only works inside one (§4.3). Labels can repeat; this can't.
+  tierIndex: number
   dateAdded: string
   flagged: boolean
   hasOpenOffer: boolean
+  // When the open offer to this child runs out, if one is out.
+  offerExpiresAt: string | null
   // Didn't answer this daycare's last offer, so its next offer passes them
   // over; they keep their place.
   passedOver: boolean

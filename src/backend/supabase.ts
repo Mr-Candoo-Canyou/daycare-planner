@@ -424,11 +424,12 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
 
     // ------------------------------------------------------- daycare
     async getDaycareWaitlist(daycareId): Promise<DaycareWaitlist> {
-      const [rows, notes, daycare, enrolledCount, openOfferCount] = await Promise.all([
+      const [rows, notes, daycare, enrolledCount, openOfferRows] = await Promise.all([
         rpc<
           {
             entry_id: string; child_name: string; age_group: AgeGroup; tier_label: string; date_added: string
             flagged: boolean; has_open_offer: boolean; list_position: number; passed_over: boolean; next_eligible: boolean
+            tier_index: number
           }[]
         >('daycare_waitlist', { p_daycare: daycareId }),
         rpc<{ entry_id: string; body: string }[]>('daycare_entry_notes', { p_daycare: daycareId }),
@@ -436,21 +437,27 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           sb.from('daycares').select('capacity_infant, capacity_toddler, capacity_preschool').eq('id', daycareId)
         ),
         sb.from('enrolments').select('id', { count: 'exact', head: true }).eq('daycare_id', daycareId).eq('status', 'active'),
-        sb.from('offers').select('id', { count: 'exact', head: true }).eq('daycare_id', daycareId).eq('status', 'open'),
+        // Staff read their own daycare's offers (offers_select_daycare).
+        select<{ waitlist_entry_id: string; expires_at: string }[]>(
+          sb.from('offers').select('waitlist_entry_id, expires_at').eq('daycare_id', daycareId).eq('status', 'open')
+        ),
       ])
       const capacity = daycare[0]
         ? daycare[0].capacity_infant + daycare[0].capacity_toddler + daycare[0].capacity_preschool
         : 0
-      const openOffers = openOfferCount.count ?? 0
+      const openOffers = openOfferRows.length
+      const expiresAt = new Map(openOfferRows.map((o) => [o.waitlist_entry_id, o.expires_at]))
       return {
         rows: rows.map((r) => ({
           entryId: r.entry_id,
           childName: r.child_name,
           ageGroup: r.age_group,
           tierLabel: r.tier_label ?? '',
+          tierIndex: r.tier_index,
           dateAdded: r.date_added,
           flagged: r.flagged,
           hasOpenOffer: r.has_open_offer,
+          offerExpiresAt: expiresAt.get(r.entry_id) ?? null,
           passedOver: r.passed_over,
           nextEligible: r.next_eligible,
           notes: notes.filter((n) => n.entry_id === r.entry_id).map((n) => n.body),

@@ -81,15 +81,19 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - IT form-field delete
 
   Replace every native `confirm()` (leave list, withdraw, stop fee). Show a success toast for each of these and for application submit. IT settings get an explicit Save instead of saving on each keystroke.
-- [ ] **Daycare waitlist on a phone** (UX-1, part of UX-8).
+- [x] **Daycare waitlist on a phone** (UX-1, part of UX-8). Done 2026-12-22 (cards below 1024 px, not `sm`: see the log).
   - Below `sm`, show one card per child with an action sheet, instead of the 7-column table. Since 2026-12-16 the table scrolls sideways inside its card (the page no longer overflows, so dialogs fit), but its actions still need a sideways swipe to reach.
   - Disable ↑/↓ at tier boundaries and say why, instead of silently ignoring the tap.
   - Show the offer's expiry on "Offer out".
   - Tier names wrap into three-line pills in the table on phones (14 px badges since 2026-12-14). The card layout fixes this.
   - Give the remaining row actions the Safe-actions treatment: Flag/Unflag, ↑/↓, Note save and Mark ineligible have no busy state, no error handling and no toast.
   - Keep the "Next eligible" card and its one-line pass-over hint (2026-12-20) on the card layout. Rows carry `nextEligible` and `passedOver`; don't recompute who's next on the page.
+- [ ] **Keep daycare-internal columns away from parents** (found 2026-12-22). Put first because it's a privacy leak in the Supabase build; move it down if you disagree.
+  - `entries_select_parent` lets a parent read their own `waitlist_entries` rows, and `grant select on all tables` in `00003_rls.sql` covers every column. So a parent can read `flagged` and the daycare's `ineligible_reason`, which SPEC §4.3 calls internal. Checked against PGlite: the parent's API query returned the flag and the reason text.
+  - Fix with column grants (revoke table `select` on `waitlist_entries` from `authenticated`, grant only the columns parents need) or a parent-facing view. Check every `from('waitlist_entries')` in `src/backend/supabase.ts` still works (today there's one, selecting `id, skip_next_offer`). Add a DB test that a parent can't read either column. `npm run test:db` must pass.
+- [ ] **Ineligible places, parent side** (SPEC §4.3, found 2026-12-22). SPEC says the parent sees the place as *inactive at this daycare*. Today it just disappears from My family with no word. And if it was the child's last list, the application stays `pending` with no active list (checked in PGlite), unlike a decline, which calls `app.close_if_no_lists_left()`. Do both in both backends. Whether the family also gets a notification is under *Questions for Will*.
 - [ ] **Offer response** (UX-3).
-  - Show the deadline as weekday, date, time and days left (America/Iqaluit).
+  - Show the deadline as weekday, date, time and days left (America/Iqaluit). `src/i18n/dates.ts` (2026-12-22) has `formatWeekdayDate`, `formatTime` and `timeLeft` (calendar days, plus `underADay`); the daycare waitlist's `OfferDeadline` shows how they read together.
   - Name the waitlists that accepting releases.
   - Make each notification open what it's about. Drop vendor names and per-channel badges from parent-facing copy.
   - After accepting, show next steps.
@@ -102,17 +106,17 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [ ] **My family clarity** (UX-10, UX-5).
   - Lead each child's card with one plain sentence ("Maata is #2 at Aakuluk, your first choice").
   - Replace the "children ahead / open spots" totals, which double-count and ignore age group. `application_positions()` still returns a whole-daycare open-spot total; the per-group counts now exist (`groupCounts()` / `app.group_counts()`).
-  - Move Leave and Withdraw into a per-child "Manage" menu.
+  - Move Leave and Withdraw into a per-child "Manage" menu. The kit's `SheetAction` (2026-12-22) is built for this: a `Modal` listing `SheetAction`s, as in the daycare waitlist's `RowSheet`.
   - Move the outreach card to the bottom, styled as secondary.
   - The holding-fee line ("Covers N higher-ranked waitlists") counts places that were since released by Leave list or a decline, in both adapters. Count only active places.
   - Missed-offer notes (2026-12-20) sit above the positions table, one per daycare. Fold them into the per-child sentence if that reads better.
-- [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (11 places). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
+- [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (11 places; the daycare waitlist was done 2026-12-22). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
 - [ ] **Applicant view for daycares** (UX-8). A row detail showing date of birth, desired start date and the application's form answers, limited to what SPEC §4.3 allows for the daycare's own applicants. If any Supabase query or RLS changes, `npm run test:db` must pass.
 - [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and SQL. Use the shared per-group helpers from 2026-12-12: `openSpotsByGroup()` / `groupCounts()` and `app.group_counts()` (internal; call it only from role-checked functions). Run `npm run test:parity`.
 - [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`. The apply page already promises "You can edit rankings".
 - [ ] Persona review #7: notifications for daycare admins (accepted, declined, expired, new application).
   - Will, 2026-12-21: **daycares must be told when a family declines their offer, and when a second unanswered offer takes the child off their list.** Both ways: a line on the waitlist page (e.g. "Maata's family declined your offer on Tue 22 Dec") and a notification to the daycare admin. Only these two exits are named; acceptance elsewhere, withdrawal and fee lapse still look like the list advancing. Will chose to keep this here in the queue rather than do it first.
-  - The data is there: a decline leaves the offer `declined`, a second miss leaves it `expired` with the place released. Update the waitlist page's privacy note ("when a family leaves the list, no reason is attached") to match, and keep names out of notification bodies as for parents. SPEC §4.2.3, §5 and §8 already say this.
+  - The data is there: a decline leaves the offer `declined`, a second miss leaves it `expired` with the place released. On phones the waitlist is cards (2026-12-22); the line fits where the `RowStatus` badges go, or above the tier groups. Update the waitlist page's privacy note ("when a family leaves the list, no reason is attached") to match, and keep names out of notification bodies as for parents. SPEC §4.2.3, §5 and §8 already say this.
 - [ ] Persona review #8: flag waitlisted children who have aged out of what a daycare serves.
 - [ ] Persona review #9: band public waitlist sizes on the directory and detail pages (the SQL side is `directory_waitlist_sizes()`), and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is done (2026-12-12).
 - [ ] **Funder dashboard clarity** (UX-11).
@@ -124,7 +128,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [ ] Persona review #13, #14, #15: wait-time explainer, audit log filters and export, and a seeded admin account for each daycare.
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
-  - Friendly dates ("Tue 15 Dec") instead of ISO.
+  - Friendly dates ("Tue 15 Dec") instead of ISO. Use `src/i18n/dates.ts`; the daycare waitlist already does. Note that ICU's en-GB writes September as "Sept".
   - `tel:`/`mailto:` links on daycare pages.
   - Per-route page titles.
   - A proper not-found page.
@@ -144,10 +148,46 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Questions for Will
 
+- When a daycare marks a child ineligible, should the family get a notification? SPEC §4.3 only says they see the place as inactive at that daycare. The reason is internal, so it wouldn't be in the message. Today they're told nothing. (Asked 2026-12-22. The rest of that item doesn't wait on this.)
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
 
 ## Log
 
+- **2026-12-22, Daycare waitlist on a phone** (UX-1, part of UX-8).
+  - **Cards below 1024 px.** One card per child, grouped under tier headings with a count. Each card shows the position, name, age group, date added, status badges and notes, plus one 44 px "⋯" button that opens an action sheet:
+    - **Move up / Move down**, with who they'd pass ("Above Joanasie Qanatsiaq"), or why not.
+    - **Add a note**, **Flag**, and **Mark ineligible…** (admins only). Staff get Note and Flag.
+    - The sheet stays open after a move, so a child can go up several places in a row. Its summary updates ("#3 of 5") and a status line says where they went.
+  - **My calls, easy to revisit:**
+    - Moves live in the sheet rather than the audit's separate "Reorder mode". It's one pattern, and the sheet has room to say in plain text why a move is blocked. The trade-off: the sheet covers the list while you move someone, so the "Above …" hint names who they pass.
+    - The switch is at `lg` (1024 px), not `sm`. The table needs about 900 px, more with touch-sized controls, and at 768 px it overflowed by 36 px. So portrait tablets get cards; iPad landscape (1024 px, touch) and desktops get the table, which fits.
+    - The three stat cards (about 400 px on a phone) are one compact card now, with "open spots" explained once underneath.
+  - **Tier boundaries.** ↑/↓ are disabled at a tier boundary and at the ends of the list, and say why ("Aput Ipeelie is last in “Inuit community members”. Children can’t move below a lower-priority tier."). In the sheet the reason is the item's hint. In the table the arrow is greyed with `aria-disabled`, shows the reason as a tooltip, and a tap shows it as a toast, so a tap is never silently ignored.
+    - Two tiers can share a label, so labels can't mark the boundary. Rows now carry `tierIndex`: the engine's `tierIndexFor()`, and the new migration `00009_waitlist_tier_index.sql` adds `tier_index` to `daycare_waitlist()`. It reveals nothing new: daycares already see each child's tier label and their own rules. The new DB test uses two tiers with the same label.
+  - **Offer expiry.** "Offer out" now reads "Reply due Tue 29 Dec, 10:45 p.m. · 7 days left" on Iqaluit time, turning amber ("under a day left") in the last 24 hours. Days are calendar days, so they agree with the weekday shown. My first version counted 24-hour periods, so a brand-new 7-day offer said "6 days left".
+    - The Supabase adapter reads `expires_at` from `offers`, which staff could already read under `offers_select_daycare`. The new `src/i18n/dates.ts` has 5 unit tests and is there for *Offer response* and the *Copy pass* to reuse.
+  - **Safe-actions treatment** for the remaining row actions:
+    - **Flag / Unflag**: busy state, a toast with **Undo**, and on failure an error toast (table) or an inline error (sheet).
+    - **↑/↓**: one move at a time, and the next tap waits until the reloaded list arrives (5 s fallback). On a slow connection the request can finish long before the new list does, and a tap in between would aim at a stale row: wrong position in the toast, or a boundary that has moved. A toast says "Maata Qanatsiaq moved up to #2." Rapid moves update one toast instead of stacking, via a new `key` option on toasts. Focus goes back to the arrow you used.
+    - **Double-click hazard, found and fixed.** After a move, the next child slides under the pointer, so a double click moved two *different* children and they cancelled out. The table arrows now ignore the second click of a double click (`detail > 1`). Keyboard Enter still repeats.
+    - **Note**: a labelled field with the hint "Only staff at your daycare can read notes" (true: `notes_select` is `works_at` only), an inline error when it's empty, a busy state and a toast.
+    - **Mark ineligible**: says it's for good and can't be undone here, mentions a withdrawn offer if there is one, and requires a reason (inline error, focus). It opens on "Keep on the list", like other destructive dialogs, and ends with a toast. I didn't promise families can't see the reason or the flag, because in Supabase mode they can (see *Up next*).
+  - **Also on this page:**
+    - "Next offer" and "Passed over once" badges, so the list matches the Next eligible card.
+    - Friendly dates.
+    - `Loading` / `ErrorState` instead of a blank page (one of UX-6's 11).
+    - The "No open spots" and privacy notes are at the 14 px floor.
+    - New kit pieces: `SheetAction`, `MoreIcon`, and the toast `key`.
+  - **Walk script**: on phones step 32 goes through the sheet. New shots: `32a-admin-row-sheet` and `32b-admin-ineligible-confirm`.
+  - **Checks:** `npm ci`, 40 unit tests (5 new), 40 DB tests (2 new), build, i18n extract (388 strings). `test:parity` too, though availability logic didn't change: 0 mismatches.
+    - Walk at 390 px and 1280 px: every step passes, no console errors.
+    - Admin waitlist on a phone: tap targets under 44 px went from 11 of 30 to 1 of 10. The one left is the screen-reader-only skip link, measured while hidden. Phone total: 36 % (229 of 631), was 39 %.
+    - A throwaway Playwright script (not committed) ran 53 checks at 390 px, 1280 px, and widths from 360 to 1280 px. It covered sheet moves and boundary reasons, focus, double tap and double click, flag with Undo, note and ineligible validation, the offer deadline, failures (with storage writes made to fail), staff seeing no admin actions, and no sideways overflow at any width. A separate run checked iPad landscape with touch.
+    - JS is +4.5 KB gzipped (132.6 KB), mostly copy.
+  - **Found:**
+    - In the Supabase build, parents can read the daycare's `flagged` and `ineligible_reason` on their own entries. Confirmed in PGlite. It's the new first item in *Up next*.
+    - SPEC §4.3's "inactive at this daycare" isn't implemented: the place vanishes, and an application whose last list was marked ineligible stays open. Added to *Up next*, with a question for Will about notifying the family.
+  - Next: **Keep daycare-internal columns away from parents**, then **Offer response**.
 - **2026-12-21**: Will answered the raw-offer-status question: daycares *should* know when their offer is declined, and when a second unanswered offer takes the child off their list. Nothing gets masked. They're to be told with a line on the waitlist page and a notification to the admin; acceptance elsewhere, withdrawal and fee lapse stay unexplained. Will chose to keep it in the queue: folded into persona review #7 in *Up next*. Updated SPEC §4.2.3, §5 and §8 and the engine comment to match. No code change yet.
 - **2026-12-20, Will's note: declined and unanswered offers.**
   - **Decline** now takes the child off that daycare's list straight away, the same as Leave list: not restorable, and the application closes if it was the last list. Other lists are untouched. A declining child can't come up as "Next eligible" there again (the bug found on 2026-12-16).

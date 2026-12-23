@@ -575,5 +575,51 @@ await test('daycares see no reason, and notifications and audit carry no names',
   assert(ntf.rows[0].n === 0, 'notification bodies leaking child or daycare names')
 })
 
+// --- tier boundaries on the daycare waitlist (00009; UX-1) ------------------
+// Two tiers share a label here on purpose: the page must tell tiers apart by
+// index, because an admin can name two tiers the same.
+const QAJAQ = '10000000-0000-4000-8000-000000000007'
+await pg.exec(`
+  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values
+    ('${QAJAQ}', 'Qajaq Test Centre', 4, 4, 4);
+  insert into public.daycare_tiers (daycare_id, kind, label, sort_order) values
+    ('${QAJAQ}', 'sibling', 'Priority families', 0),
+    ('${QAJAQ}', 'indigenous', 'Priority families', 1),
+    ('${QAJAQ}', 'neighbourhood', 'Neighbours', 2);
+  insert into public.role_grants (user_id, role, daycare_id) values ('${U.will}', 'daycare_admin', '${QAJAQ}');
+`)
+async function paulAppliesWith(name, criteria) {
+  await as(PAUL, `select public.submit_application(
+    '${name}', ${TODDLER_DOB}, ${PAST_START}, '${JSON.stringify(criteria)}', '{}', array['${QAJAQ}']::uuid[])`)
+}
+await paulAppliesWith('Eva Akavak', { indigenous: true })
+await paulAppliesWith('Finn Akavak', { sibling: true })
+await paulAppliesWith('Gus Akavak', {})
+await paulAppliesWith('Hal Akavak', { indigenous: true })
+const qajaqList = async () =>
+  (await as(U.will, `select entry_id, child_name, tier_label, tier_index from public.daycare_waitlist('${QAJAQ}')`)).rows
+
+await test('waitlist rows carry their tier’s index, even when labels repeat', async () => {
+  const list = await qajaqList()
+  const seen = list.map((r) => `${r.child_name}:${r.tier_index}:${r.tier_label ?? ''}`)
+  assert(
+    JSON.stringify(seen) ===
+      JSON.stringify(['Finn Akavak:0:Priority families', 'Eva Akavak:1:Priority families', 'Hal Akavak:1:Priority families', 'Gus Akavak:3:']),
+    `tiers in list order: ${seen}`
+  )
+})
+
+await test('reordering stops at the tier boundary the index shows', async () => {
+  const [finn, eva, hal] = await qajaqList()
+  // Same label, different tier: moving Eva above Finn does nothing.
+  await as(U.will, `select public.move_entry('${eva.entry_id}', -1)`)
+  assert((await qajaqList())[0].child_name === 'Finn Akavak', 'Eva stays below Finn')
+  // Same tier: Hal can move above Eva.
+  await as(U.will, `select public.move_entry('${hal.entry_id}', -1)`)
+  const names = (await qajaqList()).map((r) => r.child_name)
+  assert(JSON.stringify(names) === JSON.stringify(['Finn Akavak', 'Hal Akavak', 'Eva Akavak', 'Gus Akavak']), `order: ${names}`)
+  assert(finn.tier_index === 0, 'unchanged')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

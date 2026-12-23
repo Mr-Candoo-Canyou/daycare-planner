@@ -42,7 +42,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            38 tests: migrations + RLS + cascade + availability + declined/unanswered offers against real Postgres;
+  tests/            40 tests: migrations + RLS + cascade + availability + declined/unanswered offers + tier boundaries against real Postgres;
                     availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)
@@ -76,4 +76,4 @@ The app is an installable PWA (manifest + app-shell service worker). Offline que
 
 ## Tests
 
-`npm test` runs 35 unit tests over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
+`npm test` runs 40 unit tests: 35 over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation — and 5 for the Iqaluit-time date helpers in `src/i18n/dates.ts`. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
