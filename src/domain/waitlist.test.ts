@@ -10,6 +10,7 @@ import {
   expireOffers,
   funderAggregates,
   grantRole,
+  saveDaycare,
   revokeRole,
   globalView,
   groupCounts,
@@ -539,5 +540,33 @@ describe('role grants by IT (§4.9, persona review #6)', () => {
     grantRole(db, 'u_funder', 'it_admin', null, 'u_it1', nowIso)
     revokeRole(db, 'u_it2', 'it_admin', null, 'u_it1', nowIso)
     expect(grantsOf('u_it2').some((g) => g.role === 'it_admin')).toBe(false)
+  })
+})
+
+describe('daycare onboarding by IT (§4.9, persona review #6)', () => {
+  const profile = {
+    name: '  Qimmiq Childcare ', description: 'New centre', address: '1 Road', phone: '', email: '', hours: '', fees: '',
+    languages: ['English', ' Inuktitut ', ''], photoEmoji: '', capacity: { infant: 0, toddler: 8, preschool: 12 },
+  }
+
+  it('creates a daycare with a catch-all tier, then updates it without touching its rules', () => {
+    const id = saveDaycare(db, null, profile, 'u_it1', nowIso)
+    const d = db.daycares.find((x) => x.id === id)!
+    expect(d).toMatchObject({ name: 'Qimmiq Childcare', languages: ['English', 'Inuktitut'], photoEmoji: '🏠', capacity: { infant: 0, toddler: 8, preschool: 12 } })
+    expect(d.tiers.map((t) => t.kind)).toEqual(['general'])
+    expect(db.audit[0].action).toBe('daycare.created')
+    d.tiers.unshift({ id: 't_x', kind: 'sibling', label: 'Siblings' })
+    saveDaycare(db, id, { ...profile, capacity: { infant: 4, toddler: 8, preschool: 12 } }, 'u_it1', nowIso)
+    expect(d.capacity.infant).toBe(4)
+    expect(d.tiers).toHaveLength(2)
+    expect(db.audit[0].action).toBe('daycare.updated')
+  })
+
+  it('refuses non-IT callers, a missing name and impossible capacities', () => {
+    expect(() => saveDaycare(db, null, profile, 'u_admin_aakuluk', nowIso)).toThrow('IT administrator')
+    expect(() => saveDaycare(db, null, { ...profile, name: ' ' }, 'u_it1', nowIso)).toThrow('needs a name')
+    expect(() => saveDaycare(db, null, { ...profile, capacity: { infant: -1, toddler: 0, preschool: 0 } }, 'u_it1', nowIso)).toThrow('capacity')
+    expect(() => saveDaycare(db, null, { ...profile, capacity: { infant: 1.5, toddler: 0, preschool: 0 } }, 'u_it1', nowIso)).toThrow('capacity')
+    expect(() => saveDaycare(db, 'dc_nope', profile, 'u_it1', nowIso)).toThrow('no such daycare')
   })
 })

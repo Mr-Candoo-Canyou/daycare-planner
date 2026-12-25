@@ -1011,5 +1011,44 @@ await test('two IT administrators stay, and nobody removes their own IT role', a
   assert(n.rows[0].n === 2, `two left: ${n.rows[0].n}`)
 })
 
+// --- daycare onboarding (00020; persona review #6) ---------------------------
+const QIMMIQ = { name: ' Qimmiq Childcare ', address: '1 Road', languages: ['English', ' Inuktitut ', ''], capacity: { infant: 0, toddler: 8, preschool: 12 } }
+await test('IT creates a daycare with a catch-all tier, then edits it without touching its rules', async () => {
+  const id = (await as(U.will, `select public.save_daycare(null, $1::jsonb) as id`, [JSON.stringify(QIMMIQ)])).rows[0].id
+  const d = (await pg.query(`select name, languages, photo_emoji, capacity_infant, capacity_toddler, capacity_preschool from public.daycares where id = '${id}'`)).rows[0]
+  assert(d.name === 'Qimmiq Childcare' && d.languages.join() === 'English,Inuktitut' && d.photo_emoji === '🏠' && d.capacity_preschool === 12, JSON.stringify(d))
+  const tiers = (await pg.query(`select kind, label from public.daycare_tiers where daycare_id = '${id}'`)).rows
+  assert(tiers.length === 1 && tiers[0].kind === 'general', JSON.stringify(tiers))
+  await pg.exec(`insert into public.daycare_tiers (daycare_id, kind, label, sort_order) values ('${id}', 'sibling', 'Siblings', 1)`)
+  await as(U.will, `select public.save_daycare('${id}', $1::jsonb)`, [JSON.stringify({ ...QIMMIQ, capacity: { infant: 4, toddler: 8, preschool: 12 } })])
+  const after = (await pg.query(`select capacity_infant from public.daycares where id = '${id}'`)).rows[0]
+  assert(after.capacity_infant === 4, 'capacity updated')
+  assert(Number((await pg.query(`select count(*) from public.daycare_tiers where daycare_id = '${id}'`)).rows[0].count) === 2, 'rules untouched')
+  const aud = (await as(U.will, `select action from audit_log where action like 'daycare.%' order by id`)).rows.map((r) => r.action)
+  assert(aud.join() === 'daycare.created,daycare.updated', aud.join())
+  // It shows in the public directory straight away.
+  await pg.exec('set role anon')
+  try {
+    const pub = await pg.query(`select band from public.directory_waitlist_bands() where daycare_id = '${id}'`)
+    assert(pub.rows[0].band === 'none', 'public sees it')
+  } finally {
+    await pg.exec('reset role')
+  }
+})
+
+await test('daycare onboarding refuses non-IT callers, a missing name and impossible capacities', async () => {
+  await expectError(as(U.rhoda, `select public.save_daycare(null, $1::jsonb)`, [JSON.stringify(QIMMIQ)]), 'IT administrator')
+  await expectError(as(U.will, `select public.save_daycare(null, $1::jsonb)`, [JSON.stringify({ ...QIMMIQ, name: ' ' })]), 'needs a name')
+  await expectError(as(U.will, `select public.save_daycare(null, $1::jsonb)`, [JSON.stringify({ ...QIMMIQ, capacity: { infant: -1 } })]), 'capacity')
+  await expectError(as(U.will, `select public.save_daycare(null, $1::jsonb)`, [JSON.stringify({ ...QIMMIQ, capacity: { infant: 1.5 } })]), 'capacity')
+  await expectError(as(U.will, `select public.save_daycare('10000000-0000-4000-8000-0000000000ff', $1::jsonb)`, [JSON.stringify(QIMMIQ)]), 'no such daycare')
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select public.save_daycare(null, '{}'::jsonb)`), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

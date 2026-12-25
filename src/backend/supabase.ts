@@ -724,6 +724,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           })),
       }))
     },
+    async saveDaycare(id, profile) {
+      const daycareId = await rpc<string>('save_daycare', { p_id: id, p_profile: profile })
+      bump()
+      return daycareId
+    },
     async grantRole(userId, role, daycareId) {
       await rpc('grant_role', { p_user: userId, p_role: role, p_daycare: daycareId })
       bump()

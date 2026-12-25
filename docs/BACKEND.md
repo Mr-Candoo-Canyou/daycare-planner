@@ -39,6 +39,7 @@ integration-tested against a live instance — do that on the staging deploy
 | `lapseHoldingFee` | `public.lapse_holding_fee(fee_id)` | parent (or system) |
 | applicant view (`getApplicant`: date of birth, start date, age groups, declared criteria, form answers, date added) | `public.daycare_applicant(entry_id)` (00013) | staff/admin of that daycare, **active place only**; no rank, other daycares or parent identity |
 | role grants from the IT panel (`grantRole` / `revokeRole`) | `public.grant_role(user, role, daycare?)` / `public.revoke_role(...)` (00019) | IT admin; not `parent`; two IT admins remain; not your own IT role; audited |
+| daycare onboarding from the IT panel (`saveDaycare`) | `public.save_daycare(id?, profile jsonb)` (00020) | IT admin; name required; capacity whole numbers 0–500 per age group; a new daycare gets a general waitlist tier; tiers and subsidy are left to its admin; audited |
 | `markIneligible` (active places only; closes the application if it was the last list, 00011) | `public.mark_ineligible(entry_id, reason)` | daycare admin; reason required |
 | `moveEntry` | `public.move_entry(entry_id, direction)` | daycare admin; within-tier only |
 | `expireOffers` (on load; 1st miss passes over, 2nd releases) | `public.expire_offers()` | **service role only** (pg_cron) |

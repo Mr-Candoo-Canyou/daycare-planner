@@ -377,13 +377,20 @@ async function walk(browser, vp) {
     await signIn(page, 'Will Thomas')
     await shot(page, vp, '50-it-settings')
     for (const [label, slug] of [
+      ['Daycares', '50b-it-daycares'],
       ['Application form', '51-it-form'],
       ['Policy templates', '52-it-templates'],
       ['Users & roles', '53-it-users'],
       ['Audit log', '54-it-audit'],
     ]) {
-      await page.getByRole('button', { name: label }).click()
+      await page.getByRole('button', { name: label, exact: true }).click()
       await shot(page, vp, slug)
+      if (slug === '50b-it-daycares') {
+        await page.getByRole('button', { name: 'Add a daycare' }).click()
+        await page.waitForSelector('[role="dialog"]')
+        await shot(page, vp, '50c-it-daycare-add')
+        await page.getByRole('button', { name: 'Cancel' }).click()
+      }
       if (slug === '51-it-form') {
         await page.locator('button[aria-label^="Delete “"]:not([disabled])').first().click()
         await page.waitForSelector('[role="alertdialog"]')

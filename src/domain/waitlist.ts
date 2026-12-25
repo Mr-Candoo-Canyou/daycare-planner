@@ -721,6 +721,61 @@ export function revokeRole(db: DB, userId: string, role: GrantableRole, daycareI
   audit(db, actor, 'role.revoked', `User ${userId}: ${role}${daycareId ? ` at daycare ${daycareId}` : ''}`, nowIso)
 }
 
+// ------------------------------------------------- daycare onboarding (§4.9)
+
+export interface DaycareProfile {
+  name: string
+  description: string
+  address: string
+  phone: string
+  email: string
+  hours: string
+  fees: string
+  languages: string[]
+  photoEmoji: string
+  capacity: Record<AgeGroup, number>
+}
+
+export const MAX_GROUP_CAPACITY = 500
+
+// Create (id null) or update a daycare's public profile and licensed
+// capacity (SPEC §4.9; persona review #6). IT administrators only. A new
+// daycare starts with one catch-all tier so its list can be ordered; its
+// admin then picks templates. Priority rules and the subsidy flag are left
+// alone on an update. Audited. SQL twin: public.save_daycare() (00020).
+export function saveDaycare(db: DB, id: string | null, p: DaycareProfile, actor: string, nowIso: string): string {
+  requireItAdmin(db, actor)
+  const name = p.name.trim()
+  if (!name) throw new Error('a daycare needs a name')
+  for (const g of AGE_GROUPS) {
+    const n = p.capacity[g]
+    if (!Number.isInteger(n) || n < 0 || n > MAX_GROUP_CAPACITY) throw new Error(`capacity must be a whole number from 0 to ${MAX_GROUP_CAPACITY}`)
+  }
+  const profile = {
+    name,
+    description: p.description.trim(),
+    address: p.address.trim(),
+    phone: p.phone.trim(),
+    email: p.email.trim(),
+    hours: p.hours.trim(),
+    fees: p.fees.trim(),
+    languages: p.languages.map((l) => l.trim()).filter(Boolean),
+    photoEmoji: p.photoEmoji.trim() || '🏠',
+    capacity: { ...p.capacity },
+  }
+  if (id) {
+    const d = db.daycares.find((x) => x.id === id)
+    if (!d) throw new Error('no such daycare')
+    Object.assign(d, profile)
+    audit(db, actor, 'daycare.updated', `Daycare ${id} (${name}): profile and capacity updated`, nowIso)
+    return id
+  }
+  const newIdValue = newId('dc')
+  db.daycares.push({ id: newIdValue, ...profile, subsidyAccepted: true, tiers: [{ id: newId('t'), kind: 'general', label: 'General waitlist' }] })
+  audit(db, actor, 'daycare.created', `Daycare ${newIdValue} (${name}) created`, nowIso)
+  return newIdValue
+}
+
 // ------------------------------------------------------------ admin ops
 
 // Only a place still on the list can be marked (§4.3). The family sees it as

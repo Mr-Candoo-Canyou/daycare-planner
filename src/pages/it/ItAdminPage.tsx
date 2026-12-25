@@ -1,16 +1,20 @@
 import { useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import type { FormField, FormFieldType, Role, Settings } from '../../domain/types'
+import type { AgeGroup, FormField, FormFieldType, Role, Settings } from '../../domain/types'
+import { AGE_GROUPS } from '../../domain/types'
+import { MAX_GROUP_CAPACITY, type DaycareProfile } from '../../domain/waitlist'
+import { groupName } from '../../components/Availability'
 import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
 import { grantLabel, roleLabel } from '../../components/Layout'
 import { Badge, Button, Card, Checkbox, ConfirmDialog, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
 
-type Tab = 'settings' | 'form' | 'templates' | 'users' | 'audit'
+type Tab = 'settings' | 'daycares' | 'form' | 'templates' | 'users' | 'audit'
 
-// IT Administration (SPEC §4.9): system settings, the no-code application
+// IT Administration (SPEC §4.9): system settings, daycare onboarding, the no-code application
 // form editor, the policy template library, accounts, and the audit log.
 export function ItAdminPage() {
   const { t } = useTranslation()
@@ -20,6 +24,7 @@ export function ItAdminPage() {
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'settings', label: t('it.tabSettings', 'System settings') },
+    { id: 'daycares', label: t('it.tabDaycares', 'Daycares') },
     { id: 'form', label: t('it.tabForm', 'Application form') },
     { id: 'templates', label: t('it.tabTemplates', 'Policy templates') },
     { id: 'users', label: t('it.tabUsers', 'Users & roles') },
@@ -42,6 +47,7 @@ export function ItAdminPage() {
         ))}
       </div>
       {tab === 'settings' && <SettingsTab />}
+      {tab === 'daycares' && <DaycaresTab onNameAdmin={() => setTab('users')} />}
       {tab === 'form' && <FormTab />}
       {tab === 'templates' && <TemplatesTab />}
       {tab === 'users' && <UsersTab />}
@@ -394,6 +400,244 @@ function TemplatesTab() {
         {t('it.templatesNote', 'Daycare admins combine, reorder, and relabel these templates on their own waitlists; the library defines the starting points available to them (SPEC §4.3).')}
       </p>
     </div>
+  )
+}
+
+// ------------------------------------------------------------ daycares
+
+// Onboarding (persona review #6): IT adds a daycare and keeps its public
+// profile and licensed capacity current. Its rules (tiers, subsidy) stay
+// with the daycare's own admin, who IT names under Users & roles.
+function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
+  const { t } = useTranslation()
+  const q = useQuery(() => backend.listDaycares())
+  const usersQ = useQuery(() => backend.listUsers())
+  const [editing, setEditing] = useState<DaycareCard | 'new' | null>(null)
+  const wait = queryFallback(q)
+  if (wait) return wait
+  const daycares = q.data!
+  const adminsOf = (id: string) =>
+    (usersQ.data ?? []).filter((u) => u.grants.some((g) => g.role === 'daycare_admin' && g.daycareId === id)).map((u) => u.name)
+
+  return (
+    <div className="max-w-3xl space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+        <p className="text-sm text-slate-600">
+          {daycares.length === 1
+            ? t('it.daycaresOne', '1 daycare in the directory.')
+            : t('it.daycaresCount', '{{count}} daycares in the directory.', { count: daycares.length })}
+        </p>
+        <Button onClick={() => setEditing('new')}>{t('it.addDaycare', 'Add a daycare')}</Button>
+      </div>
+      {daycares.map((d) => {
+        const admins = adminsOf(d.id)
+        return (
+          <Card key={d.id}>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-medium text-slate-900">
+                  <span aria-hidden="true">{d.photoEmoji} </span>
+                  {d.name}
+                </div>
+                {d.address && <div className="break-words text-sm text-slate-600">{d.address}</div>}
+              </div>
+              <Button variant="secondary" onClick={() => setEditing(d)} aria-label={t('it.editDaycareFor', 'Edit {{daycare}}', { daycare: d.name })}>
+                {t('it.editDaycare', 'Edit')}
+              </Button>
+            </div>
+            <p className="mt-2 text-sm text-slate-700">
+              <span className="font-medium">{t('it.capacityShort', 'Licensed spaces:')}</span>{' '}
+              {AGE_GROUPS.map((g) =>
+                d.capacity[g] > 0
+                  ? t('it.capacityGroup', '{{group}} {{count}}', { group: groupName(t, g), count: d.capacity[g] })
+                  : t('it.capacityNone', '{{group}} not offered', { group: groupName(t, g) })
+              ).join(' · ')}
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-slate-700">
+              <span>
+                <span className="font-medium">{t('it.adminsShort', 'Admins:')}</span>{' '}
+                {admins.length > 0 ? admins.join(', ') : <span className="text-amber-800">{t('it.noAdminYet', 'none yet')}</span>}
+              </span>
+              {usersQ.data && admins.length === 0 && (
+                <Button
+                  variant="ghost"
+                  className="-ml-2"
+                  onClick={onNameAdmin}
+                  aria-label={t('it.nameAdminFor', 'Name an admin for {{daycare}} in Users & roles', { daycare: d.name })}
+                >
+                  {t('it.nameAdmin', 'Name one in Users & roles')}
+                </Button>
+              )}
+            </div>
+          </Card>
+        )
+      })}
+      <Note className="pt-1">
+        {t(
+          'it.daycaresNote',
+          'Licensed spaces set how many open spots and offers each age group can have; children already enrolled keep their places if a number goes down. Each daycare’s admin sets its priority rules and subsidy details. Every change here is recorded in the audit log.'
+        )}
+      </Note>
+      {editing && <DaycareDialog daycare={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+    </div>
+  )
+}
+
+interface DaycareDraft {
+  name: string
+  address: string
+  phone: string
+  email: string
+  hours: string
+  fees: string
+  languages: string
+  description: string
+  capacity: Record<AgeGroup, string>
+}
+
+const toDaycareDraft = (d: DaycareCard | null): DaycareDraft => ({
+  name: d?.name ?? '',
+  address: d?.address ?? '',
+  phone: d?.phone ?? '',
+  email: d?.email ?? '',
+  hours: d?.hours ?? '',
+  fees: d?.fees ?? '',
+  languages: d?.languages.join(', ') ?? '',
+  description: d?.description ?? '',
+  capacity: {
+    infant: String(d?.capacity.infant ?? 0),
+    toddler: String(d?.capacity.toddler ?? 0),
+    preschool: String(d?.capacity.preschool ?? 0),
+  },
+})
+
+const capacityOk = (s: string) => /^\d+$/.test(s.trim()) && Number(s) <= MAX_GROUP_CAPACITY
+
+function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onClose: () => void }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [draft, setDraft] = useState(() => toDaycareDraft(daycare))
+  const [showErrors, setShowErrors] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const formRef = useRef<HTMLFormElement>(null)
+  const set = (k: Exclude<keyof DaycareDraft, 'capacity'>) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value })
+
+  const nameError = !draft.name.trim() ? t('it.daycareNameRequired', 'Enter the daycare’s name.') : undefined
+  const capError = (g: AgeGroup) =>
+    capacityOk(draft.capacity[g])
+      ? undefined
+      : t('it.capacityInvalid', 'Enter a whole number from 0 to {{max}}.', { max: MAX_GROUP_CAPACITY })
+  const valid = !nameError && AGE_GROUPS.every((g) => !capError(g))
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (inFlight.current) return
+    if (!valid) {
+      setShowErrors(true)
+      requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+      return
+    }
+    inFlight.current = true
+    setBusy(true)
+    setError(null)
+    const profile: DaycareProfile = {
+      name: draft.name,
+      address: draft.address,
+      phone: draft.phone,
+      email: draft.email,
+      hours: draft.hours,
+      fees: draft.fees,
+      description: draft.description,
+      languages: draft.languages.split(',').map((l) => l.trim()).filter(Boolean),
+      photoEmoji: daycare?.photoEmoji ?? '🏠',
+      capacity: {
+        infant: Number(draft.capacity.infant),
+        toddler: Number(draft.capacity.toddler),
+        preschool: Number(draft.capacity.preschool),
+      },
+    }
+    try {
+      await backend.saveDaycare(daycare?.id ?? null, profile)
+    } catch (err) {
+      inFlight.current = false
+      setBusy(false)
+      setError((err as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+      return
+    }
+    toast.success(
+      daycare
+        ? t('it.daycareSaved', '{{daycare}} is updated.', { daycare: profile.name.trim() })
+        : t('it.daycareAdded', '{{daycare}} is in the directory. Next, name its admin in Users & roles.', { daycare: profile.name.trim() })
+    )
+    onClose()
+  }
+  const close = () => {
+    if (!inFlight.current) onClose()
+  }
+
+  return (
+    <Modal title={daycare ? t('it.editDaycareTitle', 'Edit {{daycare}}', { daycare: daycare.name }) : t('it.addDaycareTitle', 'Add a daycare')} onClose={close}>
+      <form ref={formRef} onSubmit={save} noValidate className="space-y-4">
+        <Field label={t('it.daycareName', 'Name')} required error={showErrors ? nameError : undefined}>
+          <input className={inputClass} value={draft.name} onChange={set('name')} autoComplete="off" />
+        </Field>
+        <Field label={t('it.daycareAddress', 'Address')}>
+          <input className={inputClass} value={draft.address} onChange={set('address')} autoComplete="off" />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t('it.daycarePhone', 'Phone')}>
+            <input className={inputClass} type="tel" value={draft.phone} onChange={set('phone')} autoComplete="off" />
+          </Field>
+          <Field label={t('it.daycareEmail', 'Email')}>
+            <input className={inputClass} type="email" value={draft.email} onChange={set('email')} autoComplete="off" />
+          </Field>
+        </div>
+        <Field label={t('it.daycareHours', 'Hours')} hint={t('it.daycareHoursHint', 'For example: Mon–Fri 7:30–17:30')}>
+          <input className={inputClass} value={draft.hours} onChange={set('hours')} autoComplete="off" />
+        </Field>
+        <Field label={t('it.daycareFees', 'Fees')} hint={t('it.daycareFeesHint', 'As parents should read them, for example: $15/day')}>
+          <input className={inputClass} value={draft.fees} onChange={set('fees')} autoComplete="off" />
+        </Field>
+        <Field label={t('it.daycareLanguages', 'Languages')} hint={t('it.daycareLanguagesHint', 'Separate with commas, for example: Inuktitut, English')}>
+          <input className={inputClass} value={draft.languages} onChange={set('languages')} autoComplete="off" />
+        </Field>
+        <Field label={t('it.daycareDescription', 'Description')}>
+          <textarea className={`${inputClass} min-h-20`} rows={3} value={draft.description} onChange={set('description')} />
+        </Field>
+        <fieldset>
+          <legend className="text-sm font-medium text-slate-800">{t('it.capacityLegend', 'Licensed spaces')}</legend>
+          <p className="mb-2 text-sm text-slate-600">{t('it.capacityHint', 'Enter 0 for an age group this daycare doesn’t take.')}</p>
+          <div className="grid grid-cols-3 gap-3">
+            {AGE_GROUPS.map((g) => (
+              <Field key={g} label={groupName(t, g)} error={showErrors ? capError(g) : undefined}>
+                <input
+                  className={inputClass}
+                  inputMode="numeric"
+                  value={draft.capacity[g]}
+                  onChange={(e) => setDraft({ ...draft, capacity: { ...draft.capacity, [g]: e.target.value } })}
+                  autoComplete="off"
+                />
+              </Field>
+            ))}
+          </div>
+        </fieldset>
+        {error && (
+          <Note tone="error">
+            <p role="alert">{error}</p>
+          </Note>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={close} disabled={busy}>
+            {t('common.cancel', 'Cancel')}
+          </Button>
+          <Button type="submit" busy={busy}>
+            {daycare ? t('it.saveDaycare', 'Save changes') : t('it.createDaycare', 'Add the daycare')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

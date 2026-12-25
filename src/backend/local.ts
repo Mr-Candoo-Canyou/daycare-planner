@@ -30,6 +30,7 @@ import {
   declineOffer,
   funderAggregates,
   grantRole as grantRoleIn,
+  saveDaycare as saveDaycareIn,
   revokeRole as revokeRoleIn,
   lapseHoldingFee,
   makeOffer,
@@ -590,6 +591,9 @@ export function createLocalBackend(): Backend {
         mobile: u.mobile,
         grants: u.grants.map((g) => grantView(db, g)),
       }))
+    },
+    async saveDaycare(id, profile) {
+      return change((db) => saveDaycareIn(db, id, profile, requireUser(db).id, nowIso()))
     },
     async grantRole(userId, role, daycareId) {
       change((db) => grantRoleIn(db, userId, role, daycareId, requireUser(db).id, nowIso()))
