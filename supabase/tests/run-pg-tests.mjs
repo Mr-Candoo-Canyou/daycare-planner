@@ -978,5 +978,38 @@ await test('funders get children waiting (each once, suppressed), a time, and br
   assert(parent === 0, 'parents do not')
 })
 
+// --- role grants from the IT panel (00019; persona review #6) ---------------
+await test('IT grants and revokes a daycare role; each change is audited', async () => {
+  await as(U.will, `select public.grant_role('${U.marc}', 'staff', '${TUNDRA}')`)
+  const g = await pg.query(`select count(*)::int n from public.role_grants where user_id = '${U.marc}' and role = 'staff' and daycare_id = '${TUNDRA}'`)
+  assert(g.rows[0].n === 1, 'granted')
+  await as(U.will, `select public.revoke_role('${U.marc}', 'staff', '${TUNDRA}')`)
+  const r = await pg.query(`select count(*)::int n from public.role_grants where user_id = '${U.marc}' and role = 'staff'`)
+  assert(r.rows[0].n === 0, 'revoked')
+  const aud = (await as(U.will, `select action, detail from audit_log where action in ('role.granted', 'role.revoked') order by id`)).rows
+  assert(aud.length === 2 && aud[0].detail === `User ${U.marc}: staff at daycare ${TUNDRA}`, JSON.stringify(aud))
+})
+
+await test('role grants refuse non-IT callers, wrong scopes, parents and duplicates', async () => {
+  await expectError(as(U.rhoda, `select public.grant_role('${U.marc}', 'funder')`), 'IT administrator')
+  await expectError(as(U.will, `select public.grant_role('${U.marc}', 'staff')`), 'need a daycare')
+  await expectError(as(U.will, `select public.grant_role('${U.marc}', 'funder', '${TUNDRA}')`), 'need a daycare')
+  await expectError(as(U.will, `select public.grant_role('${U.marc}', 'parent')`), 'sign up themselves')
+  await expectError(as(U.will, `select public.grant_role('${U.rhoda}', 'daycare_admin', '${AAKULUK}')`), 'already')
+  await expectError(as(U.will, `select public.revoke_role('${U.marc}', 'funder')`), 'no such role')
+  await expectError(as(U.rhoda, `select app.check_grant_scope('funder', null)`), 'permission denied')
+})
+
+await test('two IT administrators stay, and nobody removes their own IT role', async () => {
+  await expectError(as(U.will, `select public.revoke_role('${U.will}', 'it_admin')`), 'your own')
+  await as(U.will, `select public.grant_role('${U.meeka}', 'it_admin')`)
+  // Will and Meeka: removing Meeka would leave one.
+  await expectError(as(U.will, `select public.revoke_role('${U.meeka}', 'it_admin')`), 'at least two')
+  await as(U.will, `select public.grant_role('${U.marc}', 'it_admin')`)
+  await as(U.will, `select public.revoke_role('${U.marc}', 'it_admin')`)
+  const n = await pg.query(`select count(distinct user_id)::int n from public.role_grants where role = 'it_admin'`)
+  assert(n.rows[0].n === 2, `two left: ${n.rows[0].n}`)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

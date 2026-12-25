@@ -13,6 +13,7 @@ import type {
   GroupStatus,
   Offer,
   PriorityCriteria,
+  Role,
   Tier,
   User,
   WaitlistEntry,
@@ -670,6 +671,54 @@ export function lapseHoldingFee(db: DB, recordId: string, actor: string, nowIso:
     if (e && e.status === 'active') releaseEntry(db, e)
   }
   audit(db, actor, 'holdingFee.lapsed', `Holding fee ${rec.id} lapsed; retained entries released`, nowIso)
+}
+
+// ---------------------------------------------------- role grants (§4.9)
+
+// IT administrators grant and revoke roles (SPEC §4.9, §7.5; persona
+// review #6). Parents sign up themselves, so 'parent' isn't granted here.
+// Daycare roles name a daycare; funder and IT roles don't. Two IT
+// administrators must remain, and nobody removes their own IT role (no
+// lock-out). Every change is audited, with IDs only. SQL twins:
+// public.grant_role() / public.revoke_role() (00019).
+export type GrantableRole = Exclude<Role, 'parent'>
+
+function requireItAdmin(db: DB, actor: string): void {
+  const u = db.users.find((x) => x.id === actor)
+  if (!u?.grants.some((g) => g.role === 'it_admin')) throw new Error('IT administrator role required')
+}
+
+function checkScope(db: DB, role: Role, daycareId: string | null): void {
+  if (role === 'parent') throw new Error('parents sign up themselves')
+  const scoped = role === 'staff' || role === 'daycare_admin'
+  if (scoped !== !!daycareId) throw new Error('daycare roles need a daycare; other roles take none')
+  if (daycareId && !db.daycares.some((d) => d.id === daycareId)) throw new Error('unknown daycare')
+}
+
+export function itAdminCount(db: DB): number {
+  return db.users.filter((u) => u.grants.some((g) => g.role === 'it_admin')).length
+}
+
+export function grantRole(db: DB, userId: string, role: GrantableRole, daycareId: string | null, actor: string, nowIso: string): void {
+  requireItAdmin(db, actor)
+  checkScope(db, role, daycareId)
+  const user = db.users.find((u) => u.id === userId)
+  if (!user) throw new Error('no such user')
+  if (user.grants.some((g) => g.role === role && (g.daycareId ?? null) === daycareId)) throw new Error('already has that role')
+  user.grants.push(daycareId ? { role, daycareId } : { role })
+  audit(db, actor, 'role.granted', `User ${userId}: ${role}${daycareId ? ` at daycare ${daycareId}` : ''}`, nowIso)
+}
+
+export function revokeRole(db: DB, userId: string, role: GrantableRole, daycareId: string | null, actor: string, nowIso: string): void {
+  requireItAdmin(db, actor)
+  checkScope(db, role, daycareId)
+  if (role === 'it_admin' && userId === actor) throw new Error('you can’t remove your own IT administrator role')
+  if (role === 'it_admin' && itAdminCount(db) <= 2) throw new Error('at least two IT administrators are required')
+  const user = db.users.find((u) => u.id === userId)
+  const i = user ? user.grants.findIndex((g) => g.role === role && (g.daycareId ?? null) === daycareId) : -1
+  if (!user || i === -1) throw new Error('no such role')
+  user.grants.splice(i, 1)
+  audit(db, actor, 'role.revoked', `User ${userId}: ${role}${daycareId ? ` at daycare ${daycareId}` : ''}`, nowIso)
 }
 
 // ------------------------------------------------------------ admin ops

@@ -9,7 +9,7 @@ import { Badge, BellIcon, CloseIcon, ConfirmDialog, MenuIcon, useToast } from '.
 
 type T = (k: string, d: string, o?: Record<string, unknown>) => string
 
-function roleLabel(t: T, grant: SessionGrant): string {
+export function roleLabel(t: T, grant: Pick<SessionGrant, 'role'>): string {
   switch (grant.role) {
     case 'parent':
       return t('role.parent', 'Parent')
@@ -24,7 +24,7 @@ function roleLabel(t: T, grant: SessionGrant): string {
   }
 }
 
-function grantLabel(t: T, grant: SessionGrant): string {
+export function grantLabel(t: T, grant: SessionGrant): string {
   return grant.daycareName ? `${roleLabel(t, grant)} — ${grant.daycareName}` : roleLabel(t, grant)
 }
 

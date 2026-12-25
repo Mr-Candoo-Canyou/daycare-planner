@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import type { FormField, FormFieldType, Settings } from '../../domain/types'
-import { Badge, Button, Card, ConfirmDialog, Field, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
+import type { FormField, FormFieldType, Role, Settings } from '../../domain/types'
+import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
+import { grantLabel, roleLabel } from '../../components/Layout'
+import { Badge, Button, Card, ConfirmDialog, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
 
 type Tab = 'settings' | 'form' | 'templates' | 'users' | 'audit'
 
@@ -30,7 +33,8 @@ export function ItAdminPage() {
         {tabs.map((x) => (
           <button
             key={x.id}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${tab === x.id ? 'bg-arctic-700 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium pointer-coarse:min-h-11 ${tab === x.id ? 'bg-arctic-700 text-white' : 'bg-white text-slate-600 hover:bg-slate-100'}`}
+            aria-pressed={tab === x.id}
             onClick={() => setTab(x.id)}
           >
             {x.label}
@@ -347,47 +351,205 @@ function TemplatesTab() {
   )
 }
 
+type Grantable = Exclude<Role, 'parent'>
+const GRANTABLE: Grantable[] = ['staff', 'daycare_admin', 'funder', 'it_admin']
+const scoped = (r: Role) => r === 'staff' || r === 'daycare_admin'
+
+// What each role can do, said before it's granted or removed.
+function roleReach(t: TFunction, role: Grantable, daycare: string): string {
+  switch (role) {
+    case 'staff':
+      return t('it.reachStaff', 'Sees {{daycare}}’s waitlist and applicants, and can add notes and flags.', { daycare })
+    case 'daycare_admin':
+      return t('it.reachAdmin', 'Manages {{daycare}}’s waitlist, offers and priority rules.', { daycare })
+    case 'funder':
+      return t('it.reachFunder', 'Sees the funder dashboard (totals only) and the names and contact details of parents who offered to help start a daycare.')
+    case 'it_admin':
+      return t('it.reachIt', 'Uses this administration panel: settings, the application form, roles and the audit log. Never child records.')
+  }
+}
+
+// Users & roles (SPEC §4.9; persona review #6, UX-12): readable role names,
+// and grants and removals that say what they change and ask first. The
+// backend refuses what this hides (removing your own IT role, or leaving
+// fewer than two IT administrators), and audits every change.
 function UsersTab() {
   const { t } = useTranslation()
+  const toast = useToast()
+  const { session } = useSession()
   const q = useQuery(() => backend.listUsers())
+  const daycaresQ = useQuery(() => backend.listDaycares())
+  const [adding, setAdding] = useState<UserRow | null>(null)
+  const [removing, setRemoving] = useState<{ user: UserRow; grant: SessionGrant } | null>(null)
   const wait = queryFallback(q)
   if (wait) return wait
+  const users = q.data!
+  const itAdmins = users.filter((u) => u.grants.some((g) => g.role === 'it_admin')).length
+  const canRemove = (u: UserRow, g: SessionGrant) =>
+    g.role !== 'parent' && !(g.role === 'it_admin' && (u.id === session?.userId || itAdmins <= 2))
+
   return (
-    <Card className="max-w-3xl">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
-            <th className="py-1.5">{t('it.colUser', 'User')}</th>
-            <th>{t('it.colContact', 'Contact')}</th>
-            <th>{t('it.colGrants', 'Role grants')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(q.data ?? []).map((u) => (
-            <tr key={u.id} className="border-b border-slate-100 align-top">
-              <td className="py-2 font-medium">{u.name}</td>
-              <td className="text-xs text-slate-500">
+    <div className="max-w-3xl space-y-2">
+      {users.map((u) => (
+        <Card key={u.id}>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-medium text-slate-900">{u.name}</div>
+              <div className="break-words text-sm text-slate-600">
                 {u.email}
-                {u.mobile && <div>{u.mobile}</div>}
-              </td>
-              <td>
-                <div className="flex flex-wrap gap-1">
-                  {u.grants.map((g, i) => (
-                    <Badge key={i} tone={g.role === 'it_admin' ? 'red' : g.role === 'funder' ? 'amber' : 'arctic'}>
-                      {g.role}
-                      {g.daycareName ? ` · ${g.daycareName}` : ''}
-                    </Badge>
-                  ))}
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="mt-2 text-xs text-slate-500">
-        {t('it.usersNote', 'Funder access is granted and revoked here (SPEC §4.9). IT Administrators never see child-level data; two IT admin accounts are required to avoid a single point of failure (§7.5).')}
-      </p>
-    </Card>
+                {u.mobile && ` · ${u.mobile}`}
+              </div>
+            </div>
+            <Button variant="secondary" onClick={() => setAdding(u)} aria-label={t('it.addRoleFor', 'Add a role for {{user}}', { user: u.name })}>
+              {t('it.addRole', 'Add a role…')}
+            </Button>
+          </div>
+          <ul className="mt-2 flex flex-wrap gap-2" aria-label={t('it.rolesOf', 'Roles of {{user}}', { user: u.name })}>
+            {(u.grants.length > 0 ? u.grants : [{ role: 'parent' as const }]).map((g, i) => (
+              <li key={i} className="inline-flex min-h-9 items-center gap-1 rounded-full bg-slate-100 pl-3 text-sm text-slate-800">
+                <span className={canRemove(u, g) ? '' : 'pr-3'}>{grantLabel(t, g)}</span>
+                {canRemove(u, g) && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="rounded-full text-slate-600"
+                    aria-label={t('it.removeRoleLabel', 'Remove {{role}} from {{user}}', { role: grantLabel(t, g), user: u.name })}
+                    onClick={() => setRemoving({ user: u, grant: g })}
+                  >
+                    ✕
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ))}
+      <Note className="pt-1">
+        {t(
+          'it.usersNotePlain',
+          'Parents sign up themselves; every other role is granted here, and each change is recorded in the audit log. IT administrators never see child records. At least two IT administrator accounts always remain, so nobody can be locked out alone.'
+        )}
+      </Note>
+      {adding && <AddRoleDialog user={adding} daycares={daycaresQ.data ?? []} onClose={() => setAdding(null)} />}
+      {removing && (
+        <ConfirmDialog
+          title={t('it.removeRoleTitle', 'Remove {{role}} from {{user}}?', { role: grantLabel(t, removing.grant), user: removing.user.name })}
+          confirmLabel={t('it.removeRoleConfirm', 'Remove the role')}
+          cancelLabel={t('it.removeRoleCancel', 'Keep it')}
+          tone="danger"
+          onConfirm={async () => {
+            const g = removing.grant
+            await backend.revokeRole(removing.user.id, g.role as Grantable, g.daycareId ?? null)
+            toast.success(t('it.roleRemoved', '{{user}} no longer has {{role}}.', { user: removing.user.name, role: grantLabel(t, g) }))
+          }}
+          onClose={() => setRemoving(null)}
+        >
+          <p>
+            {t('it.removeRoleWhat', 'They lose this straight away:')} {roleReach(t, removing.grant.role as Grantable, removing.grant.daycareName ?? '')}
+          </p>
+          <p>{t('it.roleAuditNote', 'The change is recorded in the audit log, with your name.')}</p>
+        </ConfirmDialog>
+      )}
+    </div>
+  )
+}
+
+function AddRoleDialog({ user, daycares, onClose }: { user: UserRow; daycares: DaycareCard[]; onClose: () => void }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const has = (r: Grantable, d: string | null) => user.grants.some((g) => g.role === r && (g.daycareId ?? null) === d)
+  // Roles that could still be granted: a daycare role at a daycare they
+  // don't already have it at, or a funder/IT role they don't have.
+  const options = GRANTABLE.filter((r) => (scoped(r) ? daycares.some((d) => !has(r, d.id)) : !has(r, null)))
+  const [role, setRole] = useState<Grantable | ''>(options[0] ?? '')
+  const [daycareId, setDaycareId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const choices = role && scoped(role) ? daycares.filter((d) => !has(role, d.id)) : []
+  const daycareName = daycares.find((d) => d.id === daycareId)?.name ?? ''
+  const ready = !!role && (!scoped(role) || !!daycareId)
+
+  const grant = async () => {
+    if (!role || !ready || inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      await backend.grantRole(user.id, role, scoped(role) ? daycareId : null)
+    } catch (e) {
+      inFlight.current = false
+      setBusy(false)
+      setError((e as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+      return
+    }
+    const label = grantLabel(t, { role, daycareName: scoped(role) ? daycareName : undefined })
+    toast.success(t('it.roleGranted', '{{user}} now has {{role}}.', { user: user.name, role: label }))
+    onClose()
+  }
+  const close = () => {
+    if (!inFlight.current) onClose()
+  }
+
+  return (
+    <Modal title={t('it.addRoleTitle', 'Add a role for {{user}}', { user: user.name })} onClose={close}>
+      {options.length === 0 ? (
+        <p className="text-base text-slate-700">{t('it.noRolesLeft', '{{user}} already has every role that can be granted.', { user: user.name })}</p>
+      ) : (
+        <div className="space-y-4">
+          <fieldset>
+            <legend className="mb-1 text-sm font-medium text-slate-800">{t('it.roleLegend', 'Role')}</legend>
+            {options.map((r) => (
+              <label key={r} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-slate-800">
+                <input
+                  type="radio"
+                  name="grant-role"
+                  className="size-5 shrink-0 accent-arctic-700"
+                  checked={role === r}
+                  onChange={() => {
+                    setRole(r)
+                    setDaycareId('')
+                  }}
+                />
+                {roleLabel(t, { role: r })}
+              </label>
+            ))}
+          </fieldset>
+          {role && scoped(role) && (
+            <Field label={t('it.daycareLabel', 'Daycare')} required>
+              <select className={inputClass} value={daycareId} onChange={(e) => setDaycareId(e.target.value)}>
+                <option value="">{t('it.chooseDaycare', 'Choose a daycare')}</option>
+                {choices.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {role && (!scoped(role) || daycareId) && (
+            <Note tone="info">
+              {roleReach(t, role, daycareName)} {t('it.roleAuditNote', 'The change is recorded in the audit log, with your name.')}
+            </Note>
+          )}
+        </div>
+      )}
+      {error && (
+        <Note tone="error" className="mt-4">
+          <p role="alert">{error}</p>
+        </Note>
+      )}
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        <Button variant="secondary" onClick={close} disabled={busy}>
+          {t('common.cancel', 'Cancel')}
+        </Button>
+        {options.length > 0 && (
+          <Button onClick={grant} busy={busy} disabled={!ready}>
+            {role ? t('it.grantConfirm', 'Grant {{role}}', { role: roleLabel(t, { role }) }) : t('it.grant', 'Grant')}
+          </Button>
+        )}
+      </div>
+    </Modal>
   )
 }
 

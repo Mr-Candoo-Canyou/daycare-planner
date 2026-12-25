@@ -336,5 +336,8 @@ export interface Backend {
   updateSettings(patch: Partial<Settings>): Promise<void>
   saveFormSchema(fields: FormField[]): Promise<void>
   listUsers(): Promise<UserRow[]>
+  // IT only; parents sign up themselves (persona review #6, SQL 00019).
+  grantRole(userId: string, role: Exclude<Role, 'parent'>, daycareId: string | null): Promise<void>
+  revokeRole(userId: string, role: Exclude<Role, 'parent'>, daycareId: string | null): Promise<void>
   auditLog(): Promise<(AuditEntry & { actorName: string })[]>
 }

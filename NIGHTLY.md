@@ -128,7 +128,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Add a "data as of" time.
   - Say that per-daycare waitlist counts include children waiting at several daycares.
   - Add recipient counts to the broadcast history.
-- [ ] Persona review #6: IT panel for daycare onboarding, role grant and revoke, and template CRUD. Include UX-12: readable role names, untruncated form-field labels, and hiding actions that can never apply. Use the kit's `Field`/`inputClass` for the form editor (47 of its 52 phone tap targets are under 44 px) and fix the phone overflow on Users & roles (+16 px) and Audit log (+112 px since 2026-12-20: the expiry entries are longer and carry IDs that don't wrap). The form editor's rename, "required", ↑/↓ and "Add field" still save instantly with no feedback; only delete asks first (2026-12-16).
+- [ ] Persona review #6: IT panel (§4.9). Split 2026-12-25; piece 1, **Users & roles**, is done (`00019`; see the log). Remaining pieces, in order:
+  - **Form editor** (UX-12): labels as real, full-width inputs that don't truncate ("Member of an Indigenous community (sel"); hide ✕ on system fields that can never be deleted; the kit's `Field`/`inputClass` (42 of its 52 phone tap targets are under 44 px); feedback for rename, "required", ↑/↓ and "Add field", which save instantly with only an error toast (2026-12-25) and a confirm on delete (2026-12-16).
+  - **Daycare onboarding:** create and edit a daycare's profile and per-group capacity (`daycares_write_it` RLS exists; add a definer function or trigger so each change is audited), then name its first admin with the role editor.
+  - **Template library editing:** add, edit and remove policy templates (`templates_write_it` exists), audited.
+  - The audit log's phone overflow (+107 px) goes with persona review #14's filters and export.
 - [ ] Persona review #13, #14, #15: wait-time explainer, audit log filters and export, and a seeded admin account for each daycare.
   - The demo audit log already names admins who don't exist (`u_admin_sikusiilaq`, and `u_admin_nanuq` since 2026-12-25), so the IT audit page shows those raw IDs as the actor. Seeding the admins fixes it.
 - [ ] **Copy pass** (UX-13).
@@ -164,6 +168,14 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Persona review #6, piece 1: Users & roles** (end-of-week).
+  - **Split:** #6 is three features plus UX-12's fixes, so it's now pieces in *Up next*: Users & roles (this), the form editor, daycare onboarding, template editing.
+  - **Grant and revoke from the panel:** each person is a card with readable role chips ("Daycare admin — Aakuluk Daycare", "IT Administrator"; no more `daycare_admin`), an ✕ on each removable role, and "Add a role…". Adding opens a dialog: pick the role (only ones they don't have yet), a daycare for staff/admin roles (Grant stays disabled until one is chosen), and it says what the role reaches ("Sees the funder dashboard (totals only) and the names and contact details of parents who offered to help start a daycare."). Removing asks first and says what they lose straight away. Toasts both ways.
+  - **Rules, both backends** (engine `grantRole`/`revokeRole`; SQL `grant_role()`/`revoke_role()`, migration `00019`): IT administrators only; `parent` isn't granted or revoked (parents sign up themselves); daycare roles need a daycare and others take none; no duplicates; nobody removes their own IT role; **at least two IT administrators remain** (SPEC §7.5's "two IT admin accounts are required"). Every change is audited (`role.granted` / `role.revoked`, IDs only). The page hides what the backend would refuse.
+  - **Also:** Users & roles fits a phone (it overflowed by 16 px); the IT panel's tab buttons are 44 px on touch and say which is selected (`aria-pressed`). Phone tap targets under 44 px across the walk: 19 % (147 of 756), was 24 %.
+  - **Checks:** `npm ci`, 62 unit tests (3 new), `test:db` 65 (3 new: grant and revoke a daycare role with the audit detail; refusals for a non-IT caller, wrong scopes, parent, duplicates, an unknown role, and the internal helper; your own IT role and the two-admin floor), parity 0 mismatches, build, i18n extract (546 strings). Walk at 390 px and 1280 px: every step passes, no console errors. A throwaway Playwright script (not committed) ran 31 checks at both widths: readable names, no ✕ on your own IT role or on the other of two IT admins or on Parent, no overflow; granting Funder to Marc (the reach text, toast, chip); Daycare staff needing a daycare; removing it with its consequence; a third IT admin making Amber's removable but never Will's; the audit entries; 44 px remove buttons.
+  - JS is +2.0 KB gzipped (147.5 KB).
+  - Next: **Persona review #6, form editor** (UX-12).
 - **2026-12-25, Funder dashboard clarity** (UX-11) (end-of-week).
   - **Headline:** the first stat is "children waiting for a spot, each counted once" (7 in the demo), small-cell suppressed like every other figure. Both backends: engine `funderAggregates().childrenWaiting`, SQL `funder_overview()` gains `childrenWaiting` and `asOf` (migration `00018_funder_overview_clarity.sql`, `create or replace`, the rest unchanged).
   - **As of:** "Figures as of Fri 25 Dec, 6:39 p.m., Iqaluit time." with a Refresh button, under the title. The CSV file name carries the date (`idn-aggregate-report-2026-12-25.csv`).

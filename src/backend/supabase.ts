@@ -724,6 +724,14 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           })),
       }))
     },
+    async grantRole(userId, role, daycareId) {
+      await rpc('grant_role', { p_user: userId, p_role: role, p_daycare: daycareId })
+      bump()
+    },
+    async revokeRole(userId, role, daycareId) {
+      await rpc('revoke_role', { p_user: userId, p_role: role, p_daycare: daycareId })
+      bump()
+    },
     async auditLog() {
       const [rows, users] = await Promise.all([
         select<{ id: number; actor: string | null; action: string; detail: string; created_at: string }[]>(

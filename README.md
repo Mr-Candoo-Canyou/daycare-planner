@@ -43,7 +43,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            62 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places + per-group open spots + per-group offers + the daycare applicant view + re-rank and re-apply + daycare notifications + banded public waitlist sizes + funder headline numbers against real Postgres;
+  tests/            65 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places + per-group open spots + per-group offers + the daycare applicant view + re-rank and re-apply + daycare notifications + banded public waitlist sizes + funder headline numbers + IT role grants against real Postgres;
                     availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)
@@ -78,4 +78,4 @@ The app is an installable PWA (manifest + app-shell service worker). Offline que
 
 ## Tests
 
-`npm test` runs 59 unit tests: 53 over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, per-age-group offers, re-ranking and applying again, daycare notifications and recent exits, ineligible places, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation — and 6 for the Iqaluit-time date helpers in `src/i18n/dates.ts`. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
+`npm test` runs 62 unit tests: 56 over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, per-age-group offers, re-ranking and applying again, daycare notifications and recent exits, ineligible places, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation — and 6 for the Iqaluit-time date helpers in `src/i18n/dates.ts`. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.

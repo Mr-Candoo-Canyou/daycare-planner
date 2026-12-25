@@ -9,6 +9,8 @@ import {
   declineOffer,
   expireOffers,
   funderAggregates,
+  grantRole,
+  revokeRole,
   globalView,
   groupCounts,
   groupStatus,
@@ -507,5 +509,35 @@ describe('funder headline (UX-11)', () => {
     const distinct = new Set(db.entries.filter((e) => e.status === 'active').map((e) => e.childId)).size
     expect(agg.childrenWaiting).toBe(distinct)
     expect(agg.perDaycare.reduce((n, p) => n + p.waitlist, 0)).toBeGreaterThan(agg.childrenWaiting)
+  })
+})
+
+describe('role grants by IT (§4.9, persona review #6)', () => {
+  const grantsOf = (id: string) => db.users.find((u) => u.id === id)!.grants
+
+  it('grants and revokes a daycare role, audited with IDs only', () => {
+    grantRole(db, 'u_marc', 'staff', 'dc_tundra', 'u_it1', nowIso)
+    expect(grantsOf('u_marc')).toContainEqual({ role: 'staff', daycareId: 'dc_tundra' })
+    expect(db.audit[0]).toMatchObject({ action: 'role.granted', detail: 'User u_marc: staff at daycare dc_tundra' })
+    revokeRole(db, 'u_marc', 'staff', 'dc_tundra', 'u_it1', nowIso)
+    expect(grantsOf('u_marc').some((g) => g.role === 'staff')).toBe(false)
+    expect(db.audit[0].action).toBe('role.revoked')
+  })
+
+  it('refuses non-IT callers, wrong scopes, parents, duplicates and unknown roles', () => {
+    expect(() => grantRole(db, 'u_marc', 'funder', null, 'u_admin_aakuluk', nowIso)).toThrow('IT administrator')
+    expect(() => grantRole(db, 'u_marc', 'staff', null, 'u_it1', nowIso)).toThrow('need a daycare')
+    expect(() => grantRole(db, 'u_marc', 'funder', 'dc_tundra', 'u_it1', nowIso)).toThrow('need a daycare')
+    expect(() => grantRole(db, 'u_marc', 'parent' as never, null, 'u_it1', nowIso)).toThrow('sign up themselves')
+    expect(() => grantRole(db, 'u_admin_aakuluk', 'daycare_admin', 'dc_aakuluk', 'u_it1', nowIso)).toThrow('already')
+    expect(() => revokeRole(db, 'u_marc', 'funder', null, 'u_it1', nowIso)).toThrow('no such role')
+  })
+
+  it('keeps at least two IT administrators and never removes your own', () => {
+    expect(() => revokeRole(db, 'u_it1', 'it_admin', null, 'u_it1', nowIso)).toThrow('your own')
+    expect(() => revokeRole(db, 'u_it2', 'it_admin', null, 'u_it1', nowIso)).toThrow('at least two')
+    grantRole(db, 'u_funder', 'it_admin', null, 'u_it1', nowIso)
+    revokeRole(db, 'u_it2', 'it_admin', null, 'u_it1', nowIso)
+    expect(grantsOf('u_it2').some((g) => g.role === 'it_admin')).toBe(false)
   })
 })

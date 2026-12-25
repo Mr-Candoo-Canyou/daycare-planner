@@ -29,6 +29,8 @@ import {
   daycareById,
   declineOffer,
   funderAggregates,
+  grantRole as grantRoleIn,
+  revokeRole as revokeRoleIn,
   lapseHoldingFee,
   makeOffer,
   markIneligible,
@@ -588,6 +590,12 @@ export function createLocalBackend(): Backend {
         mobile: u.mobile,
         grants: u.grants.map((g) => grantView(db, g)),
       }))
+    },
+    async grantRole(userId, role, daycareId) {
+      change((db) => grantRoleIn(db, userId, role, daycareId, requireUser(db).id, nowIso()))
+    },
+    async revokeRole(userId, role, daycareId) {
+      change((db) => revokeRoleIn(db, userId, role, daycareId, requireUser(db).id, nowIso()))
     },
     async auditLog() {
       const db = loadDB()
