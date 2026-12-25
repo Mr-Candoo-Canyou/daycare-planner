@@ -202,8 +202,19 @@ export interface Applicant {
   dateAdded: string
 }
 
+// What the daycare's own offers led to lately (persona review #7; Will,
+// 2026-12-21): accepted, declined (the child left), or a second unanswered
+// offer (the child left). No other exit is ever shown (§5).
+export interface RecentExit {
+  childName: string
+  kind: 'accepted' | 'declined' | 'unanswered'
+  at: string
+}
+
 export interface DaycareWaitlist {
   rows: WaitlistRow[]
+  // Last 30 days, newest first (SQL: daycare_recent_exits, 00016).
+  recentExits: RecentExit[]
   // Added up over the age groups.
   openSpots: number
   openOffers: number

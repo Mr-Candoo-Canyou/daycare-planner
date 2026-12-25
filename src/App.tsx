@@ -57,7 +57,7 @@ export default function App() {
         <Route
           path="/notifications"
           element={
-            <RequireRole roles={['parent']}>
+            <RequireRole roles={['parent', 'daycare_admin']}>
               <NotificationsPage />
             </RequireRole>
           }

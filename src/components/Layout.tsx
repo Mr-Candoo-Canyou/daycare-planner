@@ -117,7 +117,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
           {session ? (
             <>
-              {grant?.role === 'parent' && (
+              {/* Parents and daycare admins get notifications (admins since 2026-12-25). */}
+              {(grant?.role === 'parent' || grant?.role === 'daycare_admin') && (
                 <Link
                   to="/notifications"
                   className={`${headerControl} relative text-arctic-50 hover:bg-arctic-600`}
@@ -259,7 +260,7 @@ function AccountMenu({
                   {d.label}
                 </NavLink>
               ))}
-              {grant?.role === 'parent' && (
+              {(grant?.role === 'parent' || grant?.role === 'daycare_admin') && (
                 <NavLink to="/notifications" className={navItem} onClick={() => setOpen(false)}>
                   {t('nav.notifications', 'Notifications')}
                   {unread > 0 && (

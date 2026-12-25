@@ -25,7 +25,7 @@ import {
   inputClass,
   useToast,
 } from '../../components/ui'
-import { formatDate, formatDay, timeLeft } from '../../i18n/dates'
+import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 import { groupNameWithAges } from '../../components/Availability'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 
@@ -319,6 +319,29 @@ export function WaitlistPage() {
         </Card>
       )}
 
+      {data.recentExits.length > 0 && (
+        // What this daycare's own offers led to (persona review #7; Will,
+        // 2026-12-21). Staff see it too: it's about the list they work from.
+        <Card className="mb-4">
+          <h3 className="font-semibold text-arctic-800">{t('waitlist.recentTitle', 'Your offers lately')}</h3>
+          <ul className="mt-2 space-y-1.5 text-sm text-slate-800">
+            {data.recentExits.map((x, i) => {
+              const date = formatWeekdayDate(x.at, lang)
+              return (
+                <li key={`${x.childName}-${x.at}-${i}`}>
+                  {x.kind === 'declined'
+                    ? t('waitlist.recentDeclined', '{{child}}’s family declined your offer on {{date}}, so {{child}} is off your list.', { child: x.childName, date })
+                    : x.kind === 'unanswered'
+                      ? t('waitlist.recentUnanswered', '{{child}}’s family didn’t answer a second offer, so {{child}} left your list on {{date}}.', { child: x.childName, date })
+                      : t('waitlist.recentAccepted', '{{child}}’s family accepted your offer on {{date}}.', { child: x.childName, date })}
+                </li>
+              )
+            })}
+          </ul>
+          <p className="mt-2 text-sm text-slate-600">{t('waitlist.recentNote', 'From the last 30 days.')}</p>
+        </Card>
+      )}
+
       {rows.length === 0 ? (
         <EmptyState>{t('waitlist.empty', 'The waitlist is empty.')}</EmptyState>
       ) : (
@@ -467,8 +490,8 @@ export function WaitlistPage() {
 
           <Note className="mt-3">
             {t(
-              'waitlist.privacyNote',
-              'You see only applications to your centre. Family rankings and applications to other daycares are never shown; when a family leaves the list, no reason is attached.'
+              'waitlist.privacyNoteExits',
+              'You see only applications to your centre. Family rankings and applications to other daycares are never shown. When a family leaves your list, you’re told why only if they declined your offer or didn’t answer two of them.'
             )}
           </Note>
         </>

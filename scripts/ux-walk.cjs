@@ -349,6 +349,10 @@ async function walk(browser, vp) {
     await page.waitForSelector('[role="alertdialog"]')
     await shot(page, vp, '33a-admin-policy-remove-confirm')
     await page.getByRole('button', { name: 'Cancel' }).click()
+    // Daycare admins get notifications since 2026-12-25 (persona review #7).
+    await page.goto(BASE + '/notifications')
+    await page.getByText('Offer declined').first().waitFor()
+    await shot(page, vp, '35-admin-notifications')
   })
 
   // Daycare staff

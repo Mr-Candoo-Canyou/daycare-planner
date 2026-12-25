@@ -107,6 +107,8 @@ export interface Offer {
   createdAt: string
   expiresAt: string // server-computed at creation (§4.2.3)
   status: OfferStatus
+  // When the family accepted or declined it (SQL: offers.responded_at, 00016).
+  respondedAt?: string
 }
 
 export interface Enrolment {

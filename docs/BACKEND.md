@@ -44,6 +44,8 @@ integration-tested against a live instance — do that on the staging deploy
 | `funderAggregates` | `public.funder_overview()` | funder/IT; small cells pre-suppressed |
 | broadcast (FunderPage inline) | `public.send_broadcast(body)` | funder; recipients snapshotted |
 | `notify` (simulated channels) | `notify` Edge Function drains `public.notifications` | service role |
+| `notifyDaycareAdmins` (own offer accepted/declined/expired, new family) | triggers on `offers` status and new `waitlist_entries` (00016) | daycare admins only; no names in bodies |
+| `recentExits` ("Your offers lately") | `public.daycare_recent_exits(daycare)` (00016) | staff/admin of that daycare; last 30 days; only accepted, declined, second miss |
 | flag/unflag an entry | `public.set_entry_flag(entry, bool)` | staff/admin of the daycare |
 | add/read staff notes | `public.add_entry_note`, `public.daycare_entry_notes` | staff/admin of the daycare |
 | tier editor (whole-list save) | `public.set_daycare_tiers(daycare, tiers)` | daycare admin; atomic replace |

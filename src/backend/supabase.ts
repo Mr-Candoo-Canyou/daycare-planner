@@ -18,6 +18,7 @@ import type {
   FunderOverview,
   OfferView,
   PositionRow,
+  RecentExit,
   SessionGrant,
   SessionInfo,
 } from './types'
@@ -533,7 +534,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       }
     },
     async getDaycareWaitlist(daycareId): Promise<DaycareWaitlist> {
-      const [rows, notes, spotRows, openOfferRows] = await Promise.all([
+      const [rows, notes, spotRows, openOfferRows, exits] = await Promise.all([
         rpc<
           {
             entry_id: string; child_name: string; age_group: AgeGroup; tier_label: string; date_added: string
@@ -548,6 +549,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         select<{ waitlist_entry_id: string; expires_at: string }[]>(
           sb.from('offers').select('waitlist_entry_id, expires_at').eq('daycare_id', daycareId).eq('status', 'open')
         ),
+        // Their own offers' outcomes, last 30 days (00016).
+        rpc<{ child_name: string; kind: RecentExit['kind']; at: string }[]>('daycare_recent_exits', { p_daycare: daycareId }),
       ])
       const groups = { infant: { capacity: 0, openSpots: 0, waiting: 0 }, toddler: { capacity: 0, openSpots: 0, waiting: 0 }, preschool: { capacity: 0, openSpots: 0, waiting: 0 } }
       for (const r of spotRows) groups[r.grp] = { capacity: r.capacity, openSpots: r.open_spots, waiting: r.waiting }
@@ -569,6 +572,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           nextEligible: r.next_eligible,
           notes: notes.filter((n) => n.entry_id === r.entry_id).map((n) => n.body),
         })),
+        recentExits: exits.map((x) => ({ childName: x.child_name, kind: x.kind, at: x.at })),
         openSpots: groups.infant.openSpots + groups.toddler.openSpots + groups.preschool.openSpots,
         openOffers,
         groups,

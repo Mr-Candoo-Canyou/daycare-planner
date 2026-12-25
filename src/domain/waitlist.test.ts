@@ -20,7 +20,9 @@ import {
   orderedWaitlist,
   positionOf,
   reapply,
+  recentExits,
   rerankApplication,
+  DAYCARE_NOTICE,
   suppressSmall,
   withdraw,
 } from './waitlist'
@@ -435,5 +437,58 @@ describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
     expect(() => reapply(db, 'c_sila', input, 'u_ben', nowIso)).toThrow('ineligible')
     const appId = reapply(db, 'c_sila', { ...input, rankedDaycareIds: ['dc_nanuq'] }, 'u_ben', nowIso)
     expect(() => rerankApplication(db, appId, ['dc_nanuq', 'dc_tundra'], 'u_ben', nowIso)).toThrow('ineligible')
+  })
+})
+
+describe('daycare admins hear about their own offers and new families (persona review #7)', () => {
+  const inbox = (userId: string) => db.notifications.filter((n) => n.userId === userId)
+  const latest = (userId: string) => inbox(userId)[0]
+
+  it('a decline notifies the admin, and the waitlist page can say who and when', () => {
+    const offer = makeOffer(db, 'we_maata_aa', 'u_admin_aakuluk', nowIso)
+    declineOffer(db, offer.id, 'u_leah', nowIso)
+    expect(latest('u_admin_aakuluk')).toMatchObject({ event: 'daycare_offer_declined', body: DAYCARE_NOTICE.declined })
+    // Newest first; the seed's Tomasi declined 4 days earlier.
+    expect(recentExits(db, 'dc_aakuluk', nowIso)[0]).toEqual({ childId: 'c_maata', kind: 'declined', at: nowIso })
+    expect(recentExits(db, 'dc_aakuluk', nowIso).map((x) => x.childId)).toEqual(['c_maata', 'c_tomasi'])
+    // Staff aren't sent it; the page line is for everyone at the daycare.
+    expect(inbox('u_siula').some((n) => n.event.startsWith('daycare_'))).toBe(false)
+  })
+
+  it('an acceptance of their own offer is a line and a notification too', () => {
+    const offer = makeOffer(db, 'we_maata_aa', 'u_admin_aakuluk', nowIso)
+    acceptOffer(db, offer.id, [], 'u_leah', nowIso)
+    expect(latest('u_admin_aakuluk').event).toBe('daycare_offer_accepted')
+    expect(recentExits(db, 'dc_aakuluk', nowIso)[0]).toMatchObject({ childId: 'c_maata', kind: 'accepted' })
+  })
+
+  it('a first miss notifies without naming a reason to leave; a second miss is a line', () => {
+    const first = makeOffer(db, 'we_maata_aa', 'u_admin_aakuluk', nowIso)
+    expireOffers(db, new Date(new Date(first.expiresAt).getTime() + 60000).toISOString())
+    expect(inbox('u_admin_aakuluk').some((n) => n.body === DAYCARE_NOTICE.missedFirst)).toBe(true)
+    expect(recentExits(db, 'dc_aakuluk', first.expiresAt).some((x) => x.childId === 'c_maata')).toBe(false)
+    // Elisapee already missed one offer (seed): the second takes her off.
+    const second = makeOffer(db, 'we_elisapee_aa', 'u_admin_aakuluk', nowIso)
+    const after = new Date(new Date(second.expiresAt).getTime() + 60000).toISOString()
+    expireOffers(db, after)
+    expect(latest('u_admin_aakuluk').body).toBe(DAYCARE_NOTICE.missedSecond)
+    expect(recentExits(db, 'dc_aakuluk', after)).toContainEqual({ childId: 'c_elisapee', kind: 'unanswered', at: second.expiresAt })
+  })
+
+  it('leaving for any other reason is never a line or a notification', () => {
+    const before = inbox('u_admin_aakuluk').length
+    const exitsBefore = recentExits(db, 'dc_aakuluk', nowIso)
+    withdraw(db, 'app_maata', ['dc_aakuluk'], 'u_leah', nowIso)
+    acceptOffer(db, 'off_maata_sk', [], 'u_leah', nowIso) // acceptance elsewhere
+    expect(inbox('u_admin_aakuluk').length).toBe(before)
+    expect(recentExits(db, 'dc_aakuluk', nowIso)).toEqual(exitsBefore)
+  })
+
+  it('a new family on the list notifies its admins, without names', () => {
+    withdraw(db, 'app_sila', null, 'u_ben', nowIso)
+    reapply(db, 'c_sila', { desiredStartDate: '2027-01-04', criteria: {}, formData: {}, rankedDaycareIds: ['dc_tundra'] }, 'u_ben', nowIso)
+    expect(latest('u_admin_tundra')).toMatchObject({ event: 'daycare_new_application', body: DAYCARE_NOTICE.joined })
+    expect(inbox('u_staff_tundra')).toHaveLength(0)
+    for (const n of db.notifications) expect(n.body).not.toMatch(/Maata|Elisapee|Sila|Tomasi|Qanatsiaq|Kilabuk|Arreak|Aakuluk|Tundra/)
   })
 })

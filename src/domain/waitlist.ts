@@ -278,6 +278,52 @@ function notifyParentOfChild(db: DB, childId: string, event: string, body: strin
   if (parent) notify(db, parent, event, body, atIso)
 }
 
+// Daycare admins hear about their own offers' outcomes and new families on
+// their list (persona review #7; Will, 2026-12-21). Bodies carry no names,
+// as for parents. Only a decline and a second unanswered offer are named as
+// reasons a child left; acceptance elsewhere, withdrawal and fee lapse stay
+// "the list advancing" (§4.2.3, §5). SQL twins: the triggers in 00016.
+export const DAYCARE_NOTICE = {
+  accepted: 'A family accepted your offer. Sign in for details.',
+  declined: 'A family declined your offer, so their child is off your waitlist. Sign in for details.',
+  missedFirst: 'An offer you made expired without an answer. The child keeps their place, and your next offer for their age group passes them over.',
+  missedSecond: 'An offer you made expired without an answer for the second time, so the child is off your waitlist.',
+  joined: 'A new family joined your waitlist.',
+} as const
+
+export function notifyDaycareAdmins(db: DB, daycareId: string, event: string, body: string, atIso: string) {
+  for (const u of db.users) {
+    if (u.grants.some((g) => g.role === 'daycare_admin' && g.daycareId === daycareId)) notify(db, u, event, body, atIso)
+  }
+}
+
+export interface RecentExit {
+  childId: string
+  kind: 'accepted' | 'declined' | 'unanswered'
+  at: string
+}
+
+// What the daycare's own offers led to in the last 30 days, for its
+// waitlist page: accepted, declined (the child left), or a second
+// unanswered offer on one place (the child left). Nothing else that takes
+// a child off the list is shown (§5). SQL twin: daycare_recent_exits().
+export function recentExits(db: DB, daycareId: string, nowIso: string, days = 30): RecentExit[] {
+  const since = new Date(nowIso).getTime() - days * DAY_MS
+  const out: RecentExit[] = []
+  for (const o of db.offers) {
+    if (o.daycareId !== daycareId || !o.respondedAt || new Date(o.respondedAt).getTime() <= since) continue
+    if (o.status === 'accepted' || o.status === 'declined') out.push({ childId: o.childId, kind: o.status, at: o.respondedAt })
+  }
+  for (const e of db.entries) {
+    if (e.daycareId !== daycareId || e.status !== 'released') continue
+    const expired = db.offers.filter((o) => o.waitlistEntryId === e.id && o.status === 'expired')
+    if (expired.length < 2) continue
+    const last = expired.map((o) => o.expiresAt).sort().at(-1)!
+    if (new Date(last).getTime() > since) out.push({ childId: e.childId, kind: 'unanswered', at: last })
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at))
+}
+
 // ---------------------------------------------------------------- offers
 
 export function makeOffer(db: DB, entryId: string, actor: string, nowIso: string): Offer {
@@ -375,6 +421,8 @@ export function acceptOffer(
   if (!application) throw new Error('missing application')
 
   offer.status = 'accepted'
+  offer.respondedAt = nowIso
+  notifyDaycareAdmins(db, offer.daycareId, 'daycare_offer_accepted', DAYCARE_NOTICE.accepted, nowIso)
 
   // Seamless transition (§4.2.4): end any current enrolment at a lower-ranked daycare.
   const prev = activeEnrolment(db, accepted.childId)
@@ -458,6 +506,8 @@ export function declineOffer(db: DB, offerId: string, actor: string, nowIso: str
   const offer = db.offers.find((o) => o.id === offerId)
   if (!offer || offer.status !== 'open') throw new Error('offer not open')
   offer.status = 'declined'
+  offer.respondedAt = nowIso
+  notifyDaycareAdmins(db, offer.daycareId, 'daycare_offer_declined', DAYCARE_NOTICE.declined, nowIso)
   const entry = db.entries.find((e) => e.id === offer.waitlistEntryId)
   if (entry) {
     releaseEntry(db, entry)
@@ -485,10 +535,12 @@ export function expireOffers(db: DB, nowIso: string): number {
       closeIfNoListsLeft(db, entry.applicationId)
       audit(db, 'system', 'offer.expired', `Offer ${o.id} expired unanswered, the second on entry ${entry.id}; entry released`, nowIso)
       notifyParentOfChild(db, o.childId, 'offer_expired', MISSED_SECOND_NOTICE, nowIso)
+      notifyDaycareAdmins(db, o.daycareId, 'daycare_offer_expired', DAYCARE_NOTICE.missedSecond, nowIso)
     } else {
       entry.skipNextOffer = true
       audit(db, 'system', 'offer.expired', `Offer ${o.id} expired unanswered; entry ${entry.id} passed over for the next offer`, nowIso)
       notifyParentOfChild(db, o.childId, 'offer_expired', MISSED_FIRST_NOTICE, nowIso)
+      notifyDaycareAdmins(db, o.daycareId, 'daycare_offer_expired', DAYCARE_NOTICE.missedFirst, nowIso)
     }
   }
   return n
@@ -551,6 +603,7 @@ export function rerankApplication(db: DB, applicationId: string, daycareIds: str
     if (e) e.rank = i + 1
     else {
       db.entries.push({ id: newId('we'), applicationId, childId: application.childId, daycareId, rank: i + 1, dateAdded: nowIso, status: 'active', notes: [] })
+      notifyDaycareAdmins(db, daycareId, 'daycare_new_application', DAYCARE_NOTICE.joined, nowIso)
       added += 1
     }
   })
@@ -597,9 +650,10 @@ export function reapply(db: DB, childId: string, input: ReapplyInput, actor: str
   child.formSchemaVersion = db.formSchema.version
   const applicationId = newId('app')
   db.applications.push({ id: applicationId, childId, submittedAt: nowIso, status: 'pending', rankedDaycareIds: [...ranked] })
-  ranked.forEach((daycareId, i) =>
+  ranked.forEach((daycareId, i) => {
     db.entries.push({ id: newId('we'), applicationId, childId, daycareId, rank: i + 1, dateAdded: nowIso, status: 'active', notes: [] })
-  )
+    notifyDaycareAdmins(db, daycareId, 'daycare_new_application', DAYCARE_NOTICE.joined, nowIso)
+  })
   audit(db, actor, 'application.submitted', `Child ${childId}: applied again to ${ranked.length} daycare(s)`, nowIso)
   notifyParentOfChild(db, childId, 'application', `Application received — you are on ${ranked.length} waitlist(s). No fee applies.`, nowIso)
   return applicationId

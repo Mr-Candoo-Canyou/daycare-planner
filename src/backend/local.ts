@@ -42,6 +42,9 @@ import {
   orderedWaitlist,
   positionOf,
   reapply as reapplyFor,
+  recentExits,
+  notifyDaycareAdmins,
+  DAYCARE_NOTICE,
   rerankApplication,
   suppressSmall,
   tierIndexFor,
@@ -338,6 +341,8 @@ export function createLocalBackend(): Backend {
             status: 'active',
             notes: [],
           })
+          // SQL: the new-place trigger in 00016.
+          notifyDaycareAdmins(db, daycareId, 'daycare_new_application', DAYCARE_NOTICE.joined, now)
         })
         audit(db, u.id, 'application.submitted', `Child ${child.id}: applied to ${input.rankedDaycareIds.length} daycare(s)`, now)
         notify(
@@ -461,6 +466,7 @@ export function createLocalBackend(): Backend {
       })
       return {
         rows,
+        recentExits: recentExits(db, daycareId, now).map((x) => ({ childName: childById(db, x.childId).name, kind: x.kind, at: x.at })),
         openSpots: AGE_GROUPS.reduce((n, g) => n + counts[g].openSpots, 0),
         openOffers: db.offers.filter((o) => o.daycareId === daycareId && o.status === 'open').length,
         groups: counts,

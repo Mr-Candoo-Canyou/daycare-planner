@@ -893,5 +893,57 @@ await test('a daycare that marked the child ineligible can’t be added back', a
   await expectError(as(PAUL, `select public.rerank_application('${app2}', array['${UKIUQ}', '${SIKU}']::uuid[])`), 'ineligible')
 })
 
+// --- daycares hear about their own offers and new families (00016; PR-#7) ---
+const inboxOf = async (uid, event) =>
+  (await as(uid, `select body from notifications where event = '${event}' order by created_at desc, id`)).rows.map((r) => r.body)
+
+await test('a new family on the list notifies the daycare’s admins, not its staff', async () => {
+  const before = (await inboxOf(U.rhoda, 'daycare_new_application')).length
+  await as(U.marc, `select public.submit_application('Yan Tremblay', '2025-01-01', '2026-09-01', '{}', '{}', array['${AAKULUK}']::uuid[])`)
+  const after = await inboxOf(U.rhoda, 'daycare_new_application')
+  assert(after.length === before + 1 && after[0] === 'A new family joined your waitlist.', `rhoda: ${after.length} vs ${before}`)
+  const josh = await as(U.josh, `select count(*)::int n from notifications where event like 'daycare_%'`)
+  assert(josh.rows[0].n === 0, 'staff get none')
+})
+
+await test('decline and acceptance: admins told, the time kept, and the waitlist line names the child', async () => {
+  const zoe = await paulApplies('Zoe Akavak', [SIKU])
+  const abe = await paulApplies('Abe Akavak', [SIKU])
+  const o1 = await offer(zoe.entry[SIKU])
+  await as(PAUL, `select public.decline_offer('${o1}')`)
+  assert((await inboxOf(U.will, 'daycare_offer_declined'))[0].startsWith('A family declined your offer'), 'declined notice')
+  const o2 = await offer(abe.entry[SIKU])
+  await as(PAUL, `select public.accept_offer('${o2}')`)
+  assert((await inboxOf(U.will, 'daycare_offer_accepted'))[0].startsWith('A family accepted your offer'), 'accepted notice')
+  const times = (await as(PAUL, `select status, responded_at from offers where id in ('${o1}', '${o2}')`)).rows
+  assert(times.every((r) => r.responded_at !== null), 'responded_at set')
+  const exits = (await as(U.will, `select child_name, kind from public.daycare_recent_exits('${SIKU}')`)).rows.map((r) => `${r.child_name}:${r.kind}`)
+  for (const x of ['Zoe Akavak:declined', 'Abe Akavak:accepted', 'Cal Akavak:unanswered', 'Bea Akavak:declined']) assert(exits.includes(x), `missing ${x} in ${exits}`)
+})
+
+await test('only a decline, an acceptance or a second miss is a line: other exits stay silent', async () => {
+  const siku = (await as(U.will, `select child_name, kind from public.daycare_recent_exits('${SIKU}')`)).rows
+  const ukiuq = (await as(U.will, `select child_name, kind from public.daycare_recent_exits('${UKIUQ}')`)).rows
+  // Xan left Ukiuq by withdrawing; Ivy and Jon were marked ineligible at Siku; Aki's one miss at Ukiuq kept his place.
+  assert(!ukiuq.some((r) => /Xan|Aki/.test(r.child_name)), `ukiuq: ${JSON.stringify(ukiuq)}`)
+  assert(!siku.some((r) => /Ivy|Jon/.test(r.child_name)), `siku: ${JSON.stringify(siku)}`)
+  const first = await inboxOf(U.will, 'daycare_offer_expired')
+  assert(first.some((b) => b.includes('keeps their place')) && first.some((b) => b.includes('second time')), 'first and second miss notices')
+})
+
+await test('the waitlist line and the helper are the daycare’s alone; no names in admin notices', async () => {
+  await expectError(as(PAUL, `select * from public.daycare_recent_exits('${SIKU}')`), 'not your daycare')
+  await expectError(as(U.rhoda, `select * from public.daycare_recent_exits('${SIKU}')`), 'not your daycare')
+  await expectError(as(U.rhoda, `select app.notify_daycare_admins('${AAKULUK}', 'x', 'y')`), 'permission denied')
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select * from public.daycare_recent_exits('${SIKU}')`), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+  const leaky = await as(U.will, `select count(*)::int n from notifications where event like 'daycare_%' and body ~* 'akavak|tremblay|siku|ukiuq|umiaq'`)
+  assert(leaky.rows[0].n === 0, 'no names in admin notification bodies')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

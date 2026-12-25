@@ -23,6 +23,15 @@ function about(event: string, t: TFunction): { title: string; to?: string; actio
       return { title: t('notifications.applicationTitle', 'Application received'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
     case 'broadcast':
       return { title: t('notifications.broadcastTitle', 'Message about starting a daycare') }
+    // For daycare admins (persona review #7).
+    case 'daycare_offer_accepted':
+      return { title: t('notifications.dcAcceptedTitle', 'Offer accepted'), to: '/waitlist', action: t('notifications.waitlistAction', 'Open your waitlist') }
+    case 'daycare_offer_declined':
+      return { title: t('notifications.dcDeclinedTitle', 'Offer declined'), to: '/waitlist', action: t('notifications.waitlistAction', 'Open your waitlist') }
+    case 'daycare_offer_expired':
+      return { title: t('notifications.dcExpiredTitle', 'Offer not answered'), to: '/waitlist', action: t('notifications.waitlistAction', 'Open your waitlist') }
+    case 'daycare_new_application':
+      return { title: t('notifications.dcNewTitle', 'New on your waitlist'), to: '/waitlist', action: t('notifications.waitlistAction', 'Open your waitlist') }
     default:
       return { title: t('notifications.otherTitle', 'Notification') }
   }
@@ -71,7 +80,7 @@ function NotificationCard({ n }: { n: NotificationRecord }) {
 
 export function NotificationsPage() {
   const { t } = useTranslation()
-  const { session } = useSession()
+  const { session, grant } = useSession()
   const q = useQuery(() => backend.listMyNotifications(), [session?.userId])
   const toast = useToast()
   if (!session) return null
@@ -109,12 +118,14 @@ export function NotificationsPage() {
       </div>
       {content}
       {/* SPEC §4.2.3: SMS first, then push, then email; every channel for offers and expiring windows. */}
-      <Note className="mt-3">
-        {t(
-          'notifications.channelPlain',
-          'Offers and deadline reminders are also sent by text message (if your mobile number is on file), app notification and email.'
-        )}
-      </Note>
+      {grant?.role === 'parent' && (
+        <Note className="mt-3">
+          {t(
+            'notifications.channelPlain',
+            'Offers and deadline reminders are also sent by text message (if your mobile number is on file), app notification and email.'
+          )}
+        </Note>
+      )}
     </div>
   )
 }

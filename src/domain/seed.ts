@@ -298,6 +298,19 @@ export function buildSeed(now = Date.now()): DB {
       formSchemaVersion: 1,
     },
     {
+      // Declined Aakuluk's offer 4 days ago (below): the daycare's "Your
+      // offers lately" line and Rhoda's notification (persona review #7).
+      // An offline family, so no demo account changes.
+      id: 'c_tomasi',
+      parentUserId: 'offline_record',
+      name: 'Tomasi Arreak',
+      dob: monthsAgoDate(22, now),
+      desiredStartDate: monthsAgoDate(-1, now),
+      criteria: {},
+      formData: {},
+      formSchemaVersion: 1,
+    },
+    {
       id: 'c_sila',
       parentUserId: 'u_ben',
       name: 'Sila Kilabuk',
@@ -321,6 +334,7 @@ export function buildSeed(now = Date.now()): DB {
       { id: 'app_nuka', childId: 'c_nuka', submittedAt: daysAgo(30, now), status: 'pending', rankedDaycareIds: ['dc_tundra', 'dc_sikusiilaq', 'dc_nanuq'] },
       { id: 'app_elisapee', childId: 'c_elisapee', submittedAt: daysAgo(150, now), status: 'pending', rankedDaycareIds: ['dc_aakuluk'] },
       { id: 'app_sila', childId: 'c_sila', submittedAt: daysAgo(20, now), status: 'pending', rankedDaycareIds: ['dc_tundra'] },
+      { id: 'app_tomasi', childId: 'c_tomasi', submittedAt: daysAgo(70, now), status: 'withdrawn', rankedDaycareIds: ['dc_aakuluk'] },
     ],
     entries: [
       { id: 'we_maata_aa', applicationId: 'app_maata', childId: 'c_maata', daycareId: 'dc_aakuluk', rank: 1, dateAdded: daysAgo(90, now), status: 'active', notes: [] },
@@ -341,8 +355,19 @@ export function buildSeed(now = Date.now()): DB {
       // next offer passes over her; she keeps her place (Will, 2026-12-17).
       { id: 'we_elisapee_aa', applicationId: 'app_elisapee', childId: 'c_elisapee', daycareId: 'dc_aakuluk', rank: 1, dateAdded: daysAgo(150, now), status: 'active', notes: [], skipNextOffer: true },
       { id: 'we_sila_tb', applicationId: 'app_sila', childId: 'c_sila', daycareId: 'dc_tundra', rank: 1, dateAdded: daysAgo(20, now), status: 'active', notes: [] },
+      { id: 'we_tomasi_aa', applicationId: 'app_tomasi', childId: 'c_tomasi', daycareId: 'dc_aakuluk', rank: 1, dateAdded: daysAgo(70, now), status: 'released', notes: [] },
     ],
     offers: [
+      {
+        id: 'off_tomasi_aa',
+        waitlistEntryId: 'we_tomasi_aa',
+        childId: 'c_tomasi',
+        daycareId: 'dc_aakuluk',
+        createdAt: daysAgo(6, now),
+        expiresAt: daysAgo(-1, now),
+        status: 'declined',
+        respondedAt: daysAgo(4, now),
+      },
       // Open offer from Maata's 2nd choice — exercises the holding-fee
       // decision on accept (§4.2.4).
       {
@@ -387,6 +412,19 @@ export function buildSeed(now = Date.now()): DB {
     settings: { offerWindowDays: 7, holdingFeeAnnual: 150, graceDays: 7 },
     notifications: [
       {
+        id: 'ntf_seed_declined',
+        userId: 'u_admin_aakuluk',
+        event: 'daycare_offer_declined',
+        body: 'A family declined your offer, so their child is off your waitlist. Sign in for details.',
+        channels: [
+          { channel: 'sms', delivered: false },
+          { channel: 'push', delivered: true },
+          { channel: 'email', delivered: true },
+        ],
+        at: daysAgo(4, now),
+        read: false,
+      },
+      {
         id: 'ntf_seed_offer',
         userId: 'u_leah',
         event: 'offer',
@@ -417,6 +455,7 @@ export function buildSeed(now = Date.now()): DB {
     audit: [
       { id: 'aud_seed_1', actor: 'u_admin_sikusiilaq', action: 'offer.created', detail: 'Offer created for child c_maata at Sikusiilaq Childcare Centre', at: daysAgo(2, now) },
       { id: 'aud_seed_3', actor: 'system', action: 'offer.expired', detail: 'Offer off_elisapee_aa expired unanswered; entry we_elisapee_aa passed over for the next offer', at: daysAgo(3, now) },
+      { id: 'aud_seed_5', actor: 'offline_record', action: 'offer.declined', detail: 'Child c_tomasi declined offer at Aakuluk Daycare; left that waitlist', at: daysAgo(4, now) },
       { id: 'aud_seed_4', actor: 'u_admin_nanuq', action: 'entry.ineligible', detail: 'Entry we_nuka_nq marked ineligible: Lives outside our catchment area', at: daysAgo(6, now) },
       { id: 'aud_seed_2', actor: 'u_admin_aakuluk', action: 'offer.created', detail: 'Offer created for child c_elisapee at Aakuluk Daycare', at: daysAgo(10, now) },
       { id: 'aud_seed_0', actor: 'system', action: 'platform.seeded', detail: 'Demo data initialised', at: daysAgo(2, now) },
