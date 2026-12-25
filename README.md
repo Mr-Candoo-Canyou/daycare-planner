@@ -42,7 +42,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            40 tests: migrations + RLS + cascade + availability + declined/unanswered offers + tier boundaries against real Postgres;
+  tests/            43 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries against real Postgres;
                     availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)
@@ -54,7 +54,8 @@ rules the frontend engine implements live in SECURITY DEFINER functions
 (`00002_functions.sql`), role scoping from SPEC §3 is enforced by RLS
 (`00003_rls.sql`), and `npm run test:db` proves both against an in-process
 PostgreSQL 18 — parents can't read each other's children, daycares never
-see rankings, funders never see child rows, the audit log is append-only.
+see rankings, parents never see a daycare's flags or ineligible reasons,
+funders never see child rows, the audit log is append-only.
 
 Every page consumes the `Backend` interface in `src/backend/`; the implementation is selected at build time:
 

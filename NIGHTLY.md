@@ -88,7 +88,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Tier names wrap into three-line pills in the table on phones (14 px badges since 2026-12-14). The card layout fixes this.
   - Give the remaining row actions the Safe-actions treatment: Flag/Unflag, ↑/↓, Note save and Mark ineligible have no busy state, no error handling and no toast.
   - Keep the "Next eligible" card and its one-line pass-over hint (2026-12-20) on the card layout. Rows carry `nextEligible` and `passedOver`; don't recompute who's next on the page.
-- [ ] **Keep daycare-internal columns away from parents** (found 2026-12-22). Put first because it's a privacy leak in the Supabase build; move it down if you disagree.
+- [x] **Keep daycare-internal columns away from parents** (found 2026-12-22). Done 2026-12-24 with a column grant (`00010`; see the log).
   - `entries_select_parent` lets a parent read their own `waitlist_entries` rows, and `grant select on all tables` in `00003_rls.sql` covers every column. So a parent can read `flagged` and the daycare's `ineligible_reason`, which SPEC §4.3 calls internal. Checked against PGlite: the parent's API query returned the flag and the reason text.
   - Fix with column grants (revoke table `select` on `waitlist_entries` from `authenticated`, grant only the columns parents need) or a parent-facing view. Check every `from('waitlist_entries')` in `src/backend/supabase.ts` still works (today there's one, selecting `id, skip_next_offer`). Add a DB test that a parent can't read either column. `npm run test:db` must pass.
 - [ ] **Ineligible places, parent side** (SPEC §4.3, found 2026-12-22). SPEC says the parent sees the place as *inactive at this daycare*. Today it just disappears from My family with no word. And if it was the child's last list, the application stays `pending` with no active list (checked in PGlite), unlike a decline, which calls `app.close_if_no_lists_left()`. Do both in both backends. Whether the family also gets a notification is under *Questions for Will*.
@@ -112,6 +112,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Missed-offer notes (2026-12-20) sit above the positions table, one per daycare. Fold them into the per-child sentence if that reads better.
 - [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (11 places; the daycare waitlist was done 2026-12-22). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
 - [ ] **Applicant view for daycares** (UX-8). A row detail showing date of birth, desired start date and the application's form answers, limited to what SPEC §4.3 allows for the daycare's own applicants. If any Supabase query or RLS changes, `npm run test:db` must pass.
+  - Same shape as the 2026-12-24 fix, other side (from reading `00002`/`00003`, not tested): `children_select` lets staff read whole `children` rows (every priority criterion, `form_data`, `parent_user_id`) for any child who was ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Once this view settles which fields a daycare needs, narrow the grant the way `00010` does. How long access should last after a family leaves is the retention question under *Questions for Will*.
 - [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and SQL. Use the shared per-group helpers from 2026-12-12: `openSpotsByGroup()` / `groupCounts()` and `app.group_counts()` (internal; call it only from role-checked functions). Run `npm run test:parity`.
 - [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`. The apply page already promises "You can edit rankings".
 - [ ] Persona review #7: notifications for daycare admins (accepted, declined, expired, new application).
@@ -144,6 +145,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Check the phone flows on real iOS Safari and Android. The audit used headless Chromium only.
 - Route-level code splitting. One 115 KB chunk serves every role today; only worth doing if the §7.8 budget gets tight.
 - Replacing simulated pieces with real ones: server-side offer-expiry schedule, SMS/push/email delivery, holding-fee payments.
+- On the first live Supabase instance (staging), check that Realtime still delivers `waitlist_entries` changes to parents under the `00010` column grant, and that the payloads leave out `flagged`, `ineligible_reason` and `manual_order`. PGlite has no Realtime, so this is untested.
 - v2 operations modules (SPEC §7.7): enrolled-child management, attendance, staff scheduling, subsidy tracking.
 
 ## Questions for Will
@@ -153,6 +155,24 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-24, Keep daycare-internal columns away from parents.**
+  - **The fix:** new migration `00010_entry_columns_for_parents.sql`. Client roles lose table-wide `select` on `waitlist_entries`; signed-in users get back only `id, application_id, child_id, daycare_id, rank, date_added, status, skip_next_offer`. A parent can no longer select, filter on or sort by `flagged`, `ineligible_reason` or `manual_order`. RLS still picks which rows. Daycare roles still have no select policy on the table, anon gets no column at all, and the definer functions read the table as its owner, so nothing else changes.
+  - **My calls, easy to revisit:**
+    - A column grant, not a parent-facing view. Supabase Realtime (the adapter's live-position refresh) works on tables, not views, and it leaves out of change payloads the columns the subscriber can't select. It also means a column added later is hidden from clients until a migration grants it.
+    - `manual_order` is hidden too. It's the admin's within-tier ordering (§4.3); the parent gets the resulting position from `application_positions()`, so nothing a parent sees uses it.
+    - `status` stays readable, so a parent's own data still says `ineligible`. That's the only way a place becomes inactive, so masking the word wouldn't hide anything. How it's shown to families is the next item, *Ineligible places, parent side*.
+  - **The adapter:** its one `from('waitlist_entries')` (`id, skip_next_offer` where `status = 'active'`) is covered. A new DB test reads `src/backend/supabase.ts`, finds every `from('waitlist_entries').select(…)` and runs it as a parent. So a later `select('*')` or a new column fails `test:db` instead of production.
+  - **Daycare copy, now true in both builds:** the ineligible reason's hint says "The family won’t see it.", and the sheet's Flag action says "Only staff at your daycare see flags." (The 2026-12-22 session had held back from saying either.)
+  - **Docs:** a new invariant in `docs/BACKEND.md`; README test count and guarantees.
+  - **Checks:** `npm ci`, 40 unit tests, build, i18n extract (389 strings). `test:db`: 43 tests (3 new, 2 changed), all pass.
+    - New: parents can't read, filter or sort by the three columns, and still read the rest (with the reason still in the audit log); `authenticated` can select exactly the 8 columns and `anon` none, checked with `has_column_privilege`; the adapter check.
+    - Changed: the flag test now reads the flag as staff through `daycare_waitlist()`. The anon test now expects "permission denied" on `waitlist_entries` instead of zero rows.
+    - Without `00010`, 3 tests fail. With `flagged` added to the adapter's select, the adapter test fails.
+    - `test:parity`: 0 mismatches, though availability logic didn't change.
+    - Walk at 390 px and 1280 px: every step passes, no console errors. Phone tap targets under 44 px unchanged at 36 % (229 of 631). Looked at the row sheet and the ineligible dialog at both widths: the new hints wrap cleanly.
+  - **Not tested:** Realtime, since PGlite doesn't have it (added to *Later*).
+  - **Found:** daycare staff can read whole `children` rows, including after a family leaves. Noted on *Applicant view for daycares*.
+  - Next: **Ineligible places, parent side**, then **Offer response**.
 - **2026-12-22, Daycare waitlist on a phone** (UX-1, part of UX-8).
   - **Cards below 1024 px.** One card per child, grouped under tier headings with a count. Each card shows the position, name, age group, date added, status badges and notes, plus one 44 px "⋯" button that opens an action sheet:
     - **Move up / Move down**, with who they'd pass ("Above Joanasie Qanatsiaq"), or why not.

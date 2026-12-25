@@ -68,6 +68,12 @@ enforced per-grant by RLS regardless of the selected context.
 
 - Daycare roles never read `waitlist_entries` directly; `daycare_waitlist()`
   is their only surface, and it omits the parent's rank (SPEC §5).
+- Parents read their own `waitlist_entries` rows, but only the columns
+  granted in `00010` (id, application, child, daycare, rank, date added,
+  status, pass-over flag). The daycare's `flagged`, `ineligible_reason` and
+  `manual_order` stay internal (§4.3). A new column is unreadable by clients
+  until a migration grants it; `test:db` checks the exact list and runs every
+  `from('waitlist_entries')` select in `src/backend/supabase.ts` as a parent.
 - Releases are indistinguishable: acceptance elsewhere, withdrawal, and
   holding-fee lapse all just advance the list (§4.2.3/§8).
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);

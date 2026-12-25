@@ -664,7 +664,11 @@ function RowSheet({
         )}
         <div className="py-1">
           <SheetAction onClick={onNote}>{t('waitlist.addNote', 'Add a note')}</SheetAction>
-          <SheetAction busy={busy === `${row.entryId}:flag`} onClick={flag}>
+          <SheetAction
+            busy={busy === `${row.entryId}:flag`}
+            hint={t('waitlist.flagHint', 'Only staff at your daycare see flags.')}
+            onClick={flag}
+          >
             {row.flagged ? t('waitlist.removeFlag', 'Remove flag') : t('waitlist.flag', 'Flag')}
           </SheetAction>
         </div>
@@ -807,7 +811,7 @@ function IneligibleDialog({ row, onClose }: { row: WaitlistRow; onClose: () => v
       <form onSubmit={confirm} noValidate className="mt-4">
         <Field
           label={t('waitlist.ineligibleReason', 'Reason')}
-          hint={t('waitlist.ineligibleReasonHint', 'Recorded in the audit log, with your name.')}
+          hint={t('waitlist.ineligibleReasonHint', 'Recorded in the audit log, with your name. The family won’t see it.')}
           error={error ?? undefined}
           required
         >

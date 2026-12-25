@@ -311,9 +311,68 @@ await test('staff can write and read entry notes (RLS via definer helper)', asyn
 await test('set_entry_flag works for staff, rejected for parents', async () => {
   const entry = await as(U.marc, `select id from waitlist_entries where status='active' limit 1`)
   await as(U.josh, `select public.set_entry_flag('${entry.rows[0].id}', true)`)
-  const flagged = await as(U.marc, `select flagged from waitlist_entries where id='${entry.rows[0].id}'`)
+  // Staff read the flag through their waitlist; parents can't read it (00010).
+  const flagged = await as(U.josh, `select flagged from public.daycare_waitlist('${AAKULUK}') where entry_id='${entry.rows[0].id}'`)
   assert(flagged.rows[0].flagged === true, 'flag set')
   await expectError(as(U.marc, `select public.set_entry_flag('${entry.rows[0].id}', false)`), 'not your daycare')
+})
+
+// --- daycare-internal columns stay with the daycare (00010) ----------------
+// Parents read their own places from the table; these are the only columns
+// they get. Everything else on the row is the daycare's.
+const PARENT_ENTRY_COLUMNS = ['application_id', 'child_id', 'date_added', 'daycare_id', 'id', 'rank', 'skip_next_offer', 'status']
+
+await test('parents can’t read the daycare’s flag, ineligible reason or manual order', async () => {
+  const r = await as(U.marc, `select public.submit_application(
+    'Tia Tremblay', '2024-06-01', '2026-09-01', '{}', '{}', array['${AAKULUK}']::uuid[]) as id`)
+  const entry = (await as(U.marc, `select id from waitlist_entries where application_id='${r.rows[0].id}'`)).rows[0].id
+  await as(U.josh, `select public.set_entry_flag('${entry}', true)`)
+  await as(U.rhoda, `select public.move_entry('${entry}', -1)`) // sets manual_order across the tier
+  await as(U.rhoda, `select public.mark_ineligible('${entry}', 'Lives outside our catchment')`)
+  const row = (await pg.query(`select flagged, ineligible_reason, manual_order from public.waitlist_entries where id='${entry}'`)).rows[0]
+  assert(row.flagged && row.ineligible_reason && row.manual_order !== null, 'fixture: all three are set')
+
+  for (const col of ['flagged', 'ineligible_reason', 'manual_order', '*']) {
+    await expectError(as(U.marc, `select ${col} from waitlist_entries where id='${entry}'`), 'permission denied')
+  }
+  // Nor can a filter on them be used to work the value out.
+  await expectError(as(U.marc, `select id from waitlist_entries where flagged`), 'permission denied')
+  await expectError(as(U.marc, `select id from waitlist_entries where ineligible_reason like 'L%'`), 'permission denied')
+  await expectError(as(U.marc, `select id from waitlist_entries order by manual_order`), 'permission denied')
+
+  // What the parent needs about the place still reads.
+  const mine = await as(U.marc, `select ${PARENT_ENTRY_COLUMNS.join(', ')} from waitlist_entries where id='${entry}'`)
+  assert(mine.rows.length === 1 && mine.rows[0].status === 'ineligible' && mine.rows[0].rank === 1, 'parent reads their own place')
+  // The reason is still on record for IT, as SPEC §4.3 requires.
+  const audit = await as(U.will, `select count(*)::int n from audit_log where action='entry.ineligible' and detail like '%outside our catchment%'`)
+  assert(audit.rows[0].n === 1, 'reason in the audit log')
+})
+
+await test('client roles can select exactly the parent columns of waitlist_entries', async () => {
+  const r = await pg.query(`
+    select a.attname as col,
+      has_column_privilege('authenticated', 'public.waitlist_entries', a.attname, 'SELECT') as authed,
+      has_column_privilege('anon', 'public.waitlist_entries', a.attname, 'SELECT') as anon
+    from pg_attribute a
+    where a.attrelid = 'public.waitlist_entries'::regclass and a.attnum > 0 and not a.attisdropped`)
+  const authed = r.rows.filter((x) => x.authed).map((x) => x.col).sort()
+  assert(JSON.stringify(authed) === JSON.stringify(PARENT_ENTRY_COLUMNS), `authenticated can select: ${authed}`)
+  const anon = r.rows.filter((x) => x.anon).map((x) => x.col)
+  assert(anon.length === 0, `anon can select: ${anon}`)
+})
+
+await test('every waitlist_entries query in the Supabase adapter still runs for a parent', async () => {
+  // Reads the adapter's source, so a new column in its select (or a
+  // select('*')) fails here instead of in production.
+  const src = readFileSync(join(here, '..', '..', 'src', 'backend', 'supabase.ts'), 'utf8')
+  const queries = [...src.matchAll(/from\('waitlist_entries'\)\s*\.select\('([^']*)'\)((?:\s*\.\w+\('[^']*'[^)]*\))*)/g)]
+  assert(queries.length >= 1, 'found no waitlist_entries query in src/backend/supabase.ts')
+  for (const [, cols, chain] of queries) {
+    const filtered = [...chain.matchAll(/\.\w+\('([^']*)'/g)].map((m) => m[1])
+    const where = filtered.length ? `where ${filtered.map((c) => `${c} is not null`).join(' and ')}` : ''
+    const res = await as(U.marc, `select ${cols} from waitlist_entries ${where}`)
+    assert(res.rows.length > 0, `select ${cols} ${where}: no rows for a parent with places`)
+  }
 })
 
 await test('set_daycare_tiers replaces atomically, admin-only', async () => {
@@ -425,9 +484,11 @@ await test('anon reads statuses only, and no child, entry, offer or enrolment ro
     const avail = await pg.query('select * from public.directory_availability()')
     const sizes = await pg.query('select * from public.directory_waitlist_sizes()')
     const rows = {}
-    for (const t of ['children', 'applications', 'waitlist_entries', 'offers', 'enrolments']) {
+    for (const t of ['children', 'applications', 'offers', 'enrolments']) {
       rows[t] = (await pg.query(`select count(*)::int n from ${t}`)).rows[0].n
     }
+    // Since 00010 anon can't select from waitlist_entries at all.
+    await expectError(pg.query('select count(*) from waitlist_entries'), 'permission denied')
     assert(avail.rows.length === 4 && sizes.rows.length === 4, 'one row per daycare')
     const cols = avail.fields.map((f) => f.name).sort().join(',')
     assert(cols === 'daycare_id,infant,preschool,toddler', `statuses only, got columns ${cols}`)
