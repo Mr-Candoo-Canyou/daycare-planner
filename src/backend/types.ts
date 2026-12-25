@@ -155,8 +155,12 @@ export interface WaitlistRow {
   // Didn't answer this daycare's last offer, so its next offer passes them
   // over; they keep their place.
   passedOver: boolean
-  // Who "Offer the spot" goes to (engine nextEligible / SQL
-  // app.next_eligible_entry); at most one row.
+  // The age group this child needs: on their desired start date, or today
+  // once that has passed (§4.2.7). Offers are per age group (persona #5).
+  groupNeeded: AgeGroup
+  // Next for their age group's spot (engine nextEligible(db, daycare,
+  // group) / SQL app.next_eligible_entry(daycare, group)); at most one row
+  // per age group.
   nextEligible: boolean
   notes: string[]
 }
@@ -181,8 +185,12 @@ export interface Applicant {
 
 export interface DaycareWaitlist {
   rows: WaitlistRow[]
+  // Added up over the age groups.
   openSpots: number
   openOffers: number
+  // Per age group: licensed capacity (0 = not offered), open spots
+  // (capacity − enrolled − open offers) and children waiting for one.
+  groups: Record<AgeGroup, { capacity: number; openSpots: number; waiting: number }>
 }
 
 // --------------------------------------------------------------- funder

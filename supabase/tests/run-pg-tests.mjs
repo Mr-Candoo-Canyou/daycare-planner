@@ -750,6 +750,42 @@ await test('application_positions counts open spots in the child’s age group o
   assert((await openFor(max)) === 1, 'infant unchanged')
 })
 
+// --- offers per age group (00014; persona review #5) -------------------------
+// Umiaq (above): 1 infant spot, 3 toddler, no preschool room. On its list:
+// Lia (toddler, holding an offer), Max (infant), Ned (preschool), Ora (toddler).
+const umiaqList = async () =>
+  (await as(U.will, `select child_name, group_needed, next_eligible, passed_over from public.daycare_waitlist('${UMIAQ}')`)).rows
+const umiaqEntry = async (name) =>
+  (await as(U.will, `select entry_id from public.daycare_waitlist('${UMIAQ}') where child_name = '${name}'`)).rows[0].entry_id
+
+await test('the daycare sees open spots and the next child per age group', async () => {
+  const spots = (await as(U.will, `select grp, capacity, open_spots, waiting from public.daycare_group_spots('${UMIAQ}')`)).rows
+  const by = Object.fromEntries(spots.map((r) => [r.grp, r]))
+  assert(by.infant.open_spots === 1 && by.toddler.open_spots === 2 && by.preschool.capacity === 0, JSON.stringify(spots))
+  const list = await umiaqList()
+  const next = list.filter((r) => r.next_eligible).map((r) => `${r.child_name}:${r.group_needed}`).sort()
+  assert(JSON.stringify(next) === JSON.stringify(['Max Akavak:infant', 'Ned Akavak:preschool', 'Ora Akavak:toddler']), `next per group: ${next}`)
+  await expectError(as(PAUL, `select * from public.daycare_group_spots('${UMIAQ}')`), 'not your daycare')
+  await expectError(as(PAUL, `select app.next_eligible_entry('${UMIAQ}', 'infant')`), 'permission denied')
+})
+
+await test('an offer in another age group leaves a passed-over child passed over', async () => {
+  const max = await umiaqEntry('Max Akavak')
+  await lapse(await offer(max)) // Max misses an infant offer
+  assert((await umiaqList()).find((r) => r.child_name === 'Max Akavak').passed_over, 'Max passed over')
+  await offer(await umiaqEntry('Ora Akavak')) // a toddler offer
+  let list = await umiaqList()
+  const maxRow = list.find((r) => r.child_name === 'Max Akavak')
+  assert(maxRow.passed_over && maxRow.next_eligible, `still passed over, and offered again as the only infant: ${JSON.stringify(maxRow)}`)
+  // Another infant applies: the infant refill goes to her, and that ends Max's pass-over.
+  const pia = await umiaqApplies('Pia Akavak', `(app.today() - interval '4 months')::date`)
+  list = await umiaqList()
+  assert(list.find((r) => r.next_eligible && r.group_needed === 'infant').child_name === 'Pia Akavak', 'Pia is next for the infant room')
+  const piaEntry = (await as(PAUL, `select id from waitlist_entries where application_id = '${pia}'`)).rows[0].id
+  await offer(piaEntry)
+  assert(!(await umiaqList()).find((r) => r.child_name === 'Max Akavak').passed_over, 'the infant refill ends it')
+})
+
 // --- the applicant view for daycares (00013; SPEC §4.3, UX-8) ---------------
 await test('daycare staff and admins see an applicant on their list, and only what §4.3 allows', async () => {
   const r = await as(U.marc, `select public.submit_application(

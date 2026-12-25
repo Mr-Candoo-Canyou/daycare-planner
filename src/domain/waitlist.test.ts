@@ -228,6 +228,28 @@ describe('declined and unanswered offers (Will, 2026-12-17)', () => {
     expect(nextEligible(db, 'dc_aakuluk')!.childId).toBe('c_elisapee')
   })
 
+  it('next eligible per age group: a spot in one room goes to the next child for that room', () => {
+    // Aakuluk, Inuit tier first: Elisapee (infant, passed over), Maata (infant),
+    // Joanasie (preschool), Aput (toddler); then Sophie (toddler), general tier.
+    expect(nextEligible(db, 'dc_aakuluk', 'infant', nowIso)!.childId).toBe('c_maata')
+    expect(nextEligible(db, 'dc_aakuluk', 'toddler', nowIso)!.childId).toBe('c_aput')
+    expect(nextEligible(db, 'dc_aakuluk', 'preschool', nowIso)!.childId).toBe('c_joanasie')
+  })
+
+  it('an offer in another age group leaves a passed-over child passed over', () => {
+    makeOffer(db, 'we_aput_aa', 'u_admin_aakuluk', nowIso) // a toddler spot
+    expect(entry('we_elisapee_aa').skipNextOffer).toBe(true)
+    expect(nextEligible(db, 'dc_aakuluk', 'infant', nowIso)!.childId).toBe('c_maata')
+    makeOffer(db, 'we_maata_aa', 'u_admin_aakuluk', nowIso) // the infant refill
+    expect(entry('we_elisapee_aa').skipNextOffer).toBe(false)
+  })
+
+  it('with nobody else needing that age group, the passed-over child is offered again', () => {
+    markIneligible(db, 'we_maata_aa', 'test', 'u_admin_aakuluk', nowIso)
+    expect(nextEligible(db, 'dc_aakuluk', 'infant', nowIso)!.childId).toBe('c_elisapee')
+    expect(nextEligible(db, 'dc_aakuluk', 'toddler', nowIso)!.childId).toBe('c_aput')
+  })
+
   it('a passed-over child still counts as waiting for availability', () => {
     const withSkip = groupCounts(db, 'dc_aakuluk', nowIso)
     entry('we_elisapee_aa').skipNextOffer = false

@@ -16,6 +16,7 @@ import type {
   WaitlistRow,
 } from './types'
 import { loadDB, mutate, nowIso, resetDemo } from '../domain/store'
+import { AGE_GROUPS } from '../domain/types'
 import type { DB, Tier, User } from '../domain/types'
 import {
   acceptOffer,
@@ -36,7 +37,7 @@ import {
   newId,
   nextEligible,
   notify,
-  openSpots,
+  groupCounts,
   openSpotsByGroup,
   orderedWaitlist,
   positionOf,
@@ -410,7 +411,9 @@ export function createLocalBackend(): Backend {
       const db = loadDB()
       const daycare = daycareById(db, daycareId)
       const now = new Date().toISOString()
-      const next = nextEligible(db, daycareId)
+      // The next child for each age group's spot (persona review #5).
+      const next = new Set(AGE_GROUPS.map((g) => nextEligible(db, daycareId, g, now)?.id).filter(Boolean))
+      const counts = groupCounts(db, daycareId, now)
       const rows: WaitlistRow[] = orderedWaitlist(db, daycareId).map((e) => {
         const child = childById(db, e.childId)
         const tierIndex = tierIndexFor(daycare, child)
@@ -426,14 +429,16 @@ export function createLocalBackend(): Backend {
           hasOpenOffer: !!offer,
           offerExpiresAt: offer?.expiresAt ?? null,
           passedOver: !!e.skipNextOffer,
-          nextEligible: e.id === next?.id,
+          groupNeeded: ageGroupNeeded(child, now),
+          nextEligible: next.has(e.id),
           notes: e.notes.map((n) => n.text),
         }
       })
       return {
         rows,
-        openSpots: openSpots(db, daycareId),
+        openSpots: AGE_GROUPS.reduce((n, g) => n + counts[g].openSpots, 0),
         openOffers: db.offers.filter((o) => o.daycareId === daycareId && o.status === 'open').length,
+        groups: counts,
       }
     },
     async makeOffer(entryId) {

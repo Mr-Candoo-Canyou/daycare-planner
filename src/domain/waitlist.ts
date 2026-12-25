@@ -220,9 +220,15 @@ export function missedOffers(db: DB, entryId: string): number {
 // If nobody else is eligible, the spot goes to them again rather than stay
 // empty, and that counts as their second offer.
 // SQL twin: app.next_eligible_entry() in 00008_decline_and_expiry.sql.
-export function nextEligible(db: DB, daycareId: string): WaitlistEntry | null {
+//
+// With `group`, only children who need that age group (on their desired
+// start date, §4.2.7) count: a spot in one room goes to the next child for
+// that room (persona review #5). SQL twin: app.next_eligible_entry(), with
+// the age group as a second argument (00014).
+export function nextEligible(db: DB, daycareId: string, group?: AgeGroup, nowIso: string = new Date().toISOString()): WaitlistEntry | null {
   let passedOver: WaitlistEntry | null = null
   for (const e of orderedWaitlist(db, daycareId)) {
+    if (group && ageGroupNeeded(childById(db, e.childId), nowIso) !== group) continue
     const hasOpenOffer = db.offers.some(
       (o) => o.waitlistEntryId === e.id && o.status === 'open'
     )
@@ -291,10 +297,15 @@ export function makeOffer(db: DB, entryId: string, actor: string, nowIso: string
     status: 'open',
   }
   db.offers.unshift(offer)
-  // This is the daycare's next offer, so any child it passed over after an
-  // unanswered offer is back in their usual place (Will, 2026-12-18).
+  // This is the daycare's next offer in this child's age group, the one that
+  // refills a spot a passed-over child of that group missed, so they're back
+  // in their usual place (Will, 2026-12-18). Offers are per age group since
+  // persona review #5; an offer in another room leaves them passed over.
+  const group = ageGroupNeeded(childById(db, entry.childId), nowIso)
   for (const e of db.entries) {
-    if (e.daycareId === entry.daycareId && e.skipNextOffer) e.skipNextOffer = false
+    if (e.daycareId === entry.daycareId && e.skipNextOffer && ageGroupNeeded(childById(db, e.childId), nowIso) === group) {
+      e.skipNextOffer = false
+    }
   }
   const daycare = daycareById(db, entry.daycareId)
   // Audit details reference IDs, never child names — IT admins read this

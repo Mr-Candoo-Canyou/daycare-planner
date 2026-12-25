@@ -84,6 +84,7 @@ async function load(pg: PGlite, db: DB): Promise<void> {
 const seen: Record<GroupStatus, number> = { open: 0, waitlist: 0, not_offered: 0 }
 // How often the next-eligible comparison exercised each case.
 const nextSeen = { compared: 0, nobody: 0, passedOver: 0, offeredAgain: 0 }
+const groupNextSeen = { compared: 0, nobody: 0, offeredAgain: 0 }
 
 async function compare(pg: PGlite, db: DB, label: string): Promise<number> {
   const now = new Date().toISOString()
@@ -117,6 +118,18 @@ async function compare(pg: PGlite, db: DB, label: string): Promise<number> {
     if ((engineNext ? uuid(engineNext.id) : null) !== sqlNext) {
       mismatches += 1
       console.log(`MISMATCH ${label} ${d.name} next eligible: sql ${sqlNext} engine ${engineNext ? uuid(engineNext.id) : null} (${engineNext?.id})`)
+    }
+    // Per age group (00014, persona review #5): who an offer for each room goes to.
+    for (const g of AGE_GROUPS) {
+      const engineG = nextEligible(db, d.id, g, now)
+      const sqlG = (await pg.query<{ id: string | null }>(`select app.next_eligible_entry(${lit(uuid(d.id))}, ${lit(g)}) as id`)).rows[0].id
+      groupNextSeen.compared += 1
+      if (!engineG) groupNextSeen.nobody += 1
+      else if (engineG.skipNextOffer) groupNextSeen.offeredAgain += 1
+      if ((engineG ? uuid(engineG.id) : null) !== sqlG) {
+        mismatches += 1
+        console.log(`MISMATCH ${label} ${d.name} next eligible (${g}): sql ${sqlG} engine ${engineG ? uuid(engineG.id) : null} (${engineG?.id})`)
+      }
     }
   }
   return mismatches
@@ -201,6 +214,7 @@ for (let run = 0; run < RANDOM_RUNS; run++) {
 }
 console.log(`${compared} age-group statuses compared (${JSON.stringify(seen)})`)
 console.log(`${nextSeen.compared} next-eligible picks compared (${JSON.stringify(nextSeen)})`)
+console.log(`${groupNextSeen.compared} per-age-group picks compared (${JSON.stringify(groupNextSeen)})`)
 console.log(`${mismatches} mismatches`)
 const allStatusesCovered = Object.values(seen).every((n) => n > 0)
 if (!allStatusesCovered) console.log('FAIL: the scenarios did not exercise every status')

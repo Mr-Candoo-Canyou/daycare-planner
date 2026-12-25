@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { WaitlistRow } from '../../backend/types'
+import { AGE_GROUPS } from '../../domain/types'
+import type { AgeGroup } from '../../domain/types'
 import {
   Badge,
   Button,
@@ -115,13 +117,27 @@ export function WaitlistPage() {
   const dcId: string = daycareId
   const isAdmin = grant.role === 'daycare_admin'
   const { rows, openSpots, openOffers } = data
-  // Picked by the backend (nextEligible / app.next_eligible_entry): children
-  // who didn't answer this daycare's last offer are passed over once.
-  const next = rows.find((r) => r.nextEligible) ?? null
-  // Named only when they sit above the child the offer goes to.
-  const passedOver = next
-    ? rows.slice(0, rows.indexOf(next)).filter((r) => r.passedOver && !r.hasOpenOffer).map((r) => r.childName)
-    : []
+  // One row per age group the daycare offers (persona review #5). Who each
+  // spot goes to is picked by the backend (nextEligible / SQL
+  // app.next_eligible_entry, per group): children who didn't answer this
+  // daycare's last offer for their group are passed over once.
+  const rooms = AGE_GROUPS.filter((g) => data.groups[g].capacity > 0).map((g) => {
+    const inGroup = rows.filter((r) => r.groupNeeded === g)
+    const next = inGroup.find((r) => r.nextEligible) ?? null
+    return {
+      group: g,
+      inGroup,
+      next,
+      spots: data.groups[g].openSpots,
+      // Named only when they sit above the child the offer goes to.
+      passedOver: next ? inGroup.slice(0, inGroup.indexOf(next)).filter((r) => r.passedOver && !r.hasOpenOffer).map((r) => r.childName) : [],
+    }
+  })
+  const offerLabel: Record<AgeGroup, string> = {
+    infant: t('waitlist.offerInfant', 'Offer an infant spot'),
+    toddler: t('waitlist.offerToddler', 'Offer a toddler spot'),
+    preschool: t('waitlist.offerPreschool', 'Offer a preschool spot'),
+  }
   const windowDays = settingsQ.data?.offerWindowDays
 
   const ageLabel: Record<string, string> = {
@@ -240,46 +256,65 @@ export function WaitlistPage() {
           ))}
         </dl>
         <p className="mt-2 text-sm text-slate-600">
-          {t('waitlist.statSpotsHint', 'Open spots are your capacity minus enrolled children and offers awaiting a reply.')}
+          {t('waitlist.statSpotsHintGroups', 'Open spots are your capacity minus enrolled children and offers awaiting a reply, counted per age group.')}
         </p>
       </Card>
 
       {isAdmin && (
         <Card className="mb-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm">
-              {next ? (
-                <>
-                  {t('waitlist.nextEligible', 'Next eligible child per your priority rules:')}{' '}
-                  <span className="font-semibold">{next.childName}</span> <Badge tone="arctic">{tierName(next)}</Badge>
-                </>
-              ) : (
-                t('waitlist.noneEligible', 'No eligible children without a pending offer.')
-              )}
-            </div>
-            <Button
-              className="w-full sm:w-auto"
-              disabled={!next || openSpots === 0 || offerTo !== null}
-              onClick={() => next && setOfferTo(next)}
-            >
-              {t('waitlist.makeOffer', 'Offer the spot')}
-            </Button>
-          </div>
-          {next && (next.passedOver || passedOver.length > 0) && (
-            <p className="mt-2 text-sm text-slate-600">
-              {next.passedOver
-                ? t('waitlist.offeredAgain', '{{child}} didn’t answer your last offer, but nobody else is waiting for one, so the spot can go to them again.', {
-                    child: next.childName,
-                  })
-                : t('waitlist.passedOver', '{{children}} didn’t answer your last offer, so the next offer passes them over. They keep their place and are back in line after it.', {
-                    children: new Intl.ListFormat(lang, { type: 'conjunction' }).format(passedOver),
-                  })}
-            </p>
-          )}
+          <h3 className="font-semibold text-arctic-800">{t('waitlist.offerCardTitle', 'Offer a spot')}</h3>
+          <p className="mt-1 text-sm text-slate-600">
+            {t('waitlist.offerCardHint', 'Each spot goes to the next child who needs that age group, under your priority rules.')}
+          </p>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {rooms.map((room) => (
+              <li key={room.group} className="py-3 last:pb-0">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 text-sm">
+                    <div className="font-medium text-slate-900">{groupNameWithAges(t, room.group)}</div>
+                    <div className="text-slate-700">
+                      {room.spots === 0
+                        ? t('waitlist.roomNoSpots', 'No open spots')
+                        : room.spots === 1
+                          ? t('waitlist.roomOneSpot', '1 open spot')
+                          : t('waitlist.roomSpots', '{{count}} open spots', { count: room.spots })}
+                      {' · '}
+                      {room.next ? (
+                        <>
+                          {t('waitlist.roomNext', 'next:')} <span className="font-semibold">{room.next.childName}</span>{' '}
+                          <Badge tone="arctic">{tierName(room.next)}</Badge>
+                        </>
+                      ) : room.inGroup.length === 0 ? (
+                        t('waitlist.roomNobody', 'nobody is waiting for this age group')
+                      ) : (
+                        t('waitlist.roomAllOffered', 'everyone waiting for it has an offer')
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    className="w-full sm:w-auto"
+                    disabled={!room.next || room.spots === 0 || offerTo !== null}
+                    onClick={() => room.next && setOfferTo(room.next)}
+                  >
+                    {offerLabel[room.group]}
+                  </Button>
+                </div>
+                {room.next && (room.next.passedOver || room.passedOver.length > 0) && (
+                  <p className="mt-2 text-sm text-slate-600">
+                    {room.next.passedOver
+                      ? t('waitlist.offeredAgain', '{{child}} didn’t answer your last offer, but nobody else is waiting for one, so the spot can go to them again.', {
+                          child: room.next.childName,
+                        })
+                      : t('waitlist.passedOver', '{{children}} didn’t answer your last offer, so the next offer passes them over. They keep their place and are back in line after it.', {
+                          children: new Intl.ListFormat(lang, { type: 'conjunction' }).format(room.passedOver),
+                        })}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
           {openSpots === 0 && (
-            <p className="mt-2 text-sm text-slate-600">
-              {t('waitlist.noSpots', 'No open spots right now — offers unlock when capacity frees up.')}
-            </p>
+            <Note className="mt-3">{t('waitlist.noSpots', 'No open spots right now — offers unlock when capacity frees up.')}</Note>
           )}
         </Card>
       )}
@@ -308,7 +343,7 @@ export function WaitlistPage() {
                         <p className="text-sm text-slate-600">
                           {ageLabel[row.ageGroup]} · {t('waitlist.addedOn', 'added {{date}}', { date: formatDate(row.dateAdded, lang) })}
                         </p>
-                        <RowStatus row={row} />
+                        <RowStatus row={row} offerable={data.groups[row.groupNeeded].capacity > 0} />
                         <RowNotes notes={row.notes} />
                       </div>
                       <Button
@@ -367,7 +402,7 @@ export function WaitlistPage() {
                       <td className="py-2 pr-3 text-slate-800">{tierName(row)}</td>
                       <td className="whitespace-nowrap py-2 pr-3">{formatDate(row.dateAdded, lang)}</td>
                       <td className="py-2 pr-3">
-                        <RowStatus row={row} />
+                        <RowStatus row={row} offerable={data.groups[row.groupNeeded].capacity > 0} />
                       </td>
                       <td className="whitespace-nowrap py-2 text-right">
                         <div className="inline-flex items-center gap-1">
@@ -486,7 +521,7 @@ export function WaitlistPage() {
             {t('waitlist.offerWho', '{{child}} is next under your priority rules: {{tier}}, {{ageGroup}}.', {
               child: offerTo.childName,
               tier: tierName(offerTo),
-              ageGroup: ageLabel[offerTo.ageGroup],
+              ageGroup: ageLabel[offerTo.groupNeeded],
             })}
           </p>
           <p>
@@ -508,11 +543,13 @@ export function WaitlistPage() {
 // ------------------------------------------------------------ row pieces
 
 /** Badges for what's going on with this child, plus the offer's deadline. */
-function RowStatus({ row }: { row: WaitlistRow }) {
+// `offerable`: the daycare has capacity in the age group this child needs,
+// so "next" for that group means an offer could go to them.
+function RowStatus({ row, offerable }: { row: WaitlistRow; offerable: boolean }) {
   const { t } = useTranslation()
   const badges = []
   if (row.hasOpenOffer) badges.push(<Badge key="offer" tone="green">{t('waitlist.offerPending', 'Offer out')}</Badge>)
-  else if (row.nextEligible) badges.push(<Badge key="next" tone="arctic">{t('waitlist.nextOffer', 'Next offer')}</Badge>)
+  else if (row.nextEligible && offerable) badges.push(<Badge key="next" tone="arctic">{t('waitlist.nextOffer', 'Next offer')}</Badge>)
   else if (row.passedOver) badges.push(<Badge key="passed">{t('waitlist.passedOverBadge', 'Passed over once')}</Badge>)
   if (row.flagged) badges.push(<Badge key="flag" tone="amber">{t('waitlist.flagged', 'Flagged')}</Badge>)
   if (badges.length === 0) return null

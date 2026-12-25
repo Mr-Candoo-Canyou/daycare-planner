@@ -31,7 +31,8 @@ integration-tested against a live instance — do that on the staging deploy
 | `makeOffer` | `public.make_offer(entry_id)` | daycare admin of the entry's daycare |
 | `acceptOffer` | `public.accept_offer(offer_id, retained[])` | parent of the child |
 | `declineOffer` (releases that place) | `public.decline_offer(offer_id)` | parent of the child |
-| `nextEligible` | `daycare_waitlist().next_eligible` via `app.next_eligible_entry()` (internal) | staff/admin of that daycare |
+| `nextEligible` (per age group since 00014) | `daycare_waitlist().next_eligible` / `.group_needed` via `app.next_eligible_entry(daycare, group)` (internal) | staff/admin of that daycare |
+| `groupCounts` for the daycare's own rooms | `public.daycare_group_spots(daycare)` (00014) | staff/admin of that daycare |
 | `withdraw` | `public.withdraw_application(application_id, daycares[]?)` | parent |
 | `lapseHoldingFee` | `public.lapse_holding_fee(fee_id)` | parent (or system) |
 | applicant view (`getApplicant`: date of birth, start date, age groups, declared criteria, form answers, date added) | `public.daycare_applicant(entry_id)` (00013) | staff/admin of that daycare, **active place only**; no rank, other daycares or parent identity |

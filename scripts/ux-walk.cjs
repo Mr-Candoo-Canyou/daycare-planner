@@ -276,8 +276,9 @@ async function walk(browser, vp) {
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Rhoda Nauyuq')
     await shot(page, vp, '30-admin-waitlist')
-    const offer = page.getByRole('button', { name: 'Offer the spot' })
-    if (await offer.isEnabled()) {
+    // One button per age group since 2026-12-25; take the first with a spot.
+    const offer = page.getByRole('button', { name: /^Offer an? (infant|toddler|preschool) spot$/, disabled: false }).first()
+    if (await offer.count()) {
       await offer.click()
       await page.waitForSelector('[role="alertdialog"]')
       await shot(page, vp, '31a-admin-offer-confirm')

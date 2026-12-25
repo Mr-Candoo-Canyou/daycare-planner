@@ -491,27 +491,24 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       }
     },
     async getDaycareWaitlist(daycareId): Promise<DaycareWaitlist> {
-      const [rows, notes, daycare, enrolledCount, openOfferRows] = await Promise.all([
+      const [rows, notes, spotRows, openOfferRows] = await Promise.all([
         rpc<
           {
             entry_id: string; child_name: string; age_group: AgeGroup; tier_label: string; date_added: string
             flagged: boolean; has_open_offer: boolean; list_position: number; passed_over: boolean; next_eligible: boolean
-            tier_index: number
+            tier_index: number; group_needed: AgeGroup
           }[]
         >('daycare_waitlist', { p_daycare: daycareId }),
         rpc<{ entry_id: string; body: string }[]>('daycare_entry_notes', { p_daycare: daycareId }),
-        select<{ capacity_infant: number; capacity_toddler: number; capacity_preschool: number }[]>(
-          sb.from('daycares').select('capacity_infant, capacity_toddler, capacity_preschool').eq('id', daycareId)
-        ),
-        sb.from('enrolments').select('id', { count: 'exact', head: true }).eq('daycare_id', daycareId).eq('status', 'active'),
+        // Per age group, from app.group_counts() (00014).
+        rpc<{ grp: AgeGroup; capacity: number; open_spots: number; waiting: number }[]>('daycare_group_spots', { p_daycare: daycareId }),
         // Staff read their own daycare's offers (offers_select_daycare).
         select<{ waitlist_entry_id: string; expires_at: string }[]>(
           sb.from('offers').select('waitlist_entry_id, expires_at').eq('daycare_id', daycareId).eq('status', 'open')
         ),
       ])
-      const capacity = daycare[0]
-        ? daycare[0].capacity_infant + daycare[0].capacity_toddler + daycare[0].capacity_preschool
-        : 0
+      const groups = { infant: { capacity: 0, openSpots: 0, waiting: 0 }, toddler: { capacity: 0, openSpots: 0, waiting: 0 }, preschool: { capacity: 0, openSpots: 0, waiting: 0 } }
+      for (const r of spotRows) groups[r.grp] = { capacity: r.capacity, openSpots: r.open_spots, waiting: r.waiting }
       const openOffers = openOfferRows.length
       const expiresAt = new Map(openOfferRows.map((o) => [o.waitlist_entry_id, o.expires_at]))
       return {
@@ -526,11 +523,13 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           hasOpenOffer: r.has_open_offer,
           offerExpiresAt: expiresAt.get(r.entry_id) ?? null,
           passedOver: r.passed_over,
+          groupNeeded: r.group_needed,
           nextEligible: r.next_eligible,
           notes: notes.filter((n) => n.entry_id === r.entry_id).map((n) => n.body),
         })),
-        openSpots: Math.max(0, capacity - (enrolledCount.count ?? 0) - openOffers),
+        openSpots: groups.infant.openSpots + groups.toddler.openSpots + groups.preschool.openSpots,
         openOffers,
+        groups,
       }
     },
     async makeOffer(entryId) {

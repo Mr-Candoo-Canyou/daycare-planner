@@ -22,7 +22,7 @@ The app runs in **demo mode**: a local data adapter seeds realistic sample data 
 |---|---|
 | **Leah Qanatsiaq** (parent) | Has an open offer from her **2nd-choice** daycare — accept it to walk the holding-fee decision (§4.2.4), or decline it and see Maata leave that daycare's list while her other lists stay put. |
 | **Siula Ipeelie** (parent + staff) | Dual role grant (§7.5) — switch context from the header menu. Also flagged for the funder outreach tool. |
-| **Rhoda Nauyuq** (daycare admin, Aakuluk) | Priority tiers in action, manual reordering, notes/flags/ineligible, and one-click "offer the spot" to the next eligible child. Elisapee didn't answer Aakuluk's last offer, so the next one passes her over once. |
+| **Rhoda Nauyuq** (daycare admin, Aakuluk) | Priority tiers in action, manual reordering, notes/flags/ineligible, and a spot per age group offered to the next child who needs it. Elisapee didn't answer Aakuluk's last infant offer, so the next one passes her over once. Tap a child's name for their applicant details. |
 | **Dora Angutialuk** (parent) | Missed Aakuluk's offer for Elisapee: kept her place, and a second unanswered offer would take her off that list. |
 | **Pitseolak Alainga** (parent) | Nanuq marked Nuka ineligible: My family shows that place as inactive, with no reason, and her other lists carry on (§4.3). |
 | **Meeka Arnaquq** (funder) | Aggregates with small-cell suppression ("<5"), CSV export, flagged-parent list, broadcast messaging. |
@@ -43,7 +43,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            50 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places + per-group open spots + the daycare applicant view against real Postgres;
+  tests/            52 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places + per-group open spots + per-group offers + the daycare applicant view against real Postgres;
                     availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)
@@ -78,4 +78,4 @@ The app is an installable PWA (manifest + app-shell service worker). Offline que
 
 ## Tests
 
-`npm test` runs 44 unit tests: 38 over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, ineligible places, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation — and 6 for the Iqaluit-time date helpers in `src/i18n/dates.ts`. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
+`npm test` runs 47 unit tests: 41 over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, per-age-group offers, ineligible places, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation — and 6 for the Iqaluit-time date helpers in `src/i18n/dates.ts`. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
