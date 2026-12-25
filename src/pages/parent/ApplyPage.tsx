@@ -394,9 +394,9 @@ export function ApplyPage() {
         <Button onClick={submit} busy={submitting} className="w-full sm:w-auto">
           {t('apply.submit', 'Submit application — free')}
         </Button>
-        {/* Re-ranking an active application isn't built yet (persona review #4), so it isn't promised. */}
+        {/* All three live under "Manage…" on My family (since 2026-12-25). */}
         <span className="text-sm text-slate-600">
-          {t('apply.submitNoteTrue', 'You can leave individual waitlists, or withdraw, at any time.')}
+          {t('apply.submitNoteManage', 'Afterwards you can change your ranking, leave individual waitlists, or withdraw, from My family.')}
         </span>
       </div>
     </div>

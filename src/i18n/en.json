@@ -44,7 +44,7 @@
   "apply.remove": "Remove {{daycare}}",
   "apply.startBeforeDob": "The start date can’t be before the date of birth.",
   "apply.submit": "Submit application — free",
-  "apply.submitNoteTrue": "You can leave individual waitlists, or withdraw, at any time.",
+  "apply.submitNoteManage": "Afterwards you can change your ranking, leave individual waitlists, or withdraw, from My family.",
   "apply.submitted": "Application sent. {{child}} is on the waitlists you ranked, free of charge.",
   "apply.title": "Apply to daycares",
   "apply.yourChild": "your child",
