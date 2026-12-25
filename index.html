@@ -8,8 +8,23 @@
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9D%84%EF%B8%8F%3C/text%3E%3C/svg%3E" />
     <title>Iqaluit Daycare Network</title>
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="margin: 0; background: #f8fafc">
+    <!--
+      Shown until the app's JavaScript runs (about 7 s on Slow 3G, UX-6), then
+      replaced by React. Inline styles only: the stylesheet may not be here yet.
+      Mirrors the app header so the page doesn't jump.
+    -->
+    <div id="root">
+      <div style="font-family: ui-sans-serif, system-ui, sans-serif; color: #0f172a">
+        <div style="height: 56px; background: #0f4c5c; color: #fff; display: flex; align-items: center; padding: 0 16px; font-size: 16px; font-weight: 600">
+          <span aria-hidden="true" style="font-size: 20px; margin-right: 8px">❄️</span>Iqaluit Daycare Network
+        </div>
+        <p role="status" style="margin: 64px 16px; text-align: center; font-size: 15px; color: #475569">Loading…</p>
+      </div>
+    </div>
+    <noscript>
+      <p style="margin: 16px; font-family: ui-sans-serif, system-ui, sans-serif">This site needs JavaScript turned on.</p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

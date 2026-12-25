@@ -9,13 +9,16 @@ export interface Session {
   session: SessionInfo | null
   grant: SessionGrant | null
   loading: boolean
+  // The session couldn't be looked up (not the same as signed out).
+  error: string | null
+  reload: () => void
 }
 
 export function useSession(): Session {
   const q = useQuery(() => backend.getSession())
   const session = q.data ?? null
   const grant = session ? (session.grants[session.grantIndex] ?? session.grants[0] ?? null) : null
-  return { session, grant, loading: q.loading }
+  return { session, grant, loading: q.loading, error: q.error, reload: q.reload }
 }
 
 // Sign-in keeps the visitor's intent (UX-7): pages send them to

@@ -4,7 +4,7 @@ import type { TFunction } from 'i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { NotificationRecord } from '../../domain/types'
-import { Button, EmptyState, ErrorState, Loading, Note, SectionTitle } from '../../components/ui'
+import { Button, EmptyState, ErrorState, Loading, Note, SectionTitle, useToast } from '../../components/ui'
 import { formatTime, formatWeekdayDate } from '../../i18n/dates'
 
 // What a notification is about, and where in the app it's dealt with.
@@ -73,7 +73,15 @@ export function NotificationsPage() {
   const { t } = useTranslation()
   const { session } = useSession()
   const q = useQuery(() => backend.listMyNotifications(), [session?.userId])
+  const toast = useToast()
   if (!session) return null
+  const markRead = async () => {
+    try {
+      await backend.markNotificationsRead()
+    } catch {
+      toast.error(t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+    }
+  }
 
   let content
   if (q.error && !q.data) content = <ErrorState onRetry={q.reload} />
@@ -94,7 +102,7 @@ export function NotificationsPage() {
       <div className="flex items-center justify-between gap-2">
         <SectionTitle>{t('notifications.title', 'Notifications')}</SectionTitle>
         {q.data?.some((n) => !n.read) && (
-          <Button variant="ghost" className="-mt-3" onClick={() => backend.markNotificationsRead()}>
+          <Button variant="ghost" className="-mt-3" onClick={markRead}>
             {t('notifications.markRead', 'Mark all read')}
           </Button>
         )}

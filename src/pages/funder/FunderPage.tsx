@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, SectionTitle, Stat, inputClass, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, queryFallback, SectionTitle, Stat, inputClass, useToast } from '../../components/ui'
 
 function downloadCsv(filename: string, rows: (string | number)[][]) {
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -27,9 +27,11 @@ export function FunderPage() {
   // The message as it was when Send was tapped: the preview must match what goes out.
   const [toSend, setToSend] = useState<string | null>(null)
   const toast = useToast()
-  if (!session || !overviewQ.data) return null
+  if (!session) return null
+  const wait = queryFallback(overviewQ)
+  if (wait) return wait
 
-  const agg = overviewQ.data
+  const agg = overviewQ.data!
   const flagged = flaggedQ.data ?? []
   const broadcasts = broadcastsQ.data ?? []
 
@@ -127,26 +129,27 @@ export function FunderPage() {
           <h3 className="mb-2 font-semibold text-arctic-800">
             {t('funder.flaggedTitle', 'Parents willing to help start a new daycare')}
           </h3>
-          {flagged.length === 0 ? (
-            <EmptyState>{t('funder.flaggedEmpty', 'No parents are currently flagged.')}</EmptyState>
-          ) : (
-            <ul className="space-y-2">
-              {flagged.map((u) => (
-                <li key={u.email} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 text-sm">
-                  <div>
-                    <div className="font-medium">{u.name}</div>
-                    <div className="text-xs text-slate-500">
-                      {u.email}
-                      {u.mobile ? ` · ${u.mobile}` : ''}
+          {queryFallback(flaggedQ) ??
+            (flagged.length === 0 ? (
+              <EmptyState>{t('funder.flaggedEmpty', 'No parents are currently flagged.')}</EmptyState>
+            ) : (
+              <ul className="space-y-2">
+                {flagged.map((u) => (
+                  <li key={u.email} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 text-sm">
+                    <div>
+                      <div className="font-medium">{u.name}</div>
+                      <div className="text-xs text-slate-500">
+                        {u.email}
+                        {u.mobile ? ` · ${u.mobile}` : ''}
+                      </div>
                     </div>
-                  </div>
-                  <Badge tone="green">
-                    {t('funder.flaggedSince', 'flagged {{date}}', { date: new Date(u.flaggedAt).toLocaleDateString('en-CA') })}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          )}
+                    <Badge tone="green">
+                      {t('funder.flaggedSince', 'flagged {{date}}', { date: new Date(u.flaggedAt).toLocaleDateString('en-CA') })}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            ))}
           <p className="mt-2 text-xs text-slate-500">
             {t('funder.consentNote', 'These parents explicitly consented to sharing their contact details by flagging themselves. Removing the flag hides them immediately.')}
           </p>
@@ -192,6 +195,14 @@ export function FunderPage() {
               )}
             </p>
           </ConfirmDialog>
+          {broadcastsQ.error && !broadcastsQ.data && (
+            <p role="alert" className="mt-3 text-sm text-rose-700">
+              {t('funder.historyFailed', 'Sent messages didn’t load.')}{' '}
+              <button className="font-medium underline" onClick={broadcastsQ.reload}>
+                {t('ui.retry', 'Try again')}
+              </button>
+            </p>
+          )}
           {broadcasts.length > 0 && (
             <div className="mt-3 border-t border-slate-100 pt-2">
               <div className="mb-1 text-xs font-medium text-slate-500">{t('funder.broadcastHistory', 'Sent messages')}</div>

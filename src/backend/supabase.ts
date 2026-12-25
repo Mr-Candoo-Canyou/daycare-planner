@@ -7,7 +7,7 @@
 // level; end-to-end integration requires a running Supabase instance
 // (docs/DEPLOYMENT.md).
 
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { createClient, isAuthSessionMissingError, type SupabaseClient } from '@supabase/supabase-js'
 import type {
   ApplicationInput,
   Backend,
@@ -81,7 +81,13 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
 
     // ------------------------------------------------------- session
     async getSession(): Promise<SessionInfo | null> {
-      const { data } = await sb.auth.getUser()
+      const { data, error } = await sb.auth.getUser()
+      // No session, or one the server rejects (4xx), is "signed out". Anything
+      // else, a dropped connection say, is an error to retry: sending a
+      // signed-in parent to the sign-in page would mislead them (UX-6).
+      if (error && !isAuthSessionMissingError(error) && !(typeof error.status === 'number' && error.status >= 400 && error.status < 500)) {
+        throw error
+      }
       const user = data.user
       if (!user) return null
 

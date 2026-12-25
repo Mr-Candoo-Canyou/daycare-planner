@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { landingFor, nextPath } from '../auth'
 import { backend, useQuery } from '../backend'
-import { Badge, Button, Card, Note, SectionTitle } from '../components/ui'
+import { Badge, Button, Card, Note, queryFallback, SectionTitle } from '../components/ui'
 
 // Says where signing in leads, when it leads back to an application.
 function NextNote({ next }: { next: string | null }) {
@@ -48,6 +48,7 @@ function DemoLogin({ navigate, t, next }: { navigate: (to: string) => void; t: (
           'This demo replaces email/password sign-in with one-click demo accounts so you can explore every role. Accounts with two badges hold multiple role grants — switch context from the header menu after signing in.'
         )}
       </p>
+      {queryFallback(users)}
       <div className="grid gap-3">
         {(users.data ?? []).map((u) => (
           <Card key={u.id} className="cursor-pointer transition-shadow hover:shadow-md">

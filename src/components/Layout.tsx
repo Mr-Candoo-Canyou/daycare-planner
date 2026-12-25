@@ -284,7 +284,12 @@ function AccountMenu({
                       onClick={async () => {
                         setOpen(false)
                         if (current) return
-                        await backend.setActiveGrant(i)
+                        try {
+                          await backend.setActiveGrant(i)
+                        } catch {
+                          toast.error(t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+                          return
+                        }
                         navigate(landingFor(g))
                         toast.info(t('session.switched', 'You’re now using the app as {{role}}.', { role: grantLabel(t, g) }))
                       }}
@@ -302,7 +307,12 @@ function AccountMenu({
                 className={`${item} text-slate-800 hover:bg-slate-50`}
                 onClick={async () => {
                   setOpen(false)
-                  await backend.signOut()
+                  try {
+                    await backend.signOut()
+                  } catch {
+                    toast.error(t('session.signOutFailed', 'You’re still signed in: that didn’t go through. Check your connection and try again.'))
+                    return
+                  }
                   navigate('/')
                 }}
               >

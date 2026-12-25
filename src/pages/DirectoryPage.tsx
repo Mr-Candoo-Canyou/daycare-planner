@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
 import { AvailabilityStrip } from '../components/Availability'
-import { Badge, Card } from '../components/ui'
+import { Badge, Card, queryFallback } from '../components/ui'
 
 // Public directory (SPEC §4.1) — no login required.
 export function DirectoryPage() {
@@ -20,33 +20,36 @@ export function DirectoryPage() {
           )}
         </p>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {(daycares.data ?? []).map((d) => (
-          <Link key={d.id} to={`/daycare/${d.id}`}>
-            <Card className="h-full transition-shadow hover:shadow-md">
-              <div className="flex items-center gap-3">
-                <span className="text-3xl">{d.photoEmoji}</span>
-                <div>
-                  <div className="font-semibold text-arctic-800">{d.name}</div>
-                  <div className="text-xs text-slate-500">{d.address}</div>
+      {/* The hero shows straight away; the cards follow (UX-6). */}
+      {queryFallback(daycares) ?? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          {(daycares.data ?? []).map((d) => (
+            <Link key={d.id} to={`/daycare/${d.id}`}>
+              <Card className="h-full transition-shadow hover:shadow-md">
+                <div className="flex items-center gap-3">
+                  <span className="text-3xl">{d.photoEmoji}</span>
+                  <div>
+                    <div className="font-semibold text-arctic-800">{d.name}</div>
+                    <div className="text-xs text-slate-500">{d.address}</div>
+                  </div>
                 </div>
-              </div>
-              <p className="mt-3 line-clamp-2 text-sm text-slate-600">{d.description}</p>
-              <div className="mt-3">
-                <AvailabilityStrip availability={d.availability} />
-              </div>
-              <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
-                <Badge>{t('directory.waitlistCount', '{{count}} on waitlist', { count: d.waitlistCount })}</Badge>
-                {d.languages.map((l) => (
-                  <Badge key={l} tone="blue">
-                    {l}
-                  </Badge>
-                ))}
-              </div>
-            </Card>
-          </Link>
-        ))}
-      </div>
+                <p className="mt-3 line-clamp-2 text-sm text-slate-600">{d.description}</p>
+                <div className="mt-3">
+                  <AvailabilityStrip availability={d.availability} />
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
+                  <Badge>{t('directory.waitlistCount', '{{count}} on waitlist', { count: d.waitlistCount })}</Badge>
+                  {d.languages.map((l) => (
+                    <Badge key={l} tone="blue">
+                      {l}
+                    </Badge>
+                  ))}
+                </div>
+              </Card>
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

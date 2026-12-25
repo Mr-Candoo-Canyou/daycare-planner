@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { FormField, FormFieldType, Settings } from '../../domain/types'
-import { Badge, Button, Card, ConfirmDialog, Field, SectionTitle, inputClass, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Field, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
 
 type Tab = 'settings' | 'form' | 'templates' | 'users' | 'audit'
 
@@ -48,8 +48,7 @@ export function ItAdminPage() {
 
 function SettingsTab() {
   const q = useQuery(() => backend.getSettings())
-  if (!q.data) return null
-  return <SettingsForm saved={q.data} />
+  return queryFallback(q) ?? <SettingsForm saved={q.data!} />
 }
 
 type SettingsDraft = Record<keyof Settings, string>
@@ -177,9 +176,22 @@ function FormTab() {
   const [newFieldLabel, setNewFieldLabel] = useState('')
   const [newFieldType, setNewFieldType] = useState<FormFieldType>('text')
   const [deleting, setDeleting] = useState<FormField | null>(null)
-  if (!q.data) return null
-  const schema = q.data
+  // The editor saves whole field lists, so it waits for the real one.
+  const wait = queryFallback(q)
+  if (wait) return wait
+  const schema = q.data!
   const fields = schema.fields
+  // These edits save straight away (feedback for them is part of the IT
+  // panel item); a failed save at least says so (UX-6).
+  const saveFields = async (next: FormField[]): Promise<boolean> => {
+    try {
+      await backend.saveFormSchema(next)
+      return true
+    } catch {
+      toast.error(t('it.formSaveFailed', 'That change to the form didn’t save. Check your connection and try again.'))
+      return false
+    }
+  }
 
   return (
     <Card className="max-w-2xl">
@@ -197,7 +209,7 @@ function FormTab() {
                 onBlur={(e) => {
                   if (e.target.value.trim() && e.target.value !== f.label) {
                     const next = fields.map((x, j) => (j === i ? { ...x, label: e.target.value.trim() } : x))
-                    backend.saveFormSchema(next)
+                    void saveFields(next)
                   }
                 }}
               />
@@ -210,7 +222,7 @@ function FormTab() {
                   type="checkbox"
                   checked={f.required}
                   onChange={(e) =>
-                    backend.saveFormSchema(fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))
+                    void saveFields(fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))
                   }
                 />
                 {t('it.required', 'required')}
@@ -222,7 +234,7 @@ function FormTab() {
                 onClick={() => {
                   const next = [...fields]
                   ;[next[i - 1], next[i]] = [next[i], next[i - 1]]
-                  backend.saveFormSchema(next)
+                  void saveFields(next)
                 }}
               >
                 ↑
@@ -234,7 +246,7 @@ function FormTab() {
                 onClick={() => {
                   const next = [...fields]
                   ;[next[i], next[i + 1]] = [next[i + 1], next[i]]
-                  backend.saveFormSchema(next)
+                  void saveFields(next)
                 }}
               >
                 ↓
@@ -274,12 +286,13 @@ function FormTab() {
         </label>
         <Button
           disabled={!newFieldLabel.trim()}
-          onClick={() => {
-            backend.saveFormSchema([
+          onClick={async () => {
+            const added = await saveFields([
               ...fields,
               { id: `fld_${Date.now().toString(36)}`, label: newFieldLabel.trim(), type: newFieldType, required: false },
             ])
-            setNewFieldLabel('')
+            // Keep what was typed if it didn't save.
+            if (added) setNewFieldLabel('')
           }}
         >
           {t('it.addField', 'Add field')}
@@ -310,6 +323,8 @@ function FormTab() {
 function TemplatesTab() {
   const { t } = useTranslation()
   const q = useQuery(() => backend.listTemplates())
+  const wait = queryFallback(q)
+  if (wait) return wait
   return (
     <div className="grid max-w-3xl gap-3 sm:grid-cols-2">
       {(q.data ?? []).map((tpl) => (
@@ -335,6 +350,8 @@ function TemplatesTab() {
 function UsersTab() {
   const { t } = useTranslation()
   const q = useQuery(() => backend.listUsers())
+  const wait = queryFallback(q)
+  if (wait) return wait
   return (
     <Card className="max-w-3xl">
       <table className="w-full text-sm">
@@ -377,6 +394,8 @@ function UsersTab() {
 function AuditTab() {
   const { t } = useTranslation()
   const q = useQuery(() => backend.auditLog())
+  const wait = queryFallback(q)
+  if (wait) return wait
   return (
     <Card className="max-w-3xl">
       <table className="w-full text-sm">

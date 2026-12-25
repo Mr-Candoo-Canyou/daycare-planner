@@ -2,7 +2,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
 import { AGE_GROUPS } from '../domain/types'
-import { Badge, buttonClass, Card, SectionTitle } from '../components/ui'
+import { Badge, buttonClass, Card, EmptyState, queryFallback, SectionTitle } from '../components/ui'
 import { StatusDot, groupNameWithAges, statusLabel, statusMeaning } from '../components/Availability'
 import { loginFor, useSession } from '../auth'
 
@@ -11,9 +11,24 @@ export function DaycareDetailPage() {
   const { grant } = useSession()
   const { id } = useParams()
   const daycares = useQuery(() => backend.listDaycares())
-  if (daycares.loading) return null
+  const wait = queryFallback(daycares)
+  if (wait) return wait
   const daycare = (daycares.data ?? []).find((d) => d.id === id)
-  if (!daycare) return <div>{t('daycare.notFound', 'Daycare not found.')}</div>
+  if (!daycare)
+    return (
+      <div className="mx-auto max-w-3xl">
+        <EmptyState
+          title={t('daycare.notFoundTitle', 'We couldn’t find that daycare')}
+          action={
+            <Link to="/" className={buttonClass('secondary')}>
+              {t('daycare.notFoundBack', 'See all daycares')}
+            </Link>
+          }
+        >
+          {t('daycare.notFoundBody', 'The link may be out of date. Every participating daycare is in the directory.')}
+        </EmptyState>
+      </div>
+    )
 
   return (
     <div className="mx-auto max-w-3xl">

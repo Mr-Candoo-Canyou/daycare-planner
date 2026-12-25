@@ -652,6 +652,18 @@ export function ErrorState({ title, children, onRetry }: { title?: string; child
 }
 
 /** Nothing here yet. Say why, and what to do next if there's something to do. */
+/**
+ * What to show for a query that has no data yet: `ErrorState` (with "Try
+ * again") if it failed, else `Loading`. Null once data is there, so a page
+ * reads `const wait = queryFallback(q); if (wait) return wait`. Data that
+ * loaded once stays on screen through a later failed refresh.
+ */
+export function queryFallback(q: { data: unknown; error: string | null; reload: () => void }, label?: string): ReactElement | null {
+  if (q.data !== undefined) return null
+  if (q.error) return <ErrorState onRetry={q.reload} />
+  return <Loading label={label} />
+}
+
 export function EmptyState({ title, children, action }: { title?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center">

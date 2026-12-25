@@ -5,7 +5,7 @@ import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
-import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, SectionTitle, SheetAction, useToast } from '../../components/ui'
+import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, useToast } from '../../components/ui'
 import { ageGroupNeeded } from '../../domain/waitlist'
 import { formatDate, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 
@@ -99,6 +99,15 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
   const close = () => {
     if (!inFlight.current) onClose()
   }
+
+  // The fee is part of the decision: don't show a $0 while settings load.
+  const settingsWait = queryFallback(settings)
+  if (settingsWait && !done)
+    return (
+      <Modal title={t('offer.modalTitle', 'Accept the spot at {{daycare}}?', { daycare })} onClose={close}>
+        {settingsWait}
+      </Modal>
+    )
 
   if (done) {
     const contact = daycares.data?.find((d) => d.id === offer.daycareId)
@@ -830,11 +839,13 @@ export function FamilyPage() {
 
   if (!session) return null
   const children = family.data ?? []
+  const wait = queryFallback(family)
 
   return (
     <div className="mx-auto max-w-3xl">
       <SectionTitle>{t('family.title', 'My family')}</SectionTitle>
-      {!family.loading && children.length === 0 && (
+      {wait}
+      {!wait && children.length === 0 && (
         <EmptyState>
           {t('family.empty', 'No children on file yet.')}{' '}
           <Link to="/apply" className="text-arctic-600 underline">

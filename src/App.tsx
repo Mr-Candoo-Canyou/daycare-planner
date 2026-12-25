@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { landingFor, loginFor, useSession } from './auth'
+import { ErrorState, Loading } from './components/ui'
 import type { Role } from './domain/types'
 import { DirectoryPage } from './pages/DirectoryPage'
 import { DaycareDetailPage } from './pages/DaycareDetailPage'
@@ -14,10 +15,13 @@ import { FunderPage } from './pages/funder/FunderPage'
 import { ItAdminPage } from './pages/it/ItAdminPage'
 
 function RequireRole({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
-  const { grant, loading } = useSession()
+  const { grant, loading, error, reload } = useSession()
   const location = useLocation()
   // Session resolution is async now — don't redirect while it loads.
-  if (loading) return null
+  if (loading) return <Loading />
+  // Couldn't tell who's signed in (a dropped connection, say): offer a
+  // retry rather than treat it as signed out (UX-6).
+  if (!grant && error) return <ErrorState onRetry={reload} />
   // Signed out: sign in, then come straight back here (UX-7).
   if (!grant) return <Navigate to={loginFor(location.pathname + location.search)} replace />
   // Signed-in users on a page their active grant can't see are sent to that

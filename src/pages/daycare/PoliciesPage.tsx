@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { Tier, TierKind } from '../../domain/types'
-import { Badge, Button, Card, ConfirmDialog, Note, SectionTitle, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
 
 type PlainTier = Omit<Tier, 'id'>
 
@@ -42,6 +42,10 @@ export function PoliciesPage() {
   const [saving, setSaving] = useState(false)
 
   if (!daycareId || !session) return null
+  // Every rules change builds on the current list, so nothing is editable
+  // until it has loaded: an empty list saved over the real one would wipe it.
+  const wait = queryFallback(tiersQ) ?? queryFallback(templatesQ)
+  if (wait) return wait
   const tiers = tiersQ.data ?? []
   const templates = templatesQ.data ?? []
 
