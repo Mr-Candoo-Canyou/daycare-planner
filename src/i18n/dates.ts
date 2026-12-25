@@ -24,6 +24,15 @@ export function formatDate(iso: string, lang: string): string {
   return new Intl.DateTimeFormat(dateLocale(lang), { day: 'numeric', month: 'short', year: 'numeric', timeZone: TZ }).format(new Date(iso))
 }
 
+/**
+ * A date-only value ("2027-02-25": a birthday, a desired start date) as
+ * "25 Feb 2027". Read at noon UTC, so Iqaluit's clock doesn't turn it into
+ * the day before.
+ */
+export function formatDay(day: string, lang: string): string {
+  return formatDate(`${day.slice(0, 10)}T12:00:00Z`, lang)
+}
+
 /** "10:34 p.m.". */
 export function formatTime(iso: string, lang: string): string {
   return new Intl.DateTimeFormat(timeLocale(lang), { hour: 'numeric', minute: '2-digit', timeZone: TZ }).format(new Date(iso))

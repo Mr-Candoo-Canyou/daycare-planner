@@ -233,7 +233,8 @@ export function buildSeed(now = Date.now()): DB {
       dob: monthsAgoDate(14, now),
       desiredStartDate: monthsAgoDate(-2, now),
       criteria: { indigenous: true },
-      formData: {},
+      // An answer to the form's own question, for the daycare's applicant view.
+      formData: { notes: 'Maata hears Inuktitut and English at home.' },
       formSchemaVersion: 1,
     },
     {

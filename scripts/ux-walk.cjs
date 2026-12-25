@@ -305,6 +305,19 @@ async function walk(browser, vp) {
       await page.getByRole('button', { name: 'Cancel' }).click()
       await page.waitForSelector('[role="dialog"]', { state: 'detached' })
     })
+    // The applicant view (2026-12-25): the name in the table, "Applicant details" in the sheet.
+    await tryStep(vp, '32c-admin-applicant-details', async () => {
+      if (vp === 'phone') {
+        await openRowActions()
+        await page.getByRole('button', { name: /^Applicant details/ }).click()
+      } else {
+        await page.getByRole('button', { name: 'Maata Qanatsiaq', exact: true }).click({ timeout: 4000 })
+      }
+      await page.getByText('Date of birth').waitFor()
+      await shot(page, vp, '32c-admin-applicant-details')
+      await page.getByRole('button', { name: 'Close', exact: true }).last().click()
+      await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+    })
     await tryStep(vp, '32b-admin-ineligible-confirm', async () => {
       await openRowActions()
       await page.getByRole('button', { name: /^(Mark ineligible|Ineligible)…/ }).first().click({ timeout: 4000 })

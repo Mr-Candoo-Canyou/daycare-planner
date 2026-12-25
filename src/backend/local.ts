@@ -3,6 +3,7 @@
 // everything resolves synchronously from localStorage.
 
 import type {
+  Applicant,
   Backend,
   DaycareCard,
   DaycareWaitlist,
@@ -383,6 +384,28 @@ export function createLocalBackend(): Backend {
     },
 
     // ------------------------------------------------------- daycare
+    // SQL twin: daycare_applicant() (00013). Staff or admin of that daycare,
+    // place still active; one error for every refusal.
+    async getApplicant(entryId): Promise<Applicant> {
+      const db = loadDB()
+      const u = requireUser(db)
+      const e = db.entries.find((x) => x.id === entryId)
+      const works = !!e && u.grants.some((g) => (g.role === 'staff' || g.role === 'daycare_admin') && g.daycareId === e.daycareId)
+      if (!e || e.status !== 'active' || !works) throw new Error('not on your waitlist')
+      const child = childById(db, e.childId)
+      const now = nowIso()
+      return {
+        entryId: e.id,
+        childName: child.name,
+        dob: child.dob,
+        desiredStartDate: child.desiredStartDate,
+        ageGroupNow: ageGroupFor(child.dob, now),
+        ageGroupNeeded: ageGroupNeeded(child, now),
+        criteria: { ...child.criteria },
+        formData: { ...child.formData },
+        dateAdded: e.dateAdded,
+      }
+    },
     async getDaycareWaitlist(daycareId): Promise<DaycareWaitlist> {
       const db = loadDB()
       const daycare = daycareById(db, daycareId)

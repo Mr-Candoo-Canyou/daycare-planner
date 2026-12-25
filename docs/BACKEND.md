@@ -34,6 +34,7 @@ integration-tested against a live instance — do that on the staging deploy
 | `nextEligible` | `daycare_waitlist().next_eligible` via `app.next_eligible_entry()` (internal) | staff/admin of that daycare |
 | `withdraw` | `public.withdraw_application(application_id, daycares[]?)` | parent |
 | `lapseHoldingFee` | `public.lapse_holding_fee(fee_id)` | parent (or system) |
+| applicant view (`getApplicant`: date of birth, start date, age groups, declared criteria, form answers, date added) | `public.daycare_applicant(entry_id)` (00013) | staff/admin of that daycare, **active place only**; no rank, other daycares or parent identity |
 | `markIneligible` (active places only; closes the application if it was the last list, 00011) | `public.mark_ineligible(entry_id, reason)` | daycare admin; reason required |
 | `moveEntry` | `public.move_entry(entry_id, direction)` | daycare admin; within-tier only |
 | `expireOffers` (on load; 1st miss passes over, 2nd releases) | `public.expire_offers()` | **service role only** (pg_cron) |

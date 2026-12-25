@@ -7,7 +7,7 @@ import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } 
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, useToast } from '../../components/ui'
 import { ageGroupNeeded } from '../../domain/waitlist'
-import { formatDate, formatWeekdayDate, timeLeft } from '../../i18n/dates'
+import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 
 /** "A, B and C" in the UI language. */
 function listOf(lang: string, items: string[]): string {
@@ -15,11 +15,6 @@ function listOf(lang: string, items: string[]): string {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-
-/** A date-only value ("2027-02-25") as a friendly date, without a time-zone shift. */
-function formatDay(day: string, lang: string): string {
-  return formatDate(`${day}T12:00:00Z`, lang)
-}
 
 type Ranked = { entryId: string; daycareId: string; rank: number; daycareName: string }
 

@@ -9,6 +9,7 @@
 
 import { createClient, isAuthSessionMissingError, type SupabaseClient } from '@supabase/supabase-js'
 import type {
+  Applicant,
   ApplicationInput,
   Backend,
   DaycareCard,
@@ -460,6 +461,35 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     },
 
     // ------------------------------------------------------- daycare
+    async getApplicant(entryId): Promise<Applicant> {
+      // Definer function (00013): only for a child on the caller's own list.
+      const rows = await rpc<
+        {
+          entry_id: string; child_name: string; dob: string; desired_start_date: string
+          age_group_now: AgeGroup; age_group_needed: AgeGroup
+          criteria_sibling: boolean; criteria_indigenous: boolean; criteria_staff_child: boolean; criteria_neighbourhood: boolean
+          form_data: Record<string, string | boolean> | null; date_added: string
+        }[]
+      >('daycare_applicant', { p_entry: entryId })
+      const r = rows[0]
+      if (!r) throw new Error('not on your waitlist')
+      return {
+        entryId: r.entry_id,
+        childName: r.child_name,
+        dob: r.dob,
+        desiredStartDate: r.desired_start_date,
+        ageGroupNow: r.age_group_now,
+        ageGroupNeeded: r.age_group_needed,
+        criteria: {
+          sibling: r.criteria_sibling,
+          indigenous: r.criteria_indigenous,
+          staffChild: r.criteria_staff_child,
+          neighbourhood: r.criteria_neighbourhood,
+        },
+        formData: r.form_data ?? {},
+        dateAdded: r.date_added,
+      }
+    },
     async getDaycareWaitlist(daycareId): Promise<DaycareWaitlist> {
       const [rows, notes, daycare, enrolledCount, openOfferRows] = await Promise.all([
         rpc<

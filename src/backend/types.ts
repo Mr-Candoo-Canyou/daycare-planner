@@ -161,6 +161,24 @@ export interface WaitlistRow {
   notes: string[]
 }
 
+// One child on the daycare's own list, as SPEC §4.3 allows it to see them:
+// never the family's ranking, other daycares, or the parent's identity.
+// Only while the place is active (SQL: daycare_applicant, 00013).
+export interface Applicant {
+  entryId: string
+  childName: string
+  dob: string
+  desiredStartDate: string
+  ageGroupNow: AgeGroup
+  // On the desired start date, or today once that has passed (§4.2.7).
+  ageGroupNeeded: AgeGroup
+  // Self-declared; they decide the tier. The daycare verifies offline.
+  criteria: PriorityCriteria
+  // Answers to the form's own questions, keyed by field id.
+  formData: Record<string, string | boolean>
+  dateAdded: string
+}
+
 export interface DaycareWaitlist {
   rows: WaitlistRow[]
   openSpots: number
@@ -243,6 +261,7 @@ export interface Backend {
 
   // daycare staff/admin
   getDaycareWaitlist(daycareId: string): Promise<DaycareWaitlist>
+  getApplicant(entryId: string): Promise<Applicant>
   makeOffer(entryId: string): Promise<void>
   markIneligible(entryId: string, reason: string): Promise<void>
   moveEntry(daycareId: string, entryId: string, direction: -1 | 1): Promise<void>

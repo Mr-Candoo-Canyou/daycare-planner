@@ -750,5 +750,48 @@ await test('application_positions counts open spots in the child’s age group o
   assert((await openFor(max)) === 1, 'infant unchanged')
 })
 
+// --- the applicant view for daycares (00013; SPEC §4.3, UX-8) ---------------
+await test('daycare staff and admins see an applicant on their list, and only what §4.3 allows', async () => {
+  const r = await as(U.marc, `select public.submit_application(
+    'Uma Tremblay', ${TODDLER_DOB}, (app.today() + interval '14 months')::date, '{"indigenous": true}', '{"notes": "Speaks Inuktitut at home"}',
+    array['${AAKULUK}', '${TUNDRA}']::uuid[]) as id`)
+  const entry = (await as(U.marc, `select id from waitlist_entries where application_id = '${r.rows[0].id}' and daycare_id = '${AAKULUK}'`)).rows[0].id
+  for (const who of [U.josh, U.rhoda]) {
+    const a = await as(who, `select * from public.daycare_applicant('${entry}')`)
+    const row = a.rows[0]
+    assert(a.rows.length === 1 && row.child_name === 'Uma Tremblay', 'one row, the child')
+    assert(row.criteria_indigenous === true && row.form_data.notes === 'Speaks Inuktitut at home', 'criteria and answers')
+    // 24 months old now, 38 on the start date.
+    assert(row.age_group_now === 'toddler' && row.age_group_needed === 'preschool', `age groups: ${row.age_group_now} / ${row.age_group_needed}`)
+    const cols = a.fields.map((f) => f.name)
+    assert(!cols.some((c) => /rank|parent|daycare_id|application|email|mobile|reason|flag/.test(c)), `columns: ${cols}`)
+  }
+})
+
+await test('the applicant view refuses other daycares, parents, anon, and places no longer on the list', async () => {
+  const r = await as(U.marc, `select public.submit_application(
+    'Vic Tremblay', ${TODDLER_DOB}, ${PAST_START}, '{}', '{}', array['${AAKULUK}', '${TUNDRA}']::uuid[]) as id`)
+  const app = r.rows[0].id
+  const aa = (await as(U.marc, `select id from waitlist_entries where application_id = '${app}' and daycare_id = '${AAKULUK}'`)).rows[0].id
+  const tb = (await as(U.marc, `select id from waitlist_entries where application_id = '${app}' and daycare_id = '${TUNDRA}'`)).rows[0].id
+  // Rhoda and Josh work at Aakuluk, not Tundra (Will is Tundra's admin since an earlier test).
+  await expectError(as(U.rhoda, `select * from public.daycare_applicant('${tb}')`), 'not on your waitlist')
+  await expectError(as(U.josh, `select * from public.daycare_applicant('${tb}')`), 'not on your waitlist')
+  await expectError(as(U.marc, `select * from public.daycare_applicant('${aa}')`), 'not on your waitlist')
+  await expectError(as(U.meeka, `select * from public.daycare_applicant('${aa}')`), 'not on your waitlist')
+  await expectError(as(U.rhoda, `select * from public.daycare_applicant('00000000-0000-4000-8000-0000000000ff')`), 'not on your waitlist')
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select * from public.daycare_applicant('${aa}')`), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+  // Once the family leaves Aakuluk's list, Aakuluk no longer sees the applicant.
+  await as(U.marc, `select public.withdraw_application('${app}', array['${AAKULUK}']::uuid[])`)
+  await expectError(as(U.rhoda, `select * from public.daycare_applicant('${aa}')`), 'not on your waitlist')
+  const still = await as(U.will, `select child_name from public.daycare_applicant('${tb}')`)
+  assert(still.rows[0].child_name === 'Vic Tremblay', 'Tundra still sees them')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

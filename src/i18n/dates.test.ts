@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDate, formatTime, formatWeekdayDate, timeLeft } from './dates'
+import { formatDate, formatDay, formatTime, formatWeekdayDate, timeLeft } from './dates'
 
 // Tue 22 Dec 2026, 10:49 p.m. in Iqaluit (UTC−5): already Wednesday in UTC.
 const NOW = Date.parse('2026-12-23T03:49:00Z')
@@ -9,6 +9,11 @@ describe('friendly dates on Iqaluit time', () => {
     expect(formatWeekdayDate('2026-12-23T03:49:00Z', 'en')).toBe('Tue 22 Dec')
     expect(formatDate('2026-12-23T03:49:00Z', 'en')).toBe('22 Dec 2026')
     expect(formatTime('2026-12-23T03:49:00Z', 'en')).toBe('10:49 p.m.')
+  })
+  it('shows a date-only value (a birthday) as that day, not the day before', () => {
+    // As an instant, 2025-10-25 is midnight UTC: still the 24th in Iqaluit.
+    expect(formatDate('2025-10-25', 'en')).toBe('24 Oct 2025')
+    expect(formatDay('2025-10-25', 'en')).toBe('25 Oct 2025')
   })
 })
 

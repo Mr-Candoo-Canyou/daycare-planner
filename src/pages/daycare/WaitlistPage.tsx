@@ -16,13 +16,15 @@ import {
   Modal,
   MoreIcon,
   Note,
+  queryFallback,
   SectionTitle,
   SheetAction,
   Spinner,
   inputClass,
   useToast,
 } from '../../components/ui'
-import { formatDate, timeLeft } from '../../i18n/dates'
+import { formatDate, formatDay, timeLeft } from '../../i18n/dates'
+import { groupNameWithAges } from '../../components/Availability'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 
 type Direction = -1 | 1
@@ -54,6 +56,7 @@ export function WaitlistPage() {
   const [sheetFor, setSheetFor] = useState<string | null>(null)
   const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
   const [ineligibleFor, setIneligibleFor] = useState<WaitlistRow | null>(null)
+  const [applicantFor, setApplicantFor] = useState<WaitlistRow | null>(null)
 
   // One reorder or flag change at a time, and the next waits until the list
   // has reloaded. On a slow connection the request can finish well before
@@ -350,7 +353,14 @@ export function WaitlistPage() {
                     >
                       <td className="py-2 pr-2 font-semibold text-arctic-800">{i + 1}</td>
                       <td className="py-2 pr-3">
-                        <div className="font-medium">{row.childName}</div>
+                        {/* Opens the applicant view (UX-8). */}
+                        <button
+                          className="rounded text-left font-medium text-arctic-700 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arctic-600"
+                          aria-haspopup="dialog"
+                          onClick={() => setApplicantFor(row)}
+                        >
+                          {row.childName}
+                        </button>
                         <RowNotes notes={row.notes} />
                       </td>
                       <td className="py-2 pr-3">{ageLabel[row.ageGroup]}</td>
@@ -445,6 +455,10 @@ export function WaitlistPage() {
             setSheetFor(null)
             setNoteFor(sheetRow)
           }}
+          onDetails={() => {
+            setSheetFor(null)
+            setApplicantFor(sheetRow)
+          }}
           onIneligible={() => {
             setSheetFor(null)
             setIneligibleFor(sheetRow)
@@ -486,6 +500,7 @@ export function WaitlistPage() {
 
       {noteFor && <NoteDialog row={noteFor} onClose={() => setNoteFor(null)} />}
       {ineligibleFor && <IneligibleDialog row={ineligibleFor} onClose={() => setIneligibleFor(null)} />}
+      {applicantFor && <ApplicantDialog row={applicantFor} tierName={tierName(applicantFor)} onClose={() => setApplicantFor(null)} />}
     </div>
   )
 }
@@ -555,6 +570,7 @@ function RowSheet({
   onMove,
   onFlag,
   onNote,
+  onDetails,
   onIneligible,
   onClose,
 }: {
@@ -569,6 +585,7 @@ function RowSheet({
   onMove: (dir: Direction) => Promise<Outcome>
   onFlag: () => Promise<Outcome>
   onNote: () => void
+  onDetails: () => void
   onIneligible: () => void
   onClose: () => void
 }) {
@@ -656,6 +673,9 @@ function RowSheet({
           </div>
         )}
         <div className="py-1">
+          <SheetAction aria-haspopup="dialog" hint={t('waitlist.detailsHint', 'Date of birth, start date, priority information and their answers')} onClick={onDetails}>
+            {t('waitlist.details', 'Applicant details')}
+          </SheetAction>
           <SheetAction onClick={onNote}>{t('waitlist.addNote', 'Add a note')}</SheetAction>
           <SheetAction
             busy={busy === `${row.entryId}:flag`}
@@ -682,6 +702,116 @@ function RowSheet({
 }
 
 // ----------------------------------------------------------------- dialogs
+
+// The applicant view (SPEC §4.3, UX-8): what a daycare needs to decide,
+// for a child on its own list only, while the place is active. Never the
+// family's ranking, other daycares, or who the parents are.
+const CRITERIA: { id: 'indigenous' | 'sibling' | 'staffChild' | 'neighbourhood'; fallback: string }[] = [
+  { id: 'indigenous', fallback: 'Member of an Indigenous community (self-declared)' },
+  { id: 'sibling', fallback: 'Sibling currently enrolled at a daycare they applied to' },
+  { id: 'staffChild', fallback: 'Parent works at a daycare they applied to' },
+  { id: 'neighbourhood', fallback: 'Resident of the daycare’s neighbourhood' },
+]
+
+function ApplicantDialog({ row, tierName, onClose }: { row: WaitlistRow; tierName: string; onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language
+  const q = useQuery(() => backend.getApplicant(row.entryId), [row.entryId])
+  // Labels for the answers come from the IT-managed form.
+  const schemaQ = useQuery(() => backend.getFormSchema())
+  const fields = schemaQ.data?.fields ?? []
+  const a = q.data
+  const label = (id: string, fallback: string) => fields.find((f) => f.id === id)?.label ?? fallback
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Iqaluit' }).format(new Date())
+
+  let body = queryFallback(q)
+  if (!body && a) {
+    const declared = CRITERIA.filter((c) => a.criteria[c.id]).map((c) => label(c.id, c.fallback))
+    // Answers to the form's own questions; one whose question was later
+    // removed from the form still shows, under a plain heading.
+    const answers = Object.entries(a.formData)
+      .filter(([id, v]) => !CRITERIA.some((c) => c.id === id) && v !== '' && v !== false && v !== undefined && v !== null)
+      .map(([id, v]) => ({
+        id,
+        question: fields.find((f) => f.id === id)?.label ?? t('applicant.removedQuestion', 'A question no longer on the form'),
+        answer: v === true ? t('applicant.yes', 'Yes') : String(v),
+      }))
+    const group = (g: typeof a.ageGroupNow) => groupNameWithAges(t, g)
+    body = (
+      <div className="space-y-4 text-base text-slate-700">
+        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+          <div>
+            <dt className="text-sm text-slate-600">{t('applicant.dob', 'Date of birth')}</dt>
+            <dd className="font-medium text-slate-900">{formatDay(a.dob, lang)}</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-600">{t('applicant.start', 'Wants to start')}</dt>
+            <dd className="font-medium text-slate-900">
+              {a.desiredStartDate >= today
+                ? formatDay(a.desiredStartDate, lang)
+                : t('applicant.startPassed', 'As soon as possible (asked for {{date}})', { date: formatDay(a.desiredStartDate, lang) })}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-600">{t('applicant.ageGroup', 'Age group')}</dt>
+            <dd className="font-medium text-slate-900">
+              {a.ageGroupNow === a.ageGroupNeeded
+                ? group(a.ageGroupNow)
+                : t('applicant.ageGroupChanges', '{{now}} now; {{then}} by their start date', { now: group(a.ageGroupNow), then: group(a.ageGroupNeeded) })}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-600">{t('applicant.tier', 'Priority tier')}</dt>
+            <dd className="font-medium text-slate-900">{tierName}</dd>
+          </div>
+          <div>
+            <dt className="text-sm text-slate-600">{t('applicant.since', 'On your list since')}</dt>
+            <dd className="font-medium text-slate-900">{formatDate(a.dateAdded, lang)}</dd>
+          </div>
+        </dl>
+        <section>
+          <h3 className="font-semibold text-slate-900">{t('applicant.criteriaTitle', 'Priority information')}</h3>
+          {declared.length > 0 ? (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {declared.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1">{t('applicant.criteriaNone', 'None declared.')}</p>
+          )}
+          <p className="mt-1 text-sm text-slate-600">{t('applicant.criteriaNote', 'Declared by the family. Check it the way you usually do.')}</p>
+        </section>
+        {answers.length > 0 && (
+          <section>
+            <h3 className="font-semibold text-slate-900">{t('applicant.answersTitle', 'Their answers')}</h3>
+            <dl className="mt-1 space-y-2">
+              {answers.map((x) => (
+                <div key={x.id}>
+                  <dt className="text-sm text-slate-600">{x.question}</dt>
+                  <dd className="break-words">{x.answer}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        <Note>{t('applicant.privacy', 'You don’t see where else this child applied or how the family ranked your daycare.')}</Note>
+      </div>
+    )
+  }
+
+  return (
+    <Modal title={row.childName} onClose={onClose}>
+      {body}
+      <div className="mt-4 flex justify-end">
+        <Button variant="secondary" onClick={onClose}>
+          {t('common.close', 'Close')}
+        </Button>
+      </div>
+    </Modal>
+  )
+}
+
 
 function NoteDialog({ row, onClose }: { row: WaitlistRow; onClose: () => void }) {
   const { t } = useTranslation()
