@@ -128,8 +128,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Add a "data as of" time.
   - Say that per-daycare waitlist counts include children waiting at several daycares.
   - Add recipient counts to the broadcast history.
-- [ ] Persona review #6: IT panel (§4.9). Split 2026-12-25; piece 1, **Users & roles**, is done (`00019`; see the log). Remaining pieces, in order:
-  - **Form editor** (UX-12): labels as real, full-width inputs that don't truncate ("Member of an Indigenous community (sel"); hide ✕ on system fields that can never be deleted; the kit's `Field`/`inputClass` (42 of its 52 phone tap targets are under 44 px); feedback for rename, "required", ↑/↓ and "Add field", which save instantly with only an error toast (2026-12-25) and a confirm on delete (2026-12-16).
+- [ ] Persona review #6: IT panel (§4.9). Split 2026-12-25; **Users & roles** (`00019`) and the **form editor** are done (see the log). Remaining pieces, in order:
   - **Daycare onboarding:** create and edit a daycare's profile and per-group capacity (`daycares_write_it` RLS exists; add a definer function or trigger so each change is audited), then name its first admin with the role editor.
   - **Template library editing:** add, edit and remove policy templates (`templates_write_it` exists), audited.
   - The audit log's phone overflow (+107 px) goes with persona review #14's filters and export.
@@ -168,6 +167,15 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Persona review #6, piece 2: the application form editor** (UX-12) (end-of-week).
+  - **Labels in full:** each question is a labelled ("Question 4"), full-width box that wraps, so "Member of an Indigenous community (self-declared)" shows whole on a phone (it was a 288 px plain-looking input that truncated). Enter saves, Escape puts the old label back, an empty label is refused and reverted.
+  - **Only actions that can apply:** no ✕ on built-in questions (it was a disabled ✕ that could never work). Name, date of birth and desired start date say "Always required" instead of a checkbox: the child record can't be stored without them, so making them optional would have broken every application. Types read "Text", "Date", "Tick box"; system fields say "Built in".
+  - **Feedback for every change:** rename, required/optional, ↑/↓ and "Add field" each end with a toast ("“X” is now required.", "Moved “X” up.", "Added “X” to the form."), coalesced by key; controls lock while a save is in flight, so two quick edits can't build on a stale list. Delete still asks first (2026-12-16). The add row is a form with labelled "New question" and "Type"; Enter adds.
+  - **Copy:** the intro drops "(SPEC §4.2.1)"; the version line explains why it matters ("Each application records the version it was sent under, so earlier answers keep their questions.").
+  - **Measured:** phone tap targets under 44 px on the form: 42 of 52 → 1 of 42 (the hidden skip link). Across the walk: 9 % (65 of 736), was 19 %.
+  - **Checks:** `npm ci`, 62 unit tests, build, i18n extract (561 strings). No backend change. Walk at 390 px and 1280 px: every step passes, no console errors. A throwaway Playwright script (not committed) ran 29 checks at both widths: full labels with nothing hidden, one delete button (the custom question), three "Always required", readable types; rename by Enter with its toast; empty label reverted; required toggle, move and add, each with its toast and the saved schema; the new question deletable; 44 px arrows; no overflow.
+  - JS is +0.7 KB gzipped (148.2 KB).
+  - Next: **Persona review #6, daycare onboarding**.
 - **2026-12-25, Persona review #6, piece 1: Users & roles** (end-of-week).
   - **Split:** #6 is three features plus UX-12's fixes, so it's now pieces in *Up next*: Users & roles (this), the form editor, daycare onboarding, template editing.
   - **Grant and revoke from the panel:** each person is a card with readable role chips ("Daycare admin — Aakuluk Daycare", "IT Administrator"; no more `daycare_admin`), an ✕ on each removable role, and "Add a role…". Adding opens a dialog: pick the role (only ones they don't have yet), a daycare for staff/admin roles (Grant stays disabled until one is chosen), and it says what the role reaches ("Sees the funder dashboard (totals only) and the names and contact details of parents who offered to help start a daycare."). Removing asks first and says what they lose straight away. Toasts both ways.

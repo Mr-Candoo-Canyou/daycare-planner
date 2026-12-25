@@ -6,7 +6,7 @@ import { backend, useQuery } from '../../backend'
 import type { FormField, FormFieldType, Role, Settings } from '../../domain/types'
 import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
 import { grantLabel, roleLabel } from '../../components/Layout'
-import { Badge, Button, Card, ConfirmDialog, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
+import { Badge, Button, Card, Checkbox, ConfirmDialog, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
 
 type Tab = 'settings' | 'form' | 'templates' | 'users' | 'audit'
 
@@ -173,6 +173,13 @@ function SettingsForm({ saved }: { saved: Settings }) {
   )
 }
 
+// Built-in questions every application must answer: the child record can't
+// be stored without them, so they're always required.
+const ALWAYS_REQUIRED = new Set(['name', 'dob', 'desiredStartDate'])
+
+// The application form editor (SPEC §4.2.1, §4.9; persona review #6, UX-12).
+// Every change saves straight away and says so; controls lock while a save
+// is in flight, so two quick edits can't both build on a stale list.
 function FormTab() {
   const { t } = useTranslation()
   const toast = useToast()
@@ -180,131 +187,170 @@ function FormTab() {
   const [newFieldLabel, setNewFieldLabel] = useState('')
   const [newFieldType, setNewFieldType] = useState<FormFieldType>('text')
   const [deleting, setDeleting] = useState<FormField | null>(null)
+  const [saving, setSaving] = useState(false)
   // The editor saves whole field lists, so it waits for the real one.
   const wait = queryFallback(q)
   if (wait) return wait
   const schema = q.data!
   const fields = schema.fields
-  // These edits save straight away (feedback for them is part of the IT
-  // panel item); a failed save at least says so (UX-6).
-  const saveFields = async (next: FormField[]): Promise<boolean> => {
+  const typeLabel: Record<FormFieldType, string> = {
+    text: t('it.typeText', 'Text'),
+    date: t('it.typeDate', 'Date'),
+    checkbox: t('it.typeCheckbox', 'Tick box'),
+    select: t('it.typeSelect', 'Choice'),
+  }
+
+  const save = async (next: FormField[], done: string): Promise<boolean> => {
+    setSaving(true)
     try {
       await backend.saveFormSchema(next)
+      toast.success(done, { key: 'form' })
       return true
     } catch {
-      toast.error(t('it.formSaveFailed', 'That change to the form didn’t save. Check your connection and try again.'))
+      toast.error(t('it.formSaveFailed', 'That change to the form didn’t save. Check your connection and try again.'), { key: 'form' })
       return false
+    } finally {
+      setSaving(false)
     }
+  }
+  const rename = (i: number, input: HTMLTextAreaElement) => {
+    const f = fields[i]
+    const label = input.value.trim()
+    if (label === f.label) return
+    if (!label) {
+      input.value = f.label
+      toast.error(t('it.labelEmpty', 'A question needs a label. Kept “{{field}}”.', { field: f.label }), { key: 'form' })
+      return
+    }
+    void save(
+      fields.map((x, j) => (j === i ? { ...x, label } : x)),
+      t('it.renamed', 'Renamed to “{{field}}”. New applications show it straight away.', { field: label })
+    )
+  }
+  const move = (i: number, dir: -1 | 1) => {
+    const next = [...fields]
+    ;[next[i], next[i + dir]] = [next[i + dir], next[i]]
+    void save(next, dir < 0 ? t('it.movedUp', 'Moved “{{field}}” up.', { field: fields[i].label }) : t('it.movedDown', 'Moved “{{field}}” down.', { field: fields[i].label }))
   }
 
   return (
     <Card className="max-w-2xl">
       <p className="mb-3 text-sm text-slate-600">
-        {t('it.formIntro', 'These fields make up the unified application every parent completes. Changes apply to new applications immediately — no code deployment (SPEC §4.2.1). System fields can be relabelled but not removed.')}
+        {t('it.formIntroPlain', 'These questions make up the application every parent fills in. Changes apply to new applications straight away. Built-in questions can be renamed but not removed.')}
       </p>
       <ol className="space-y-2">
         {fields.map((f, i) => (
-          <li key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2">
-            {/* Wraps on phones: a page wider than the screen stretches dialogs off-screen. */}
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <input
-                className="w-72 max-w-full rounded border border-transparent px-1 text-sm font-medium hover:border-slate-300"
+          <li key={f.id} className="rounded-lg border border-slate-200 p-3">
+            <Field label={t('it.questionN', 'Question {{n}}', { n: i + 1 })}>
+              {/* A wrapping box, so a long label shows in full on a phone (UX-12).
+                  Enter saves, Escape puts the old label back. */}
+              <textarea
+                className={`${inputClass} resize-none [field-sizing:content]`}
+                rows={f.label.length > 32 ? 2 : 1}
                 defaultValue={f.label}
-                onBlur={(e) => {
-                  if (e.target.value.trim() && e.target.value !== f.label) {
-                    const next = fields.map((x, j) => (j === i ? { ...x, label: e.target.value.trim() } : x))
-                    void saveFields(next)
+                disabled={saving}
+                onBlur={(e) => rename(i, e.currentTarget)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                  if (e.key === 'Escape') {
+                    e.currentTarget.value = f.label
+                    e.currentTarget.blur()
                   }
                 }}
               />
-              <Badge>{f.type}</Badge>
-              {f.system && <Badge tone="blue">{t('it.systemField', 'system')}</Badge>}
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="flex items-center gap-1 text-xs text-slate-500">
-                <input
-                  type="checkbox"
-                  checked={f.required}
-                  onChange={(e) =>
-                    void saveFields(fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))
-                  }
-                />
-                {t('it.required', 'required')}
-              </label>
-              <Button
-                variant="secondary"
-                className="px-2"
-                disabled={i === 0}
-                onClick={() => {
-                  const next = [...fields]
-                  ;[next[i - 1], next[i]] = [next[i], next[i - 1]]
-                  void saveFields(next)
-                }}
-              >
-                ↑
-              </Button>
-              <Button
-                variant="secondary"
-                className="px-2"
-                disabled={i === fields.length - 1}
-                onClick={() => {
-                  const next = [...fields]
-                  ;[next[i], next[i + 1]] = [next[i + 1], next[i]]
-                  void saveFields(next)
-                }}
-              >
-                ↓
-              </Button>
-              <Button
-                variant="danger"
-                disabled={f.system}
-                aria-label={t('it.deleteField', 'Delete “{{field}}”', { field: f.label })}
-                onClick={() => setDeleting(f)}
-              >
-                ✕
-              </Button>
+            </Field>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex flex-wrap items-center gap-1.5">
+                <Badge>{typeLabel[f.type]}</Badge>
+                {f.system && <Badge tone="blue">{t('it.builtIn', 'Built in')}</Badge>}
+                {ALWAYS_REQUIRED.has(f.id) && <span className="text-sm text-slate-600">{t('it.alwaysRequired', 'Always required')}</span>}
+              </span>
+              <span className="flex flex-wrap items-center gap-1">
+                {!ALWAYS_REQUIRED.has(f.id) && (
+                  <Checkbox
+                    className="mr-2"
+                    label={t('it.requiredLabel', 'Required')}
+                    checked={f.required}
+                    disabled={saving}
+                    onChange={(e) =>
+                      void save(
+                        fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)),
+                        e.target.checked
+                          ? t('it.nowRequired', '“{{field}}” is now required.', { field: f.label })
+                          : t('it.nowOptional', '“{{field}}” is now optional.', { field: f.label })
+                      )
+                    }
+                  />
+                )}
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  disabled={i === 0 || saving}
+                  aria-label={t('it.moveFieldUp', 'Move “{{field}}” up', { field: f.label })}
+                  onClick={() => move(i, -1)}
+                >
+                  ↑
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="icon"
+                  disabled={i === fields.length - 1 || saving}
+                  aria-label={t('it.moveFieldDown', 'Move “{{field}}” down', { field: f.label })}
+                  onClick={() => move(i, 1)}
+                >
+                  ↓
+                </Button>
+                {/* Built-in questions can never be deleted, so there's no button for it. */}
+                {!f.system && (
+                  <Button
+                    variant="danger"
+                    size="icon"
+                    disabled={saving}
+                    aria-label={t('it.deleteField', 'Delete “{{field}}”', { field: f.label })}
+                    onClick={() => setDeleting(f)}
+                  >
+                    ✕
+                  </Button>
+                )}
+              </span>
             </div>
           </li>
         ))}
       </ol>
-      <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3">
-        <label className="text-sm">
-          <span className="mb-1 block text-xs font-medium text-slate-500">{t('it.newFieldLabel', 'New field label')}</span>
-          <input
-            className="w-64 rounded-lg border border-slate-300 px-2 py-1.5"
-            value={newFieldLabel}
-            onChange={(e) => setNewFieldLabel(e.target.value)}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block text-xs font-medium text-slate-500">{t('it.newFieldType', 'Type')}</span>
-          <select
-            className="rounded-lg border border-slate-300 px-2 py-1.5"
-            value={newFieldType}
-            onChange={(e) => setNewFieldType(e.target.value as FormFieldType)}
-          >
-            <option value="text">text</option>
-            <option value="date">date</option>
-            <option value="checkbox">checkbox</option>
+      <form
+        className="mt-4 grid gap-3 border-t border-slate-100 pt-3 sm:grid-cols-[1fr_auto_auto] sm:items-end"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          const label = newFieldLabel.trim()
+          if (!label || saving) return
+          const added = await save(
+            [...fields, { id: `fld_${Date.now().toString(36)}`, label, type: newFieldType, required: false }],
+            t('it.fieldAdded', 'Added “{{field}}” to the form.', { field: label })
+          )
+          // Keep what was typed if it didn't save.
+          if (added) setNewFieldLabel('')
+        }}
+      >
+        <Field label={t('it.newQuestion', 'New question')}>
+          <input className={inputClass} value={newFieldLabel} onChange={(e) => setNewFieldLabel(e.target.value)} />
+        </Field>
+        <Field label={t('it.newFieldType', 'Type')}>
+          <select className={inputClass} value={newFieldType} onChange={(e) => setNewFieldType(e.target.value as FormFieldType)}>
+            <option value="text">{typeLabel.text}</option>
+            <option value="date">{typeLabel.date}</option>
+            <option value="checkbox">{typeLabel.checkbox}</option>
           </select>
-        </label>
-        <Button
-          disabled={!newFieldLabel.trim()}
-          onClick={async () => {
-            const added = await saveFields([
-              ...fields,
-              { id: `fld_${Date.now().toString(36)}`, label: newFieldLabel.trim(), type: newFieldType, required: false },
-            ])
-            // Keep what was typed if it didn't save.
-            if (added) setNewFieldLabel('')
-          }}
-        >
+        </Field>
+        <Button type="submit" disabled={!newFieldLabel.trim() || saving} className="w-full sm:w-auto">
           {t('it.addField', 'Add field')}
         </Button>
-      </div>
-      <p className="mt-2 text-xs text-slate-400">
-        {t('it.schemaVersion', 'Schema version {{v}} — applications record the version they were submitted under.', { v: schema.version })}
-      </p>
+      </form>
+      <Note className="mt-3">
+        {t('it.schemaVersionPlain', 'Form version {{v}}. Each application records the version it was sent under, so earlier answers keep their questions.', { v: schema.version })}
+      </Note>
       {deleting && (
         <ConfirmDialog
           title={t('it.deleteFieldTitle', 'Delete the “{{field}}” field?', { field: deleting.label })}
