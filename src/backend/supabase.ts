@@ -235,11 +235,20 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       if (!me) return []
       const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names] =
         await Promise.all([
-          select<{ id: string; name: string; dob: string; desired_start_date: string }[]>(
-            sb.from('children').select('id, name, dob, desired_start_date').eq('parent_user_id', me)
+          select<
+            {
+              id: string; name: string; dob: string; desired_start_date: string
+              criteria_sibling: boolean; criteria_indigenous: boolean; criteria_staff_child: boolean; criteria_neighbourhood: boolean
+              form_data: Record<string, string | boolean> | null
+            }[]
+          >(
+            sb
+              .from('children')
+              .select('id, name, dob, desired_start_date, criteria_sibling, criteria_indigenous, criteria_staff_child, criteria_neighbourhood, form_data')
+              .eq('parent_user_id', me)
           ),
-          select<{ id: string; child_id: string; status: FamilyChild['applicationStatus'] }[]>(
-            sb.from('applications').select('id, child_id, status')
+          select<{ id: string; child_id: string; status: FamilyChild['applicationStatus']; submitted_at: string }[]>(
+            sb.from('applications').select('id, child_id, status, submitted_at')
           ),
           select<
             { id: string; child_id: string; daycare_id: string; waitlist_entry_id: string; expires_at: string; status: string }[]
@@ -247,12 +256,12 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           // RLS: a parent reads only their own children's places, and only
           // the columns 00010 grants: never the daycare's reason.
           select<
-            { id: string; application_id: string; daycare_id: string; rank: number; status: string; skip_next_offer: boolean }[]
+            { id: string; application_id: string; child_id: string; daycare_id: string; rank: number; status: string; skip_next_offer: boolean }[]
           >(
             sb
               .from('waitlist_entries')
-              .select('id, application_id, daycare_id, rank, status, skip_next_offer')
-              .in('status', ['active', 'ineligible'])
+              .select('id, application_id, child_id, daycare_id, rank, status, skip_next_offer')
+              .in('status', ['active', 'ineligible', 'released'])
           ),
           select<{ id: string; child_id: string; status: string; term_end: string }[]>(
             sb.from('holding_fees').select('*').eq('status', 'paid')
@@ -278,7 +287,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
 
       const out: FamilyChild[] = []
       for (const child of children) {
-        const application = applications.find((a) => a.child_id === child.id) ?? null
+        // The most recent application; earlier ones are closed (00015).
+        const application =
+          applications.filter((a) => a.child_id === child.id).sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))[0] ?? null
         // Per-daycare positions come from the definer RPC (§4.2.2) — a
         // parent cannot compute them client-side under RLS.
         let positions: PositionRow[] = []
@@ -365,6 +376,17 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           // Same test accept_offer() uses to reuse a fee: paid, term not over.
           feePaidUntil:
             holdingFees.find((h) => h.child_id === child.id && new Date(h.term_end).getTime() > Date.now())?.term_end ?? null,
+          criteria: {
+            sibling: child.criteria_sibling,
+            indigenous: child.criteria_indigenous,
+            staffChild: child.criteria_staff_child,
+            neighbourhood: child.criteria_neighbourhood,
+          },
+          formData: child.form_data ?? {},
+          leftDaycareIds: application
+            ? places.filter((p) => p.application_id === application.id && p.status === 'released').map((p) => p.daycare_id)
+            : [],
+          ineligibleDaycareIds: places.filter((p) => p.child_id === child.id && p.status === 'ineligible').map((p) => p.daycare_id),
         })
       }
       return out
@@ -387,6 +409,26 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       })
       bump()
       return id
+    },
+    async reapply(childId, input) {
+      const id = await rpc<string>('reapply', {
+        p_child: childId,
+        p_desired_start: input.desiredStartDate,
+        p_criteria: {
+          sibling: !!input.criteria.sibling,
+          indigenous: !!input.criteria.indigenous,
+          staffChild: !!input.criteria.staffChild,
+          neighbourhood: !!input.criteria.neighbourhood,
+        },
+        p_form_data: input.formData,
+        p_ranked_daycares: input.rankedDaycareIds,
+      })
+      bump()
+      return id
+    },
+    async rerankApplication(applicationId, daycareIds) {
+      await rpc('rerank_application', { p_application: applicationId, p_daycares: daycareIds })
+      bump()
     },
     async acceptOffer(offerId, retainedEntryIds) {
       await rpc('accept_offer', { p_offer: offerId, p_retained: retainedEntryIds })

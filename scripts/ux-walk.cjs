@@ -251,6 +251,21 @@ async function walk(browser, vp) {
     await page.getByRole('button', { name: 'Leave the waitlist' }).click()
     await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
     await shot(page, vp, '20-parent-after-withdraw')
+    // Persona review #4 (2026-12-25): apply again, reusing the child's record.
+    await tryStep(vp, '20c-parent-apply-again', async () => {
+      await page.getByRole('link', { name: /^Apply again for / }).click({ timeout: 4000 })
+      await page.getByText('Who is this application for?').waitFor()
+      await shot(page, vp, '20c-parent-apply-again')
+    })
+  })
+
+  // Re-ranking an open application (persona review #4, 2026-12-25)
+  await persona(browser, vp, async (page) => {
+    await signIn(page, 'Leah Qanatsiaq')
+    await page.getByRole('button', { name: 'Manage…' }).last().click()
+    await page.getByRole('button', { name: /^Change your ranking/ }).click()
+    await page.getByText('Your ranking decides').waitFor()
+    await shot(page, vp, '20d-parent-rerank')
   })
 
   // Parent with a place a daycare marked ineligible: shown as inactive there (2026-12-25)

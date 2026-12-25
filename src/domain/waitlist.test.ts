@@ -19,6 +19,8 @@ import {
   nextEligible,
   orderedWaitlist,
   positionOf,
+  reapply,
+  rerankApplication,
   suppressSmall,
   withdraw,
 } from './waitlist'
@@ -375,5 +377,63 @@ describe('admin ops & views', () => {
     expect(suppressSmall(3)).toBe('<5')
     expect(suppressSmall(0)).toBe('0')
     expect(suppressSmall(12)).toBe('12')
+  })
+})
+
+describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
+  const entryOf = (app: string, dc: string) => db.entries.find((e) => e.applicationId === app && e.daycareId === dc)!
+
+  it('re-ranking reorders without touching dates, and a new daycare starts today', () => {
+    const before = entryOf('app_maata', 'dc_tundra').dateAdded
+    const later = '2026-07-20T12:00:00.000Z'
+    rerankApplication(db, 'app_maata', ['dc_tundra', 'dc_nanuq', 'dc_aakuluk', 'dc_sikusiilaq'], 'u_leah', later)
+    expect(entryOf('app_maata', 'dc_tundra').rank).toBe(1)
+    expect(entryOf('app_maata', 'dc_tundra').dateAdded).toBe(before)
+    expect(entryOf('app_maata', 'dc_aakuluk').rank).toBe(3)
+    expect(entryOf('app_maata', 'dc_nanuq')).toMatchObject({ rank: 2, dateAdded: later, status: 'active' })
+    // Her place on each list is the same: daycares never see rank.
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).toBe(2)
+    expect(db.audit[0].action).toBe('application.reranked')
+  })
+
+  it('re-ranking can’t drop a list, repeat one, bring back one left, or touch a closed application', () => {
+    expect(() => rerankApplication(db, 'app_maata', ['dc_aakuluk', 'dc_tundra'], 'u_leah', nowIso)).toThrow('stay ranked')
+    expect(() => rerankApplication(db, 'app_maata', ['dc_aakuluk', 'dc_aakuluk', 'dc_sikusiilaq', 'dc_tundra'], 'u_leah', nowIso)).toThrow('once')
+    withdraw(db, 'app_maata', ['dc_tundra'], 'u_leah', nowIso)
+    expect(() => rerankApplication(db, 'app_maata', ['dc_aakuluk', 'dc_sikusiilaq', 'dc_tundra'], 'u_leah', nowIso)).toThrow('already left')
+    // The place left sorts after the ranked ones.
+    rerankApplication(db, 'app_maata', ['dc_sikusiilaq', 'dc_aakuluk'], 'u_leah', nowIso)
+    expect(entryOf('app_maata', 'dc_tundra').rank).toBe(3)
+    withdraw(db, 'app_maata', null, 'u_leah', nowIso)
+    expect(() => rerankApplication(db, 'app_maata', ['dc_aakuluk'], 'u_leah', nowIso)).toThrow('not open')
+  })
+
+  it('applying again reuses the child, starts every place today, and leaves the closed application alone', () => {
+    withdraw(db, 'app_sila', null, 'u_ben', nowIso)
+    const later = '2026-07-20T12:00:00.000Z'
+    const appId = reapply(db, 'c_sila', { desiredStartDate: '2027-01-04', criteria: { sibling: true }, formData: { notes: 'x' }, rankedDaycareIds: ['dc_tundra', 'dc_nanuq'] }, 'u_ben', later)
+    expect(db.children.filter((c) => c.parentUserId === 'u_ben')).toHaveLength(2) // no new child record
+    expect(db.applications.find((a) => a.id === appId)!.status).toBe('pending')
+    expect(entryOf(appId, 'dc_tundra')).toMatchObject({ rank: 1, dateAdded: later, status: 'active' })
+    expect(entryOf('app_sila', 'dc_tundra').status).toBe('released')
+    expect(db.applications.find((a) => a.id === 'app_sila')!.status).toBe('withdrawn')
+    expect(db.children.find((c) => c.id === 'c_sila')!.desiredStartDate).toBe('2027-01-04')
+    expect(positionOf(db, 'dc_tundra', 'c_sila')).not.toBeNull()
+  })
+
+  it('applying again is refused while the child has an open application or a spot', () => {
+    const input = { desiredStartDate: '2027-01-04', criteria: {}, formData: {}, rankedDaycareIds: ['dc_tundra'] }
+    expect(() => reapply(db, 'c_maata', input, 'u_leah', nowIso)).toThrow('open application')
+    expect(() => reapply(db, 'c_taqqiq', input, 'u_ben', nowIso)).toThrow('enrolled')
+    withdraw(db, 'app_sila', null, 'u_ben', nowIso)
+    expect(() => reapply(db, 'c_sila', { ...input, rankedDaycareIds: [] }, 'u_ben', nowIso)).toThrow('at least one')
+  })
+
+  it('a daycare that marked the child ineligible can’t be added back, by re-ranking or applying again', () => {
+    markIneligible(db, 'we_sila_tb', 'Outside our catchment', 'u_admin_tundra', nowIso) // closes app_sila
+    const input = { desiredStartDate: '2027-01-04', criteria: {}, formData: {}, rankedDaycareIds: ['dc_nanuq', 'dc_tundra'] }
+    expect(() => reapply(db, 'c_sila', input, 'u_ben', nowIso)).toThrow('ineligible')
+    const appId = reapply(db, 'c_sila', { ...input, rankedDaycareIds: ['dc_nanuq'] }, 'u_ben', nowIso)
+    expect(() => rerankApplication(db, appId, ['dc_nanuq', 'dc_tundra'], 'u_ben', nowIso)).toThrow('ineligible')
   })
 })

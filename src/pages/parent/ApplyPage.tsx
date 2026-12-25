@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../../backend'
+import type { FamilyChild } from '../../backend/types'
 import type { AgeGroup, FormField } from '../../domain/types'
 import { ageGroupNeeded } from '../../domain/waitlist'
-import { Badge, Button, Card, Checkbox, ErrorState, Field, inputClass, Loading, Note, SectionTitle, useToast } from '../../components/ui'
+import { Badge, Button, Card, Checkbox, ErrorState, Field, inputClass, Loading, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
+import { formatDay } from '../../i18n/dates'
 import { AvailabilityStrip, groupName, groupNameWithAges } from '../../components/Availability'
 
 const SYSTEM_IDS = ['name', 'dob', 'desiredStartDate', 'indigenous', 'sibling', 'staffChild', 'neighbourhood']
@@ -22,14 +24,26 @@ function iqaluitToday(): string {
 // (through sign-in if needed) with that daycare already first. Every
 // problem shows at its field at once, and focus goes to the first. Once the
 // dates are in, ranking cards outline the age group this child needs.
+//
+// Persona review #4: a child whose application closed can be picked
+// instead of typed again (/apply?child=<id> from their card). Name and
+// date of birth come from their record; the rest is filled in from it and
+// can change. It goes through reapply(): a new application, every place
+// from today.
 export function ApplyPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const schemaQ = useQuery(() => backend.getFormSchema())
   const daycaresQ = useQuery(() => backend.listDaycares())
+  const familyQ = useQuery(() => backend.getFamily())
   const [values, setValues] = useState<Record<string, string | boolean>>({})
   const fromDaycare = params.get('daycare')
+  const childParam = params.get('child')
+  // Which existing child this is for; null = a new child.
+  const [forChild, setForChild] = useState<string | null>(childParam)
+  const prefilled = useRef(false)
   const [ranked, setRanked] = useState<string[]>(() => (fromDaycare ? [fromDaycare] : []))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [rankError, setRankError] = useState<string | null>(null)
@@ -47,17 +61,52 @@ export function ApplyPage() {
     form.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-error-focus]')?.focus()
   }, [attempt])
 
+  // Children who can apply again: their last application closed, no spot.
+  const eligible = (familyQ.data ?? []).filter((c) => c.applicationStatus === 'withdrawn' && !c.enrolledDaycareName)
+  const existing = eligible.find((c) => c.childId === forChild) ?? null
+  const fillFrom = (c: FamilyChild | null) => {
+    setErrors({})
+    setValues(
+      c
+        ? {
+            desiredStartDate: c.desiredStartDate,
+            indigenous: !!c.criteria.indigenous,
+            sibling: !!c.criteria.sibling,
+            staffChild: !!c.criteria.staffChild,
+            neighbourhood: !!c.criteria.neighbourhood,
+            ...c.formData,
+          }
+        : {}
+    )
+  }
+  // Arriving from a child's "Apply again": fill the form once it's loaded.
+  useEffect(() => {
+    if (prefilled.current || !familyQ.data || !childParam) return
+    prefilled.current = true
+    const c = familyQ.data.find((x) => x.childId === childParam && x.applicationStatus === 'withdrawn' && !x.enrolledDaycareName) ?? null
+    setForChild(c ? c.childId : null)
+    fillFrom(c)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [familyQ.data, childParam])
+
   const schema = schemaQ.data
   if (schemaQ.error && !schema) return <ErrorState onRetry={schemaQ.reload} />
   if (!schema || !daycaresQ.data) return <Loading />
+  // Coming to apply again for a child: wait for their record.
+  if (childParam) {
+    const wait = queryFallback(familyQ)
+    if (wait) return wait
+  }
   const daycares = daycaresQ.data
   // A ?daycare= that isn't one of ours is just ignored.
   const rankedIds = ranked.filter((id) => daycares.some((d) => d.id === id))
-  const available = daycares.filter((d) => !rankedIds.includes(d.id))
+  // A daycare that marked this child ineligible can't be added back.
+  const notForChild = new Set(existing?.ineligibleDaycareIds ?? [])
+  const available = daycares.filter((d) => !rankedIds.includes(d.id) && !notForChild.has(d.id))
   const today = iqaluitToday()
 
-  const childName = String(values.name ?? '').trim()
-  const dob = String(values.dob ?? '')
+  const childName = existing ? existing.name : String(values.name ?? '').trim()
+  const dob = existing ? existing.dob : String(values.dob ?? '')
   const start = String(values.desiredStartDate ?? '')
   // The group this child will need, once both dates make sense (§4.2.7).
   const needed: AgeGroup | null =
@@ -85,6 +134,8 @@ export function ApplyPage() {
   const validate = (): Record<string, string> => {
     const out: Record<string, string> = {}
     for (const f of schema.fields) {
+      // An existing child's name and birthday come from their record.
+      if (existing && (f.id === 'name' || f.id === 'dob')) continue
       if (f.required && !values[f.id]) {
         out[f.id] =
           f.type === 'checkbox'
@@ -113,19 +164,16 @@ export function ApplyPage() {
     inFlight.current = true
     setSubmitting(true)
     try {
-      const applicationId = await backend.submitApplication({
-        name: childName,
-        dob,
-        desiredStartDate: start,
-        criteria: {
-          indigenous: !!values.indigenous,
-          sibling: !!values.sibling,
-          staffChild: !!values.staffChild,
-          neighbourhood: !!values.neighbourhood,
-        },
-        formData: Object.fromEntries(Object.entries(values).filter(([k]) => !SYSTEM_IDS.includes(k))),
-        rankedDaycareIds: rankedIds,
-      })
+      const criteria = {
+        indigenous: !!values.indigenous,
+        sibling: !!values.sibling,
+        staffChild: !!values.staffChild,
+        neighbourhood: !!values.neighbourhood,
+      }
+      const formData = Object.fromEntries(Object.entries(values).filter(([k]) => !SYSTEM_IDS.includes(k)))
+      const applicationId = existing
+        ? await backend.reapply(existing.childId, { desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds })
+        : await backend.submitApplication({ name: childName, dob, desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds })
       toast.success(t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: childName }))
       // My family brings the new child into view (and highlights it).
       navigate('/family', { state: { newApplicationId: applicationId } })
@@ -170,8 +218,41 @@ export function ApplyPage() {
 
       <Card>
         <h3 className="mb-3 font-semibold text-arctic-800">{t('apply.childSection', '1. About your child')}</h3>
+        {eligible.length > 0 && (
+          <fieldset className="mb-4">
+            <legend className="mb-1 text-sm font-medium text-slate-800">{t('apply.forWho', 'Who is this application for?')}</legend>
+            {[...eligible, null].map((c) => (
+              <label key={c?.childId ?? 'new'} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-slate-800">
+                <input
+                  type="radio"
+                  name="apply-for"
+                  className="size-5 shrink-0 accent-arctic-700"
+                  checked={forChild === (c?.childId ?? null)}
+                  onChange={() => {
+                    setForChild(c?.childId ?? null)
+                    fillFrom(c)
+                  }}
+                />
+                {c ? (
+                  <span>
+                    {c.name} <span className="text-slate-600">· {t('apply.bornOn', 'born {{date}}', { date: formatDay(c.dob, lang) })}</span>
+                  </span>
+                ) : (
+                  t('apply.anotherChild', 'Another child')
+                )}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {existing && (
+          <p className="mb-3 text-sm text-slate-700">
+            {t('apply.againNote', 'A new application for {{child}}: every waitlist counts from today. Check the start date and answers below; they’re from last time.', {
+              child: existing.name,
+            })}
+          </p>
+        )}
         <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
-          {schema.fields.map((f: FormField) =>
+          {schema.fields.filter((f) => !(existing && (f.id === 'name' || f.id === 'dob'))).map((f: FormField) =>
             f.type === 'checkbox' ? (
               <div key={f.id} className="sm:col-span-2">
                 <Checkbox
@@ -216,6 +297,14 @@ export function ApplyPage() {
           <p className="mb-3 text-sm text-slate-700">
             {t('apply.fromDaycare', '{{daycare}} is your first choice. Add any others you’d like, in order of preference.', {
               daycare: daycares.find((d) => d.id === fromDaycare)!.name,
+            })}
+          </p>
+        )}
+        {existing && notForChild.size > 0 && (
+          <p className="mb-3 text-sm text-slate-700">
+            {t('apply.notForChild', 'Not available for {{child}}: {{daycares}}, which marked their place inactive.', {
+              child: existing.name,
+              daycares: new Intl.ListFormat(lang, { type: 'conjunction' }).format(daycares.filter((d) => notForChild.has(d.id)).map((d) => d.name)),
             })}
           </p>
         )}

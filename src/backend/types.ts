@@ -112,7 +112,9 @@ export interface FamilyChild {
   dob: string
   desiredStartDate: string
   applicationId: string | null
-  // 'withdrawn' means closed: by the parent, or because no list is left.
+  // The child's most recent application (they can have several over time,
+  // at most one open). 'withdrawn' means closed: by the parent, or because
+  // no list is left.
   applicationStatus: 'pending' | 'enrolled' | 'withdrawn' | null
   enrolledDaycareName: string | null
   offers: OfferView[]
@@ -120,10 +122,27 @@ export interface FamilyChild {
   positions: PositionRow[]
   inactivePlaces: InactivePlace[]
   holdingFee: { id: string; termEnd: string; retainedCount: number } | null
+  // What the family gave last time, to fill in an application again.
+  criteria: PriorityCriteria
+  formData: Record<string, string | boolean>
+  // Daycares that can't be added by re-ranking: places this application
+  // has left (rejoining means a new application, §4.2.4)...
+  leftDaycareIds: string[]
+  // ...and, for any application, daycares that marked the child ineligible.
+  ineligibleDaycareIds: string[]
   // End of a paid holding-fee term still running, even if it keeps no list
   // now. While it runs, keeping lists on a new acceptance costs nothing more
   // (both backends reuse it, §4.2.4).
   feePaidUntil: string | null
+}
+
+// Applying again for a child already on file (persona review #4): name
+// and date of birth come from the child record.
+export interface ReapplyInput {
+  desiredStartDate: string
+  criteria: PriorityCriteria
+  formData: Record<string, string | boolean>
+  rankedDaycareIds: string[]
 }
 
 export interface ApplicationInput {
@@ -258,6 +277,10 @@ export interface Backend {
   getFamily(): Promise<FamilyChild[]>
   // Resolves to the new application's id, so My family can bring it into view.
   submitApplication(input: ApplicationInput): Promise<string>
+  // Resolves to the new application's id.
+  reapply(childId: string, input: ReapplyInput): Promise<string>
+  // The new order of an open application: every current list, plus any new.
+  rerankApplication(applicationId: string, daycareIds: string[]): Promise<void>
   acceptOffer(offerId: string, retainedEntryIds: string[]): Promise<void>
   declineOffer(offerId: string): Promise<void>
   withdraw(applicationId: string, daycareIds: string[] | null): Promise<void>

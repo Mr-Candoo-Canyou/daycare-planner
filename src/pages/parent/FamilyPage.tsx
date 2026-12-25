@@ -241,6 +241,7 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
 
 // One pending consequential action per child card, confirmed in a dialog.
 type Pending =
+  | { kind: 'rerank' }
   | { kind: 'decline'; offer: OfferView }
   | { kind: 'leave'; position: PositionRow }
   | { kind: 'withdraw' }
@@ -252,6 +253,8 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
   const name = child.name
 
   switch (pending.kind) {
+    case 'rerank':
+      return <RerankDialog child={child} onClose={onClose} />
     case 'decline': {
       // Declining takes the child off that daycare's list, like leaving it
       // (Will, 2026-12-17). Other lists are untouched.
@@ -521,6 +524,140 @@ function GlobalView({ child }: { child: FamilyChild }) {
   )
 }
 
+// Change the order of an open application, or add daycares (SPEC
+// §4.2.1(5), persona review #4). Places never change: daycares don't see
+// the ranking. It decides which lists an acceptance keeps (§4.2.3). New
+// daycares start a place today. Leaving a list stays under Manage.
+function RerankDialog({ child, onClose }: { child: FamilyChild; onClose: () => void }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const daycares = useQuery(() => backend.listDaycares())
+  const start = child.positions.map((p) => p.daycareId)
+  const [order, setOrder] = useState<string[]>(start)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const inFlight = useRef(false)
+  const all = daycares.data ?? []
+  const nameOf = (id: string) => all.find((d) => d.id === id)?.name ?? child.positions.find((p) => p.daycareId === id)?.daycareName ?? ''
+  const isNew = (id: string) => !start.includes(id)
+  // Rejoining a list this application left needs a new application (§4.2.4);
+  // a daycare that marked the child ineligible can't be added back.
+  const blocked = new Set([...start, ...child.leftDaycareIds, ...child.ineligibleDaycareIds])
+  const addable = all.filter((d) => !order.includes(d.id) && !blocked.has(d.id))
+  const changed = order.join() !== start.join()
+  const move = (i: number, dir: -1 | 1) =>
+    setOrder((o) => {
+      const j = i + dir
+      if (j < 0 || j >= o.length) return o
+      const copy = [...o]
+      ;[copy[i], copy[j]] = [copy[j], copy[i]]
+      return copy
+    })
+
+  const save = async () => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    setFailed(false)
+    try {
+      await backend.rerankApplication(child.applicationId!, order)
+    } catch {
+      inFlight.current = false
+      setBusy(false)
+      setFailed(true)
+      return
+    }
+    toast.success(t('family.rerankSaved', 'Your ranking for {{child}} is saved.', { child: child.name }))
+    onClose()
+  }
+  const close = () => {
+    if (!inFlight.current) onClose()
+  }
+
+  return (
+    <Modal title={t('family.rerankTitle', 'Your ranking for {{child}}', { child: child.name })} onClose={close}>
+      <p className="text-base text-slate-700">
+        {t('family.rerankWhat', 'Your ranking decides which waitlists you can keep when you accept an offer. Daycares never see it, and {{child}}’s place on each list stays the same.', {
+          child: child.name,
+        })}
+      </p>
+      <ol className="mt-3 space-y-2">
+        {order.map((id, i) => (
+          <li key={id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 p-2">
+            <span className="min-w-0">
+              <span className="block font-medium text-slate-900">
+                #{i + 1} {nameOf(id)}
+              </span>
+              {isNew(id) && (
+                <span className="block text-sm text-emerald-800">
+                  {t('family.rerankNew', 'New: {{child}}’s place counts from today', { child: child.name })}
+                </span>
+              )}
+            </span>
+            <span className="flex shrink-0 gap-1">
+              <Button
+                variant="secondary"
+                size="icon"
+                disabled={i === 0 || busy}
+                onClick={() => move(i, -1)}
+                aria-label={t('family.rerankUp', 'Move {{daycare}} up', { daycare: nameOf(id) })}
+              >
+                ↑
+              </Button>
+              <Button
+                variant="secondary"
+                size="icon"
+                disabled={i === order.length - 1 || busy}
+                onClick={() => move(i, 1)}
+                aria-label={t('family.rerankDown', 'Move {{daycare}} down', { daycare: nameOf(id) })}
+              >
+                ↓
+              </Button>
+              {isNew(id) && (
+                <Button
+                  variant="danger"
+                  size="icon"
+                  disabled={busy}
+                  onClick={() => setOrder((o) => o.filter((x) => x !== id))}
+                  aria-label={t('family.rerankRemoveNew', 'Don’t add {{daycare}}', { daycare: nameOf(id) })}
+                >
+                  ✕
+                </Button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {addable.length > 0 && (
+        <div className="mt-3">
+          <div className="text-sm font-medium text-slate-800">{t('family.rerankAdd', 'Add a daycare')}</div>
+          <div className="mt-1 flex flex-wrap gap-2">
+            {addable.map((d) => (
+              <Button key={d.id} variant="secondary" disabled={busy} onClick={() => setOrder((o) => [...o, d.id])}>
+                + {d.name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      <Note className="mt-3">{t('family.rerankLeaveNote', 'To leave a waitlist, use “Leave” under Manage.')}</Note>
+      {failed && (
+        <Note tone="error" className="mt-3">
+          <p role="alert">{t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.')}</p>
+        </Note>
+      )}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={close} disabled={busy}>
+          {t('common.cancel', 'Cancel')}
+        </Button>
+        <Button onClick={save} busy={busy} disabled={!changed}>
+          {t('family.rerankSave', 'Save ranking')}
+        </Button>
+      </div>
+    </Modal>
+  )
+}
+
 // Leaving lists, withdrawing and stopping the fee, kept out of the way of
 // the page's information (UX-10). Each choice still asks first.
 function ManageSheet({ child, onPick, onClose }: { child: FamilyChild; onPick: (p: Pending) => void; onClose: () => void }) {
@@ -528,8 +665,15 @@ function ManageSheet({ child, onPick, onClose }: { child: FamilyChild; onPick: (
   return (
     <Modal title={t('family.manageTitle', 'Manage {{child}}’s waitlists', { child: child.name })} onClose={onClose}>
       <div className="-mx-3 divide-y divide-slate-100">
-        {child.positions.length > 0 && (
+        {child.applicationStatus === 'pending' && (
           <div className="pb-1">
+            <SheetAction hint={t('family.rerankHint', 'Reorder, or add daycares. Places on the lists stay the same.')} onClick={() => onPick({ kind: 'rerank' })}>
+              {t('family.rerank', 'Change your ranking…')}
+            </SheetAction>
+          </div>
+        )}
+        {child.positions.length > 0 && (
+          <div className="py-1">
             {child.positions.map((p) => (
               <SheetAction
                 key={p.entryId}
@@ -693,6 +837,15 @@ function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlig
             daycares: listOf(lang, held),
           })}
         </Note>
+      )}
+
+      {child.applicationStatus === 'withdrawn' && !child.enrolledDaycareName && (
+        <div className="mt-3">
+          {/* Persona review #4: reuses this child's record; every place starts from today. */}
+          <Link to={`/apply?child=${child.childId}`} className={buttonClass('primary')}>
+            {t('family.applyAgain', 'Apply again for {{child}}', { child: child.name })}
+          </Link>
+        </div>
       )}
 
       {canManage && (

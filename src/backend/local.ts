@@ -41,6 +41,8 @@ import {
   openSpotsByGroup,
   orderedWaitlist,
   positionOf,
+  reapply as reapplyFor,
+  rerankApplication,
   suppressSmall,
   tierIndexFor,
   withdraw,
@@ -187,7 +189,9 @@ export function createLocalBackend(): Backend {
       return db.children
         .filter((c) => c.parentUserId === u.id)
         .map((child) => {
-          const application = db.applications.find((a) => a.childId === child.id) ?? null
+          // The most recent application; earlier ones are closed.
+          const application =
+            db.applications.filter((a) => a.childId === child.id).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0] ?? null
           const enrolment = activeEnrolment(db, child.id)
           const holdingFee =
             db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid') ?? null
@@ -290,6 +294,12 @@ export function createLocalBackend(): Backend {
               : null,
             feePaidUntil:
               db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid' && h.termEnd > now)?.termEnd ?? null,
+            criteria: { ...child.criteria },
+            formData: { ...child.formData },
+            leftDaycareIds: application
+              ? db.entries.filter((e) => e.applicationId === application.id && e.status === 'released').map((e) => e.daycareId)
+              : [],
+            ineligibleDaycareIds: db.entries.filter((e) => e.childId === child.id && e.status === 'ineligible').map((e) => e.daycareId),
           }
         })
     },
@@ -341,6 +351,21 @@ export function createLocalBackend(): Backend {
       })
     },
 
+    async reapply(childId, input) {
+      return change((db) => {
+        const u = requireUser(db)
+        if (childById(db, childId).parentUserId !== u.id) throw new Error('not your child')
+        return reapplyFor(db, childId, input, u.id, nowIso())
+      })
+    },
+    async rerankApplication(applicationId, daycareIds) {
+      change((db) => {
+        const u = requireUser(db)
+        const application = db.applications.find((a) => a.id === applicationId)
+        if (!application || childById(db, application.childId).parentUserId !== u.id) throw new Error('not your application')
+        rerankApplication(db, applicationId, daycareIds, u.id, nowIso())
+      })
+    },
     async acceptOffer(offerId, retainedEntryIds) {
       change((db) => acceptOffer(db, offerId, retainedEntryIds, requireUser(db).id, nowIso()))
     },

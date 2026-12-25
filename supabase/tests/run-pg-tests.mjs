@@ -829,5 +829,69 @@ await test('the applicant view refuses other daycares, parents, anon, and places
   assert(still.rows[0].child_name === 'Vic Tremblay', 'Tundra still sees them')
 })
 
+// --- re-rank and re-apply (00015; §4.2.1(5), persona review #4) --------------
+await test('re-ranking keeps every date added; a new daycare starts a place today', async () => {
+  const wes = await paulApplies('Wes Akavak', [SIKU, UKIUQ])
+  await pg.exec(`update public.waitlist_entries set date_added = now() - interval '30 days' where application_id = '${wes.app}'`)
+  const before = (await as(PAUL, `select daycare_id, date_added from waitlist_entries where application_id = '${wes.app}'`)).rows
+  await as(PAUL, `select public.rerank_application('${wes.app}', array['${UKIUQ}', '${UMIAQ}', '${SIKU}']::uuid[])`)
+  const after = Object.fromEntries(
+    (await as(PAUL, `select daycare_id, rank, date_added, status from waitlist_entries where application_id = '${wes.app}'`)).rows.map((r) => [r.daycare_id, r])
+  )
+  assert(after[UKIUQ].rank === 1 && after[UMIAQ].rank === 2 && after[SIKU].rank === 3, JSON.stringify(after))
+  for (const b of before) assert(after[b.daycare_id].date_added.getTime() === b.date_added.getTime(), 'date added unchanged')
+  assert(Date.now() - after[UMIAQ].date_added.getTime() < 60_000 && after[UMIAQ].status === 'active', 'new place dated now')
+  const aud = await as(U.will, `select count(*)::int n from audit_log where action = 'application.reranked' and detail like '%1 new%'`)
+  assert(aud.rows[0].n === 1, 'audited')
+})
+
+await test('re-ranking can’t drop, repeat or bring back a list, and only the parent can do it', async () => {
+  const xan = await paulApplies('Xan Akavak', [SIKU, UKIUQ])
+  await expectError(as(PAUL, `select public.rerank_application('${xan.app}', array['${SIKU}']::uuid[])`), 'stay ranked')
+  await expectError(as(PAUL, `select public.rerank_application('${xan.app}', array['${SIKU}', '${SIKU}', '${UKIUQ}']::uuid[])`), 'once')
+  await expectError(as(U.marc, `select public.rerank_application('${xan.app}', array['${UKIUQ}', '${SIKU}']::uuid[])`), 'not your application')
+  await expectError(as(U.rhoda, `select public.rerank_application('${xan.app}', array['${UKIUQ}', '${SIKU}']::uuid[])`), 'not your application')
+  await as(PAUL, `select public.withdraw_application('${xan.app}', array['${UKIUQ}']::uuid[])`)
+  await expectError(as(PAUL, `select public.rerank_application('${xan.app}', array['${SIKU}', '${UKIUQ}']::uuid[])`), 'already left')
+  await as(PAUL, `select public.rerank_application('${xan.app}', array['${SIKU}']::uuid[])`)
+  const left = (await as(PAUL, `select rank from waitlist_entries where application_id = '${xan.app}' and daycare_id = '${UKIUQ}'`)).rows[0]
+  assert(left.rank === 2, `the place left sorts after: ${left.rank}`)
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select public.rerank_application('${xan.app}', array['${SIKU}']::uuid[])`), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+})
+
+await test('applying again reuses the child, starts places now, and refuses an open application or a spot', async () => {
+  // Bea declined Siku's offer on her only list earlier, so her application closed.
+  const beaChild = (await as(PAUL, `select child_id from waitlist_entries where application_id = '${bea.app}'`)).rows[0].child_id
+  const children = Number((await as(PAUL, `select count(*) from children`)).rows[0].count)
+  const r = await as(PAUL, `select public.reapply('${beaChild}', ${PAST_START}, '{"sibling": true}', '{}', array['${SIKU}', '${UKIUQ}']::uuid[]) as id`)
+  const app2 = r.rows[0].id
+  assert(Number((await as(PAUL, `select count(*) from children`)).rows[0].count) === children, 'no new child record')
+  assert((await status('applications', app2)) === 'pending' && (await status('applications', bea.app)) === 'withdrawn', 'new one open, old one closed')
+  const places = (await as(PAUL, `select daycare_id, rank, status from waitlist_entries where application_id = '${app2}' order by rank`)).rows
+  assert(places.length === 2 && places[0].daycare_id === SIKU && places.every((p) => p.status === 'active'), JSON.stringify(places))
+  assert((await status('waitlist_entries', bea.entry[SIKU])) === 'released', 'the old place stays released')
+  const crit = (await as(PAUL, `select criteria_sibling from children where id = '${beaChild}'`)).rows[0]
+  assert(crit.criteria_sibling === true, 'answers updated')
+  await expectError(as(PAUL, `select public.reapply('${beaChild}', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`), 'open application')
+  await expectError(as(U.marc, `select public.reapply('${beaChild}', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`), 'not your child')
+  // Kim holds a spot at Ukiuq (accepted earlier): no new application.
+  const kimChild = (await as(PAUL, `select child_id from waitlist_entries where application_id = '${kim.app}' limit 1`)).rows[0].child_id
+  await pg.exec(`update public.applications set status = 'withdrawn' where id = '${kim.app}'`) // even if it were closed
+  await expectError(as(PAUL, `select public.reapply('${kimChild}', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`), 'enrolled')
+})
+
+await test('a daycare that marked the child ineligible can’t be added back', async () => {
+  // Jon's only list, Siku, marked him ineligible earlier; his application closed.
+  const jonChild = (await as(PAUL, `select child_id from waitlist_entries where application_id = '${jon.app}'`)).rows[0].child_id
+  await expectError(as(PAUL, `select public.reapply('${jonChild}', ${PAST_START}, '{}', '{}', array['${UKIUQ}', '${SIKU}']::uuid[])`), 'ineligible')
+  const app2 = (await as(PAUL, `select public.reapply('${jonChild}', ${PAST_START}, '{}', '{}', array['${UKIUQ}']::uuid[]) as id`)).rows[0].id
+  await expectError(as(PAUL, `select public.rerank_application('${app2}', array['${UKIUQ}', '${SIKU}']::uuid[])`), 'ineligible')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

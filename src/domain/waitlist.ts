@@ -12,6 +12,7 @@ import type {
   Daycare,
   GroupStatus,
   Offer,
+  PriorityCriteria,
   Tier,
   User,
   WaitlistEntry,
@@ -520,6 +521,88 @@ export function withdraw(
     `Application ${applicationId}: withdrew from ${daycareIds ? daycareIds.length : 'all'} waitlist(s)`,
     nowIso
   )
+}
+
+// --------------------------------------------------- re-rank and re-apply
+
+// Re-rank an open application (SPEC §4.2.1(5), persona review #4).
+// `daycareIds` is the new order: every daycare the child is still waiting
+// at, plus any new ones. Existing places keep their date added, so a new
+// order never costs a place; a new daycare starts a place dated now.
+// Leaving a list is withdraw(), with its own confirmation, so a place can't
+// be dropped here by leaving it out. A daycare this application has already
+// left can't come back in it: "rejoining means reapplying" (§4.2.4).
+// SQL twin: public.rerank_application() (00015).
+export function rerankApplication(db: DB, applicationId: string, daycareIds: string[], actor: string, nowIso: string): void {
+  const application = db.applications.find((a) => a.id === applicationId)
+  if (!application || application.status !== 'pending') throw new Error('application not open')
+  if (daycareIds.length === 0 || new Set(daycareIds).size !== daycareIds.length) throw new Error('rank each daycare once')
+  const entries = db.entries.filter((e) => e.applicationId === applicationId)
+  const active = entries.filter((e) => e.status === 'active')
+  if (active.some((e) => !daycareIds.includes(e.daycareId))) throw new Error('every current waitlist must stay ranked')
+  for (const id of daycareIds) {
+    if (!db.daycares.some((d) => d.id === id)) throw new Error('unknown daycare')
+    if (entries.some((e) => e.daycareId === id && e.status !== 'active')) throw new Error('this application has already left that waitlist')
+    if (markedIneligible(db, application.childId, id)) throw new Error('that daycare marked this child ineligible')
+  }
+  let added = 0
+  daycareIds.forEach((daycareId, i) => {
+    const e = active.find((x) => x.daycareId === daycareId)
+    if (e) e.rank = i + 1
+    else {
+      db.entries.push({ id: newId('we'), applicationId, childId: application.childId, daycareId, rank: i + 1, dateAdded: nowIso, status: 'active', notes: [] })
+      added += 1
+    }
+  })
+  // Places no longer on a list sort after the ranked ones.
+  entries
+    .filter((e) => e.status !== 'active')
+    .sort((a, b) => a.rank - b.rank)
+    .forEach((e, i) => (e.rank = daycareIds.length + i + 1))
+  application.rankedDaycareIds = [...daycareIds]
+  audit(db, actor, 'application.reranked', `Application ${applicationId}: ranked ${daycareIds.length} daycare(s), ${added} new`, nowIso)
+}
+
+// A daycare's "ineligible for our centre" (§4.3) outlasts the application
+// it was made on: a new application or a re-rank can't add that daycare
+// back (asked Will to confirm, NIGHTLY.md).
+export function markedIneligible(db: DB, childId: string, daycareId: string): boolean {
+  return db.entries.some((e) => e.childId === childId && e.daycareId === daycareId && e.status === 'ineligible')
+}
+
+export interface ReapplyInput {
+  desiredStartDate: string
+  criteria: PriorityCriteria
+  formData: Record<string, string | boolean>
+  rankedDaycareIds: string[]
+}
+
+// Apply again for a child whose application closed (persona review #4):
+// a new application on the same child record, so nothing is typed twice.
+// Every place starts from today; places from the closed application stay
+// released (§4.2.4). Not while the child has an open application or a
+// spot. The start date, priority answers and form answers may have
+// changed, so they're updated. SQL twin: public.reapply() (00015).
+export function reapply(db: DB, childId: string, input: ReapplyInput, actor: string, nowIso: string): string {
+  const child = childById(db, childId)
+  if (db.applications.some((a) => a.childId === childId && a.status !== 'withdrawn')) throw new Error('already has an open application')
+  if (activeEnrolment(db, childId)) throw new Error('already enrolled')
+  const ranked = input.rankedDaycareIds
+  if (ranked.length === 0) throw new Error('rank at least one daycare')
+  if (new Set(ranked).size !== ranked.length) throw new Error('rank each daycare once')
+  if (ranked.some((id) => markedIneligible(db, childId, id))) throw new Error('that daycare marked this child ineligible')
+  child.desiredStartDate = input.desiredStartDate
+  child.criteria = { ...input.criteria }
+  child.formData = { ...input.formData }
+  child.formSchemaVersion = db.formSchema.version
+  const applicationId = newId('app')
+  db.applications.push({ id: applicationId, childId, submittedAt: nowIso, status: 'pending', rankedDaycareIds: [...ranked] })
+  ranked.forEach((daycareId, i) =>
+    db.entries.push({ id: newId('we'), applicationId, childId, daycareId, rank: i + 1, dateAdded: nowIso, status: 'active', notes: [] })
+  )
+  audit(db, actor, 'application.submitted', `Child ${childId}: applied again to ${ranked.length} daycare(s)`, nowIso)
+  notifyParentOfChild(db, childId, 'application', `Application received — you are on ${ranked.length} waitlist(s). No fee applies.`, nowIso)
+  return applicationId
 }
 
 // ----------------------------------------------------------- holding fee
