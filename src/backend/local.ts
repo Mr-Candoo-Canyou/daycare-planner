@@ -48,6 +48,7 @@ import {
   rerankApplication,
   suppressSmall,
   tierIndexFor,
+  waitlistBand,
   withdraw,
 } from '../domain/waitlist'
 
@@ -169,7 +170,7 @@ export function createLocalBackend(): Backend {
         photoEmoji: d.photoEmoji,
         capacity: d.capacity,
         availability: availabilityByGroup(db, d.id, now),
-        waitlistCount: orderedWaitlist(db, d.id).length,
+        waitlistBand: waitlistBand(orderedWaitlist(db, d.id).length),
       }))
     },
 

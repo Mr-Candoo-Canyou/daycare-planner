@@ -742,6 +742,19 @@ export function globalView(db: DB, applicationId: string, nowIso?: string): Glob
 // ------------------------------------------------------ funder aggregates
 
 // Small-cell suppression (§4.8): buckets under 5 report as "<5".
+// Public waitlist sizes are banded (persona review #9): logged-out
+// visitors were the only audience shown exact counts, in a small community
+// where the funder view already suppresses anything under 5. SQL twin:
+// public.directory_waitlist_bands() (00017).
+export type WaitlistBand = 'none' | 'under5' | 'from5to9' | 'from10to19' | 'from20'
+export function waitlistBand(n: number): WaitlistBand {
+  if (n <= 0) return 'none'
+  if (n < 5) return 'under5'
+  if (n < 10) return 'from5to9'
+  if (n < 20) return 'from10to19'
+  return 'from20'
+}
+
 export function suppressSmall(n: number): string {
   return n > 0 && n < 5 ? '<5' : String(n)
 }

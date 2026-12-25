@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
 import { AGE_GROUPS } from '../domain/types'
 import { Badge, buttonClass, Card, EmptyState, queryFallback, SectionTitle } from '../components/ui'
-import { StatusDot, groupNameWithAges, statusLabel, statusMeaning } from '../components/Availability'
+import { StatusDot, groupNameWithAges, statusLabel, statusMeaning, waitlistBandLabel } from '../components/Availability'
 import { loginFor, useSession } from '../auth'
 
 export function DaycareDetailPage() {
@@ -43,6 +43,15 @@ export function DaycareDetailPage() {
             <div className="text-sm text-slate-500">{daycare.address}</div>
           </div>
         </div>
+        {/* Near the top, where a phone shows it without scrolling (UX-5, persona review #9).
+            Every daycare always accepts applications; a full one takes them onto its waitlist.
+            Starts the application with this daycare as first choice, through sign-in if needed (UX-7). */}
+        <Link
+          className={`${buttonClass('primary')} mt-4 w-full sm:w-auto`}
+          to={grant?.role === 'parent' ? `/apply?daycare=${daycare.id}` : loginFor(`/apply?daycare=${daycare.id}`)}
+        >
+          {t('daycare.applyCta', 'Apply through the unified application')}
+        </Link>
         <p className="mt-4 text-sm text-slate-700">{daycare.description}</p>
         <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
           <div>
@@ -104,21 +113,12 @@ export function DaycareDetailPage() {
               ))}
           </div>
         </Card>
-        <p className="mt-2 text-xs text-slate-500">
-          {t('daycare.waitlistLength', 'Current waitlist: {{count}} children.', { count: daycare.waitlistCount })}
+        <p className="mt-2 text-sm text-slate-600">
+          {t('daycare.waitlistBand', 'Waitlist: {{band}}.', { band: waitlistBandLabel(t, daycare.waitlistBand) })}{' '}
+          {t('daycare.waitlistBandWhy', 'Shown as a range so no family can be picked out.')}
         </p>
       </div>
 
-      <div className="mt-6 flex items-center gap-3">
-        {/* Every daycare always accepts applications; a full one takes them onto its waitlist. */}
-        {/* Starts the application with this daycare as first choice, through sign-in if needed (UX-7). */}
-        <Link
-          className={buttonClass('primary')}
-          to={grant?.role === 'parent' ? `/apply?daycare=${daycare.id}` : loginFor(`/apply?daycare=${daycare.id}`)}
-        >
-          {t('daycare.applyCta', 'Apply through the unified application')}
-        </Link>
-      </div>
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { AGE_GROUPS } from '../domain/types'
 import type { AgeGroup, GroupStatus } from '../domain/types'
+import type { WaitlistBand } from '../domain/waitlist'
 
 // Per-age-group availability (Will, 2026-12-11): always derived from open
 // spots, shown to the public as a status only, never as counts.
@@ -33,6 +34,22 @@ export function statusMeaning(t: TFunction, s: GroupStatus): string {
       return t('availability.waitlistMeaning', 'No room for new families right now. You can still apply and join the waitlist.')
     case 'not_offered':
       return t('availability.notOfferedMeaning', 'This daycare doesn’t take children this age.')
+  }
+}
+
+/** A public waitlist size, as a range (persona review #9). */
+export function waitlistBandLabel(t: TFunction, b: WaitlistBand): string {
+  switch (b) {
+    case 'none':
+      return t('waitlist.bandNone', 'No waitlist')
+    case 'under5':
+      return t('waitlist.bandUnder5', 'Fewer than 5 waiting')
+    case 'from5to9':
+      return t('waitlist.band5to9', '5–9 waiting')
+    case 'from10to19':
+      return t('waitlist.band10to19', '10–19 waiting')
+    case 'from20':
+      return t('waitlist.band20', '20 or more waiting')
   }
 }
 

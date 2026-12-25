@@ -4,6 +4,7 @@
 //   supabase.ts — production adapter over supabase-js (RLS + RPCs)
 // Selection happens in index.ts from VITE_SUPABASE_URL/_ANON_KEY.
 
+import type { WaitlistBand } from '../domain/waitlist'
 import type {
   AgeGroup,
   AuditEntry,
@@ -61,7 +62,8 @@ export interface DaycareCard {
   // Derived per age group from open spots vs. children waiting. Statuses
   // only: the public never sees the enrolment or open-spot counts behind them.
   availability: Record<AgeGroup, GroupStatus>
-  waitlistCount: number
+  // A range, never the exact count (persona review #9; SQL 00017).
+  waitlistBand: WaitlistBand
 }
 
 // --------------------------------------------------------------- parent

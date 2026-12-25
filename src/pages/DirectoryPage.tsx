@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
-import { AvailabilityStrip } from '../components/Availability'
+import { AvailabilityStrip, waitlistBandLabel } from '../components/Availability'
 import { Badge, Card, queryFallback } from '../components/ui'
 
 // Public directory (SPEC §4.1) — no login required.
@@ -38,7 +38,7 @@ export function DirectoryPage() {
                   <AvailabilityStrip availability={d.availability} />
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
-                  <Badge>{t('directory.waitlistCount', '{{count}} on waitlist', { count: d.waitlistCount })}</Badge>
+                  <Badge>{waitlistBandLabel(t, d.waitlistBand)}</Badge>
                   {d.languages.map((l) => (
                     <Badge key={l} tone="blue">
                       {l}

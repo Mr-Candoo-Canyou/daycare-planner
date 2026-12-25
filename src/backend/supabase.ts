@@ -25,6 +25,7 @@ import type {
 import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, Tier } from '../domain/types'
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded } from '../domain/waitlist'
+import type { WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
 
@@ -175,10 +176,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         rpc<{ daycare_id: string; infant: GroupStatus; toddler: GroupStatus; preschool: GroupStatus }[]>(
           'directory_availability'
         ),
-        rpc<{ daycare_id: string; waitlist: number }[]>('directory_waitlist_sizes'),
+        // Bands, not counts (00017).
+        rpc<{ daycare_id: string; band: WaitlistBand }[]>('directory_waitlist_bands'),
       ])
       const statusById = new Map(availability.map((a) => [a.daycare_id, a]))
-      const sizeById = new Map(sizes.map((s) => [s.daycare_id, Number(s.waitlist)]))
+      const sizeById = new Map(sizes.map((s) => [s.daycare_id, s.band]))
       return daycares.map((d) => {
         const a = statusById.get(d.id as string)
         return {
@@ -202,7 +204,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
             toddler: a?.toddler ?? 'waitlist',
             preschool: a?.preschool ?? 'waitlist',
           },
-          waitlistCount: sizeById.get(d.id as string) ?? 0,
+          waitlistBand: sizeById.get(d.id as string) ?? 'none',
         }
       })
     },

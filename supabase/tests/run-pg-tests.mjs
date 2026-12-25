@@ -482,7 +482,7 @@ await test('anon reads statuses only, and no child, entry, offer or enrolment ro
   await pg.exec(`set role anon; select set_config('test.uid','',false);`)
   try {
     const avail = await pg.query('select * from public.directory_availability()')
-    const sizes = await pg.query('select * from public.directory_waitlist_sizes()')
+    const sizes = await pg.query('select * from public.directory_waitlist_bands()')
     const rows = {}
     for (const t of ['children', 'applications', 'offers', 'enrolments']) {
       rows[t] = (await pg.query(`select count(*)::int n from ${t}`)).rows[0].n
@@ -490,6 +490,11 @@ await test('anon reads statuses only, and no child, entry, offer or enrolment ro
     // Since 00010 anon can't select from waitlist_entries at all.
     await expectError(pg.query('select count(*) from waitlist_entries'), 'permission denied')
     assert(avail.rows.length === 4 && sizes.rows.length === 4, 'one row per daycare')
+    // Bands, not counts (00017).
+    assert(sizes.fields.map((f) => f.name).sort().join(',') === 'band,daycare_id', 'band columns only')
+    const bands = new Set(['none', 'under5', 'from5to9', 'from10to19', 'from20'])
+    assert(sizes.rows.every((r) => bands.has(r.band)), `bands: ${JSON.stringify(sizes.rows)}`)
+    await expectError(pg.query('select * from public.directory_waitlist_sizes()'), 'does not exist')
     const cols = avail.fields.map((f) => f.name).sort().join(',')
     assert(cols === 'daycare_id,infant,preschool,toddler', `statuses only, got columns ${cols}`)
     const allowed = new Set(['open', 'waitlist', 'not_offered'])
@@ -943,6 +948,20 @@ await test('the waitlist line and the helper are the daycare’s alone; no names
   }
   const leaky = await as(U.will, `select count(*)::int n from notifications where event like 'daycare_%' and body ~* 'akavak|tremblay|siku|ukiuq|umiaq'`)
   assert(leaky.rows[0].n === 0, 'no names in admin notification bodies')
+})
+
+// --- public waitlist bands (00017; persona review #9) -------------------------
+await test('public waitlist bands match the real counts', async () => {
+  const counts = (await pg.query(
+    `select d.id, (select count(*)::int from public.waitlist_entries e where e.daycare_id = d.id and e.status = 'active') as n from public.daycares d`
+  )).rows
+  const bands = (await pg.query('select * from public.directory_waitlist_bands()')).rows
+  const band = (n) => (n === 0 ? 'none' : n < 5 ? 'under5' : n < 10 ? 'from5to9' : n < 20 ? 'from10to19' : 'from20')
+  for (const c of counts) {
+    const b = bands.find((x) => x.daycare_id === c.id).band
+    assert(b === band(c.n), `${c.id}: ${c.n} children, band ${b}`)
+  }
+  assert(new Set(bands.map((b) => b.band)).size >= 2, `more than one band exercised: ${bands.map((b) => b.band)}`)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

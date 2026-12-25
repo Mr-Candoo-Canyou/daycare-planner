@@ -51,7 +51,7 @@ integration-tested against a live instance — do that on the staging deploy
 | tier editor (whole-list save) | `public.set_daycare_tiers(daycare, tiers)` | daycare admin; atomic replace |
 | `availabilityByGroup` (directory, daycare page, apply ranking) | `public.directory_availability()` | anon-callable definer; **statuses only** (`app.group_counts()` behind it is not callable by any client role) |
 | `groupCounts` / `openSpotsByGroup` | `app.group_counts(daycare)` | internal; exact per-group counts, for use inside role-checked functions |
-| directory waitlist size | `public.directory_waitlist_sizes()` | anon-callable definer; list length only |
+| directory waitlist size | `public.directory_waitlist_bands()` (00017; was `directory_waitlist_sizes()`) | anon-callable definer; a band (`none`, `under5`, `from5to9`, `from10to19`, `from20`), never the count |
 
 Plain-table reads (directory, own children, own offers, notifications,
 settings) go through the Supabase client directly — RLS in

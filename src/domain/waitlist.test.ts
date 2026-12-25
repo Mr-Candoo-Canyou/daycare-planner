@@ -24,6 +24,7 @@ import {
   rerankApplication,
   DAYCARE_NOTICE,
   suppressSmall,
+  waitlistBand,
   withdraw,
 } from './waitlist'
 
@@ -490,5 +491,11 @@ describe('daycare admins hear about their own offers and new families (persona r
     expect(latest('u_admin_tundra')).toMatchObject({ event: 'daycare_new_application', body: DAYCARE_NOTICE.joined })
     expect(inbox('u_staff_tundra')).toHaveLength(0)
     for (const n of db.notifications) expect(n.body).not.toMatch(/Maata|Elisapee|Sila|Tomasi|Qanatsiaq|Kilabuk|Arreak|Aakuluk|Tundra/)
+  })
+})
+
+describe('public waitlist sizes are banded (persona review #9)', () => {
+  it('bands match the SQL function', () => {
+    expect([0, 1, 4, 5, 9, 10, 19, 20, 57].map(waitlistBand)).toEqual(['none', 'under5', 'under5', 'from5to9', 'from5to9', 'from10to19', 'from10to19', 'from20', 'from20'])
   })
 })

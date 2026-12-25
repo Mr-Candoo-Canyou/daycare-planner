@@ -122,7 +122,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - The data is there: a decline leaves the offer `declined`, a second miss leaves it `expired` with the place released. On phones the waitlist is cards (2026-12-22); the line fits where the `RowStatus` badges go, or above the tier groups. Update the waitlist page's privacy note ("when a family leaves the list, no reason is attached") to match, and keep names out of notification bodies as for parents. SPEC §4.2.3, §5 and §8 already say this.
 - [x] Persona review #8 (done 2026-12-25; see the log): flag waitlisted children who have aged out of what a daycare serves.
   - Not done: telling the family when it happens (a notification the day a child crosses into a group the daycare doesn't take). It needs a daily job on the server, like the offer-expiry sweep; the flag shows whenever they look.
-- [ ] Persona review #9: band public waitlist sizes on the directory and detail pages (the SQL side is `directory_waitlist_sizes()`), and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is done (2026-12-12).
+- [x] Persona review #9 (done 2026-12-25, `00017`; see the log): band public waitlist sizes on the directory and detail pages (the SQL side is `directory_waitlist_sizes()`), and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is done (2026-12-12).
 - [ ] **Funder dashboard clarity** (UX-11).
   - Add a headline count of unique children waiting.
   - Add a "data as of" time.
@@ -164,6 +164,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Persona review #9: banded public waitlist sizes, Apply at the top** (end-of-week).
+  - **Bands, not counts:** the directory cards and daycare pages show "No waitlist", "Fewer than 5 waiting", "5–9 waiting", "10–19 waiting" or "20 or more waiting", and the daycare page adds "Shown as a range so no family can be picked out." New migration `00017_banded_waitlist_sizes.sql` drops `directory_waitlist_sizes()` and adds `directory_waitlist_bands()`, so exact counts never reach anonymous visitors at all; engine twin `waitlistBand()`. "Under 5" matches the funder side's small-cell rule; zero stays exact (nobody to identify).
+  - **Apply near the top:** the daycare page's one Apply button moved into the header card, right under the name and address: full width on phones and inside the first screen at 390 px (it was the last thing on a 1,228 px page).
+  - **My call, easy to revisit:** the band edges (5, 10, 20).
+  - **Checks:** `npm ci`, 58 unit tests (1 new), `test:db` 61 (1 new: bands match the real counts for every daycare, more than one band exercised; the anon test now checks band columns only and that the count function is gone), `test:parity` 0 mismatches, build, i18n extract (521 strings). Walk at 390 px and 1280 px: every step passes, no console errors. A throwaway Playwright script (not committed) ran 18 checks at both widths: bands on the directory (Aakuluk "5–9", Nanuq "No waitlist"), no exact count anywhere, one Apply link inside the first screen, the band line on the daycare page, no overflow.
+  - JS is +0.3 KB gzipped (145.1 KB).
+  - Next: **Funder dashboard clarity** (UX-11).
 - **2026-12-25, Persona review #8: places at a daycare that doesn't take the child's age group** (end-of-week).
   - **Families:** when a daycare on the child's list has no room for the age group they need (on their start date, or today once it's passed, §4.2.7), My family keeps the place and flags it: the row says "No preschool room", and an amber note says "Aakuluk Daycare doesn’t take children in the Preschool (3–5 years) group, which Joanasie Qanatsiaq needs. Joanasie Qanatsiaq can stay on its list, but it can’t offer them a spot at this age. To leave the list, use Manage." (one note for several daycares). That covers both a child who ages out and one who applied for a group the daycare never had.
   - **Daycares:** the row gets "No room for their age group", and no "Next offer" (since 2026-12-25's per-room offers, they never come up for a spot there).
