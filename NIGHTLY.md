@@ -97,12 +97,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Name the waitlists that accepting releases.
   - Make each notification open what it's about. Drop vendor names and per-channel badges from parent-facing copy.
   - After accepting, show next steps.
-- [ ] **Apply flow** (UX-7).
+- [x] **Apply flow** (UX-7). Done 2026-12-25 (see the log), except picking an existing child, which moved to persona review #4 because it needs the same backend change as re-applying.
   - Keep the parent's intent through sign-in (return to `/apply`), and pre-add the daycare they came from.
   - Inline field errors, with focus on the first one.
   - A success toast, then scroll to the new child on My family.
   - Ranking cards already show availability per age group (2026-12-12). Once date of birth and start date are filled in, highlight the group this child needs (`ageGroupNeeded()`).
-  - Let the parent pick an existing child instead of re-typing.
 - [ ] **My family clarity** (UX-10, UX-5).
   - Lead each child's card with one plain sentence ("Maata is #2 at Aakuluk, your first choice").
   - Replace the "children ahead / open spots" totals, which double-count and ignore age group. `application_positions()` still returns a whole-daycare open-spot total; the per-group counts now exist (`groupCounts()` / `app.group_counts()`).
@@ -110,11 +109,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Move the outreach card to the bottom, styled as secondary.
   - The holding-fee line ("Covers N higher-ranked waitlists") counts places that were since released by Leave list or a decline, in both adapters. Count only active places.
   - Missed-offer notes (2026-12-20) sit above the positions table, one per daycare. Fold them into the per-child sentence if that reads better.
-- [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (10 places left; the daycare waitlist was done 2026-12-22, notifications 2026-12-25). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
+- [ ] **Loading and error states on every page** (UX-6). Use `Loading`/`ErrorState` wherever pages `return null` or ignore `query.error` (9 places left; the daycare waitlist was done 2026-12-22, notifications and the apply page 2026-12-25). Catch mutation errors and show them. Add an inline loading shell to `index.html`: it's a blank white page for about 7 s on Slow 3G.
 - [ ] **Applicant view for daycares** (UX-8). A row detail showing date of birth, desired start date and the application's form answers, limited to what SPEC §4.3 allows for the daycare's own applicants. If any Supabase query or RLS changes, `npm run test:db` must pass.
   - Same shape as the 2026-12-24 fix, other side (from reading `00002`/`00003`, not tested): `children_select` lets staff read whole `children` rows (every priority criterion, `form_data`, `parent_user_id`) for any child who was ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Once this view settles which fields a daycare needs, narrow the grant the way `00010` does. How long access should last after a family leaves is the retention question under *Questions for Will*.
 - [ ] Persona review #5: make offers age-group aware (open spots per room; "next eligible" filtered to that room) in both `waitlist.ts` and SQL. Use the shared per-group helpers from 2026-12-12: `openSpotsByGroup()` / `groupCounts()` and `app.group_counts()` (internal; call it only from role-checked functions). Run `npm run test:parity`.
-- [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`. The apply page already promises "You can edit rankings".
+- [ ] Persona review #4: let a family re-apply after withdrawing (reusing the child record), and re-rank an active application without resetting `date_added`.
+  - Also from UX-7: on the apply page, let the parent pick an existing child instead of re-typing. Both backends always create a new child today (`submit_application` inserts one), so this needs an "apply for this child" path in both, refusing a child who already has an open application.
+  - Since 2026-12-25 the apply page no longer promises "You can edit rankings" (it says what's true: leave individual lists or withdraw). Put the promise back when re-ranking exists.
   - Since 2026-12-25 an application also closes when a daycare marks the child's last list ineligible, and My family says so ("isn't on any other waitlist, so the application is closed"). There's no next step offered yet; once re-applying exists, link it from that note and from the "Application closed" badge's card.
 - [ ] Persona review #7: notifications for daycare admins (accepted, declined, expired, new application).
   - Will, 2026-12-21: **daycares must be told when a family declines their offer, and when a second unanswered offer takes the child off their list.** Both ways: a line on the waitlist page (e.g. "Maata's family declined your offer on Tue 22 Dec") and a notification to the daycare admin. Only these two exits are named; acceptance elsewhere, withdrawal and fee lapse still look like the list advancing. Will chose to keep this here in the queue rather than do it first.
@@ -157,6 +158,22 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Apply flow** (UX-7) (end-of-week).
+  - **Intent survives sign-in.** A daycare page's Apply button now goes to `/apply?daycare=<id>`, or for a signed-out visitor to `/login?next=…`, which says "Sign in to apply. You’ll come straight back to your application." After signing in (demo picker or Supabase password sign-in) they land on the form with that daycare as choice #1 ("Tundra Buds Early Learning is your first choice. Add any others you’d like, in order of preference."). Any signed-out visit to a role page now goes to sign-in with `next` too, instead of to `/login` and then the role's home.
+    - `next` only accepts paths in this app (`/…`, not `//host` or `/\host`, not `/login`), checked by `nextPath()` in `auth.ts`. A signed-in account that can't use the page is sent to its own home by `RequireRole`, as before.
+    - The Apply button is a link styled as a button now (it was a `<button>` inside an `<a>`).
+  - **Validation shows every problem at once,** under its field (the kit's `Field`, `inputClass` and `Checkbox`), with focus on the first; the ranking error sits in the ranking card and takes focus if it's the only one. Editing a field clears its error, and adding a daycare clears the ranking error. New checks: a birthday can't be in the future, and the start date can't be before it (also set as the date inputs' `max`/`min`). A failed submit shows inline with `role="alert"`.
+  - **Age group:** once both dates make sense, the ranking card says "On the start date you chose, Test Child will need a spot in the Toddler (18–35 months) group. It’s outlined on each daycare below." and each card outlines that group (new `highlight` prop on `AvailabilityStrip`, with a screen-reader label). A daycare that doesn't offer it gets a warning: "Nanuq Playhouse doesn’t take children in the Infant group, so it can’t offer Test Child a spot for that start date." The parent can still apply, as SPEC §4.1 says every daycare accepts applications.
+  - **After submitting:** the toast as before, then My family scrolls the new child's name into view below the sticky header, moves focus to it, and outlines the card for 4 seconds. `submitApplication` now resolves to the new application's id in both adapters (SQL `submit_application` already returned it). The history state is cleared, so Back or reload doesn't repeat it.
+  - **Smaller fixes:** ↑/↓/✕ in the ranking have names ("Move Aakuluk Daycare up") and are 44 px on touch; the submit button is full width on phones (it wrapped to three lines); the note under it no longer promises "You can edit rankings", which doesn't exist yet (persona review #4); `Loading`/`ErrorState` instead of a blank page (one of UX-6's places).
+  - **My calls, easy to revisit:**
+    - Picking an existing child is moved to persona review #4: both backends always create a child, so it needs the same "apply for this child" path as re-applying.
+    - Not done: the Supabase magic link doesn't carry `next` (it would need the deployment's redirect allow-list to include app paths); the "Sibling currently enrolled at a daycare you are applying to" label is IT-managed form text, so it's left to the IT panel item.
+  - **Checks:** `npm ci`, 43 unit tests, 47 DB tests (the adapter changed), build, i18n extract (435 strings). No SQL or availability change.
+    - Walk at 390 px and 1280 px: every step passes, no console errors. New step `04a-apply-from-daycare`; step 04 follows the link. Phone tap targets under 44 px on the apply page: 5 → 1 (empty), 11 → 1 (filled); phone total 32 % (219 of 682), was 36 %.
+    - A throwaway Playwright script (not committed) ran 71 checks at both widths: the `next` round trip and its note, the daycare pre-added, the parent's direct link; all three required fields flagged at once with focus on the name, errors clearing as you type, the future-birthday and start-before-birthday checks, focus on the ranking error when it's the only one; the toddler line and outline, the Nanuq infant warning, arrow names and sizes, a one-line submit button, no overflow; after submitting, focus on the new child's name, in view below the header, outlined, then not; signed-out `/family` round trip, a daycare admin sent home; `//host` and `/\host` ignored; an unknown `?daycare=` ignored.
+    - JS is +2.1 KB gzipped (137.4 KB).
+  - Next: **My family clarity**.
 - **2026-12-25, Offer response** (UX-3) (end-of-week).
   - **Deadline:** the offer banner reads "Reply by Wed 30 Dec, 5:27 p.m. · 5 days left" on Iqaluit's clock, amber "under a day left" in the last 24 hours, and "Your reply was due …" if the sweep hasn't run yet. The weekday-time-and-days-left pieces moved from the daycare waitlist into a shared `src/components/Deadline.tsx` (`useDeadlineWhen`, `TimeLeft`), so parents and daycares read deadlines the same way. The daycare's text is unchanged.
   - **The accept dialog names everything that changes**, and updates as boxes are ticked:

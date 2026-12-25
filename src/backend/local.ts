@@ -284,7 +284,7 @@ export function createLocalBackend(): Backend {
     },
 
     async submitApplication(input) {
-      change((db) => {
+      return change((db) => {
         const u = requireUser(db)
         const now = nowIso()
         const child = {
@@ -326,6 +326,7 @@ export function createLocalBackend(): Backend {
           `Application received — you are on ${input.rankedDaycareIds.length} waitlist(s). No fee applies.`,
           now
         )
+        return appId
       })
     },
 

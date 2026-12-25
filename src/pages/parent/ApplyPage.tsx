@@ -1,88 +1,165 @@
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../../backend'
-import type { FormField } from '../../domain/types'
-import { Badge, Button, Card, SectionTitle, useToast } from '../../components/ui'
-import { AvailabilityStrip } from '../../components/Availability'
+import type { AgeGroup, FormField } from '../../domain/types'
+import { ageGroupNeeded } from '../../domain/waitlist'
+import { Badge, Button, Card, Checkbox, ErrorState, Field, inputClass, Loading, Note, SectionTitle, useToast } from '../../components/ui'
+import { AvailabilityStrip, groupName, groupNameWithAges } from '../../components/Availability'
+
+const SYSTEM_IDS = ['name', 'dob', 'desiredStartDate', 'indigenous', 'sibling', 'staffChild', 'neighbourhood']
+
+/** Today's date ("2026-12-25") on Iqaluit's clock, for date-input limits. */
+function iqaluitToday(): string {
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'America/Iqaluit' }).format(new Date())
+}
 
 // Unified application (SPEC §4.2.1). The form renders dynamically from the
 // IT-Administrator-managed schema; system fields map onto the child record,
 // custom fields land in formData.
+//
+// UX-7: a daycare's Apply button arrives here as /apply?daycare=<id>
+// (through sign-in if needed) with that daycare already first. Every
+// problem shows at its field at once, and focus goes to the first. Once the
+// dates are in, ranking cards outline the age group this child needs.
 export function ApplyPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const schemaQ = useQuery(() => backend.getFormSchema())
   const daycaresQ = useQuery(() => backend.listDaycares())
   const [values, setValues] = useState<Record<string, string | boolean>>({})
-  const [ranked, setRanked] = useState<string[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const fromDaycare = params.get('daycare')
+  const [ranked, setRanked] = useState<string[]>(() => (fromDaycare ? [fromDaycare] : []))
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [rankError, setRankError] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // Bumped on each failed submit, so focus moves after the errors render.
+  const [attempt, setAttempt] = useState(0)
   // A double tap must not send two applications.
   const inFlight = useRef(false)
+  const form = useRef<HTMLDivElement>(null)
   const toast = useToast()
 
+  useEffect(() => {
+    if (attempt === 0) return
+    form.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-error-focus]')?.focus()
+  }, [attempt])
+
   const schema = schemaQ.data
-  const daycares = daycaresQ.data ?? []
-  if (!schema) return null
-  // Every daycare accepts applications; full ones take them onto the waitlist.
-  const available = daycares.filter((d) => !ranked.includes(d.id))
+  if (schemaQ.error && !schema) return <ErrorState onRetry={schemaQ.reload} />
+  if (!schema || !daycaresQ.data) return <Loading />
+  const daycares = daycaresQ.data
+  // A ?daycare= that isn't one of ours is just ignored.
+  const rankedIds = ranked.filter((id) => daycares.some((d) => d.id === id))
+  const available = daycares.filter((d) => !rankedIds.includes(d.id))
+  const today = iqaluitToday()
 
-  const setValue = (id: string, v: string | boolean) => setValues((x) => ({ ...x, [id]: v }))
+  const childName = String(values.name ?? '').trim()
+  const dob = String(values.dob ?? '')
+  const start = String(values.desiredStartDate ?? '')
+  // The group this child will need, once both dates make sense (§4.2.7).
+  const needed: AgeGroup | null =
+    dob && start && dob <= today && start >= dob ? ageGroupNeeded({ dob, desiredStartDate: start }, new Date().toISOString()) : null
+  const who = childName || t('apply.yourChild', 'your child')
 
+  const setValue = (id: string, v: string | boolean) => {
+    setValues((x) => ({ ...x, [id]: v }))
+    if (errors[id]) setErrors(({ [id]: _, ...rest }) => rest)
+  }
+  const add = (id: string) => {
+    setRanked((r) => [...r.filter((x) => rankedIds.includes(x)), id])
+    setRankError(null)
+  }
   const move = (id: string, dir: -1 | 1) =>
-    setRanked((r) => {
+    setRanked(() => {
+      const r = [...rankedIds]
       const i = r.indexOf(id)
       const j = i + dir
       if (i === -1 || j < 0 || j >= r.length) return r
-      const copy = [...r]
-      ;[copy[i], copy[j]] = [copy[j], copy[i]]
-      return copy
+      ;[r[i], r[j]] = [r[j], r[i]]
+      return r
     })
+
+  const validate = (): Record<string, string> => {
+    const out: Record<string, string> = {}
+    for (const f of schema.fields) {
+      if (f.required && !values[f.id]) {
+        out[f.id] =
+          f.type === 'checkbox'
+            ? t('apply.mustTick', 'Tick this box to apply.')
+            : f.type === 'select'
+              ? t('apply.mustChoose', 'Choose one.')
+              : t('apply.mustFill', 'Fill this in.')
+      }
+    }
+    if (dob && dob > today) out.dob = t('apply.dobFuture', 'The date of birth can’t be in the future.')
+    if (dob && start && start < dob) out.desiredStartDate = t('apply.startBeforeDob', 'The start date can’t be before the date of birth.')
+    return out
+  }
 
   const submit = async () => {
     if (inFlight.current) return
-    for (const f of schema.fields) {
-      if (f.required && !values[f.id]) {
-        setError(t('apply.missingField', 'Please fill in “{{field}}”.', { field: f.label }))
-        return
-      }
-    }
-    if (ranked.length === 0) {
-      setError(t('apply.noDaycares', 'Add at least one daycare to your ranked list.'))
+    const found = validate()
+    const noDaycares = rankedIds.length === 0
+    setErrors(found)
+    setRankError(noDaycares ? t('apply.noDaycares', 'Add at least one daycare to your ranked list.') : null)
+    setFailed(null)
+    if (Object.keys(found).length > 0 || noDaycares) {
+      setAttempt((n) => n + 1)
       return
     }
-    const systemIds = ['name', 'dob', 'desiredStartDate', 'indigenous', 'sibling', 'staffChild', 'neighbourhood']
     inFlight.current = true
     setSubmitting(true)
-    setError(null)
     try {
-      await backend.submitApplication({
-        name: String(values.name ?? ''),
-        dob: String(values.dob ?? ''),
-        desiredStartDate: String(values.desiredStartDate ?? ''),
+      const applicationId = await backend.submitApplication({
+        name: childName,
+        dob,
+        desiredStartDate: start,
         criteria: {
           indigenous: !!values.indigenous,
           sibling: !!values.sibling,
           staffChild: !!values.staffChild,
           neighbourhood: !!values.neighbourhood,
         },
-        formData: Object.fromEntries(Object.entries(values).filter(([k]) => !systemIds.includes(k))),
-        rankedDaycareIds: ranked,
+        formData: Object.fromEntries(Object.entries(values).filter(([k]) => !SYSTEM_IDS.includes(k))),
+        rankedDaycareIds: rankedIds,
       })
-      toast.success(
-        t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: String(values.name ?? '').trim() })
-      )
-      navigate('/family')
+      toast.success(t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: childName }))
+      // My family brings the new child into view (and highlights it).
+      navigate('/family', { state: { newApplicationId: applicationId } })
     } catch (e) {
       inFlight.current = false
       setSubmitting(false)
-      setError((e as Error).message)
+      setFailed((e as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
     }
   }
 
+  const fieldControl = (f: FormField) => {
+    const common = {
+      className: inputClass,
+      value: String(values[f.id] ?? ''),
+      onChange: (e: { target: { value: string } }) => setValue(f.id, e.target.value),
+    }
+    if (f.type === 'select')
+      return (
+        <select {...common}>
+          <option value="">—</option>
+          {(f.options ?? []).map((o) => (
+            <option key={o} value={o}>
+              {o}
+            </option>
+          ))}
+        </select>
+      )
+    // Dates: no birthday after today, no start before the birthday.
+    const limits = f.id === 'dob' ? { max: today } : f.id === 'desiredStartDate' && dob ? { min: dob } : {}
+    return <input type={f.type} autoComplete={f.id === 'name' ? 'off' : undefined} {...limits} {...common} />
+  }
+
   return (
-    <div className="mx-auto max-w-3xl">
+    <div ref={form} className="mx-auto max-w-3xl">
       <SectionTitle>{t('apply.title', 'Apply to daycares')}</SectionTitle>
       <p className="mb-4 text-sm text-slate-600">
         {t(
@@ -93,45 +170,29 @@ export function ApplyPage() {
 
       <Card>
         <h3 className="mb-3 font-semibold text-arctic-800">{t('apply.childSection', '1. About your child')}</h3>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {schema.fields.map((f: FormField) => (
-            <div key={f.id} className={f.type === 'checkbox' ? 'sm:col-span-2' : ''}>
-              {f.type === 'checkbox' ? (
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={!!values[f.id]} onChange={(e) => setValue(f.id, e.target.checked)} />
-                  {f.label}
-                </label>
-              ) : (
-                <label className="block text-sm">
-                  <span className="mb-1 block font-medium text-slate-600">
-                    {f.label}
-                    {f.required && <span className="text-rose-500"> *</span>}
-                  </span>
-                  {f.type === 'select' ? (
-                    <select
-                      className="w-full rounded-lg border border-slate-300 px-2 py-1.5"
-                      value={String(values[f.id] ?? '')}
-                      onChange={(e) => setValue(f.id, e.target.value)}
-                    >
-                      <option value="">—</option>
-                      {(f.options ?? []).map((o) => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      type={f.type}
-                      className="w-full rounded-lg border border-slate-300 px-2 py-1.5"
-                      value={String(values[f.id] ?? '')}
-                      onChange={(e) => setValue(f.id, e.target.value)}
-                    />
-                  )}
-                </label>
-              )}
-            </div>
-          ))}
+        <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
+          {schema.fields.map((f: FormField) =>
+            f.type === 'checkbox' ? (
+              <div key={f.id} className="sm:col-span-2">
+                <Checkbox
+                  label={f.label}
+                  checked={!!values[f.id]}
+                  onChange={(e) => setValue(f.id, e.target.checked)}
+                  aria-invalid={errors[f.id] ? true : undefined}
+                  aria-describedby={errors[f.id] ? `apply-error-${f.id}` : undefined}
+                />
+                {errors[f.id] && (
+                  <p id={`apply-error-${f.id}`} className="text-sm font-medium text-rose-700">
+                    {errors[f.id]}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <Field key={f.id} label={f.label} required={f.required} error={errors[f.id]}>
+                {fieldControl(f)}
+              </Field>
+            )
+          )}
         </div>
         <p className="mt-3 text-xs text-slate-500">
           {t(
@@ -143,36 +204,83 @@ export function ApplyPage() {
 
       <Card className="mt-4">
         <h3 className="mb-3 font-semibold text-arctic-800">{t('apply.rankSection', '2. Rank your daycares')}</h3>
-        {ranked.length === 0 && (
+        {needed && (
+          <p className="mb-3 text-sm text-slate-700">
+            {t('apply.needsGroup', 'On the start date you chose, {{child}} will need a spot in the {{group}} group. It’s outlined on each daycare below.', {
+              child: who,
+              group: groupNameWithAges(t, needed),
+            })}
+          </p>
+        )}
+        {fromDaycare && rankedIds[0] === fromDaycare && rankedIds.length === 1 && (
+          <p className="mb-3 text-sm text-slate-700">
+            {t('apply.fromDaycare', '{{daycare}} is your first choice. Add any others you’d like, in order of preference.', {
+              daycare: daycares.find((d) => d.id === fromDaycare)!.name,
+            })}
+          </p>
+        )}
+        {rankedIds.length === 0 && !rankError && (
           <p className="mb-2 text-sm text-slate-500">{t('apply.rankEmpty', 'Add daycares below — your first pick is choice #1.')}</p>
         )}
+        {rankError && (
+          <p data-error-focus tabIndex={-1} className="mb-2 text-sm font-medium text-rose-700 focus:outline-none">
+            {rankError}
+          </p>
+        )}
         <ol className="space-y-2">
-          {ranked.map((id, i) => {
+          {rankedIds.map((id, i) => {
             const d = daycares.find((x) => x.id === id)!
             return (
               <li key={id} className="rounded-lg border border-slate-200 p-2">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <Badge tone="arctic">#{i + 1}</Badge>
                     <span className="text-sm font-medium">
-                      {d.photoEmoji} {d.name}
+                      <span aria-hidden="true">{d.photoEmoji} </span>
+                      {d.name}
                     </span>
                   </div>
-                  <div className="flex gap-1">
-                    <Button variant="secondary" onClick={() => move(id, -1)} disabled={i === 0}>
+                  <div className="flex shrink-0 gap-1">
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      onClick={() => move(id, -1)}
+                      disabled={i === 0}
+                      aria-label={t('apply.moveUp', 'Move {{daycare}} up', { daycare: d.name })}
+                    >
                       ↑
                     </Button>
-                    <Button variant="secondary" onClick={() => move(id, 1)} disabled={i === ranked.length - 1}>
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      onClick={() => move(id, 1)}
+                      disabled={i === rankedIds.length - 1}
+                      aria-label={t('apply.moveDown', 'Move {{daycare}} down', { daycare: d.name })}
+                    >
                       ↓
                     </Button>
-                    <Button variant="danger" onClick={() => setRanked((r) => r.filter((x) => x !== id))}>
+                    <Button
+                      variant="danger"
+                      size="icon"
+                      onClick={() => setRanked(rankedIds.filter((x) => x !== id))}
+                      aria-label={t('apply.remove', 'Remove {{daycare}}', { daycare: d.name })}
+                    >
                       ✕
                     </Button>
                   </div>
                 </div>
                 <div className="mt-2">
-                  <AvailabilityStrip availability={d.availability} />
+                  <AvailabilityStrip availability={d.availability} highlight={needed ?? undefined} />
                 </div>
+                {needed && d.availability[needed] === 'not_offered' && (
+                  <Note tone="warning" className="mt-2">
+                    {t('apply.notOfferedWarn', '{{daycare}} doesn’t take children in the {{group}} group, so it can’t offer {{child}} a spot for that start date.', {
+                      daycare: d.name,
+                      group: groupName(t, needed),
+                      child: who,
+                    })}
+                  </Note>
+                )}
               </li>
             )
           })}
@@ -180,21 +288,26 @@ export function ApplyPage() {
         {available.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
             {available.map((d) => (
-              <Button key={d.id} variant="secondary" onClick={() => setRanked((r) => [...r, d.id])}>
-                + {d.photoEmoji} {d.name}
+              <Button key={d.id} variant="secondary" onClick={() => add(d.id)}>
+                + <span aria-hidden="true">{d.photoEmoji}</span> {d.name}
               </Button>
             ))}
           </div>
         )}
       </Card>
 
-      {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}
-      <div className="mt-4 flex items-center gap-3">
-        <Button onClick={submit} busy={submitting}>
+      {failed && (
+        <Note tone="error" className="mt-3">
+          <p role="alert">{failed}</p>
+        </Note>
+      )}
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+        <Button onClick={submit} busy={submitting} className="w-full sm:w-auto">
           {t('apply.submit', 'Submit application — free')}
         </Button>
-        <span className="text-xs text-slate-500">
-          {t('apply.submitNote', 'You can edit rankings, leave individual waitlists, or withdraw at any time.')}
+        {/* Re-ranking an active application isn't built yet (persona review #4), so it isn't promised. */}
+        <span className="text-sm text-slate-600">
+          {t('apply.submitNoteTrue', 'You can leave individual waitlists, or withdraw, at any time.')}
         </span>
       </div>
     </div>

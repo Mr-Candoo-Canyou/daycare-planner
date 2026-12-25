@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
@@ -397,7 +397,7 @@ function InactiveNote({ child }: { child: FamilyChild }) {
 
 type PlaceRow = { kind: 'active'; place: PositionRow } | { kind: 'inactive'; place: InactivePlace }
 
-function ChildCard({ child }: { child: FamilyChild }) {
+function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlighted?: boolean }) {
   const { t } = useTranslation()
   const deadlineWhen = useDeadlineWhen()
   const [offerModal, setOfferModal] = useState<OfferView | null>(null)
@@ -412,10 +412,13 @@ function ChildCard({ child }: { child: FamilyChild }) {
   ].sort((a, b) => a.place.rank - b.place.rank)
 
   return (
-    <Card className="mb-4">
+    <Card className={`mb-4 transition-shadow ${highlighted ? 'ring-2 ring-arctic-600' : ''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-lg font-semibold text-arctic-800">{child.name}</div>
+          {/* scroll-mt clears the sticky header when a new application is brought into view. */}
+          <h3 id={`child-${child.childId}`} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold text-arctic-800 focus:outline-none">
+            {child.name}
+          </h3>
           <div className="text-xs text-slate-500">
             {t('family.dobLine', 'Born {{dob}} · desired start {{start}}', { dob: child.dob, start: child.desiredStartDate })}
           </div>
@@ -702,6 +705,30 @@ export function FamilyPage() {
   const { t } = useTranslation()
   const { session } = useSession()
   const family = useQuery(() => backend.getFamily(), [session?.userId])
+  const location = useLocation()
+  const navigate = useNavigate()
+  // Arriving from the apply page: bring the new child into view, move focus
+  // to their name, and outline the card for a few seconds (UX-7).
+  const [highlight, setHighlight] = useState<string | null>(
+    () => (location.state as { newApplicationId?: string } | null)?.newApplicationId ?? null
+  )
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!highlight || shown || !family.data) return
+    const child = family.data.find((c) => c.applicationId === highlight)
+    if (!child) return
+    const heading = document.getElementById(`child-${child.childId}`)
+    heading?.scrollIntoView({ block: 'start' })
+    heading?.focus({ preventScroll: true })
+    setShown(true)
+    // Not again on reload or Back.
+    navigate(location.pathname, { replace: true, state: null })
+  }, [highlight, shown, family.data, navigate, location.pathname])
+  useEffect(() => {
+    if (!shown) return
+    const timer = setTimeout(() => setHighlight(null), 4000)
+    return () => clearTimeout(timer)
+  }, [shown])
 
   if (!session) return null
   const children = family.data ?? []
@@ -718,7 +745,7 @@ export function FamilyPage() {
         </EmptyState>
       )}
       {children.map((c) => (
-        <ChildCard key={c.childId} child={c} />
+        <ChildCard key={c.childId} child={c} highlighted={!!highlight && c.applicationId === highlight} />
       ))}
 
       <OutreachCard session={session} />

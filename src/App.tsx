@@ -1,6 +1,6 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
-import { landingFor, useSession } from './auth'
+import { landingFor, loginFor, useSession } from './auth'
 import type { Role } from './domain/types'
 import { DirectoryPage } from './pages/DirectoryPage'
 import { DaycareDetailPage } from './pages/DaycareDetailPage'
@@ -15,8 +15,11 @@ import { ItAdminPage } from './pages/it/ItAdminPage'
 
 function RequireRole({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
   const { grant, loading } = useSession()
+  const location = useLocation()
   // Session resolution is async now — don't redirect while it loads.
   if (loading) return null
+  // Signed out: sign in, then come straight back here (UX-7).
+  if (!grant) return <Navigate to={loginFor(location.pathname + location.search)} replace />
   // Signed-in users on a page their active grant can't see are sent to that
   // grant's home, not /login — this also settles the race when a dual-role
   // account switches context while viewing a role-restricted page.

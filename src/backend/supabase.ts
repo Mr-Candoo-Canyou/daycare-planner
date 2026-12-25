@@ -362,7 +362,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     },
 
     async submitApplication(input: ApplicationInput) {
-      await rpc('submit_application', {
+      // submit_application returns the new application's id.
+      const id = await rpc<string>('submit_application', {
         p_name: input.name,
         p_dob: input.dob,
         p_desired_start: input.desiredStartDate,
@@ -376,6 +377,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         p_ranked_daycares: input.rankedDaycareIds,
       })
       bump()
+      return id
     },
     async acceptOffer(offerId, retainedEntryIds) {
       await rpc('accept_offer', { p_offer: offerId, p_retained: retainedEntryIds })

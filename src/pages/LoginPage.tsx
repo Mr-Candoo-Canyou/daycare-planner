@@ -1,9 +1,20 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { landingFor } from '../auth'
+import { landingFor, nextPath } from '../auth'
 import { backend, useQuery } from '../backend'
-import { Badge, Button, Card, SectionTitle } from '../components/ui'
+import { Badge, Button, Card, Note, SectionTitle } from '../components/ui'
+
+// Says where signing in leads, when it leads back to an application.
+function NextNote({ next }: { next: string | null }) {
+  const { t } = useTranslation()
+  if (!next?.startsWith('/apply')) return null
+  return (
+    <Note tone="info" className="mb-4">
+      {t('login.toApply', 'Sign in to apply. You’ll come straight back to your application.')}
+    </Note>
+  )
+}
 
 const roleTone: Record<string, string> = {
   parent: 'green',
@@ -18,17 +29,19 @@ const roleTone: Record<string, string> = {
 export function LoginPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const next = nextPath(useLocation().search)
 
-  if (backend.mode === 'supabase') return <SupabaseLogin />
+  if (backend.mode === 'supabase') return <SupabaseLogin next={next} />
 
-  return <DemoLogin navigate={navigate} t={t} />
+  return <DemoLogin navigate={navigate} t={t} next={next} />
 }
 
-function DemoLogin({ navigate, t }: { navigate: (to: string) => void; t: (k: string, d: string) => string }) {
+function DemoLogin({ navigate, t, next }: { navigate: (to: string) => void; t: (k: string, d: string) => string; next: string | null }) {
   const users = useQuery(() => backend.listDemoUsers())
   return (
     <div className="mx-auto max-w-2xl">
       <SectionTitle>{t('login.title', 'Sign in')}</SectionTitle>
+      <NextNote next={next} />
       <p className="mb-4 text-sm text-slate-600">
         {t(
           'login.demoNote',
@@ -42,7 +55,8 @@ function DemoLogin({ navigate, t }: { navigate: (to: string) => void; t: (k: str
               className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
               onClick={async () => {
                 await backend.signInDemo(u.id)
-                navigate(landingFor(u.grants[0]))
+                // A page this account can't use sends it on to its own home.
+                navigate(next ?? landingFor(u.grants[0]))
               }}
             >
               <div>
@@ -69,7 +83,7 @@ function DemoLogin({ navigate, t }: { navigate: (to: string) => void; t: (k: str
   )
 }
 
-function SupabaseLogin() {
+function SupabaseLogin({ next }: { next: string | null }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [mode, setMode] = useState<'signin' | 'signup' | 'magic'>('signin')
@@ -86,7 +100,7 @@ function SupabaseLogin() {
       if (mode === 'signin') {
         await backend.signInPassword(email, password)
         const session = await backend.getSession()
-        navigate(landingFor(session ? (session.grants[session.grantIndex] ?? null) : null))
+        navigate(next ?? landingFor(session ? (session.grants[session.grantIndex] ?? null) : null))
       } else if (mode === 'signup') {
         await backend.signUp(email, password, name)
         setStatus(t('login.signupOk', 'Account created — check your email to confirm, then sign in.'))
@@ -102,6 +116,7 @@ function SupabaseLogin() {
   return (
     <div className="mx-auto max-w-sm">
       <SectionTitle>{t('login.title', 'Sign in')}</SectionTitle>
+      <NextNote next={next} />
       <Card>
         <div className="mb-3 flex gap-1">
           {(['signin', 'signup', 'magic'] as const).map((m) => (

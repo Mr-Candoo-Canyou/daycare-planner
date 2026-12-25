@@ -229,7 +229,8 @@ export interface Backend {
 
   // parent
   getFamily(): Promise<FamilyChild[]>
-  submitApplication(input: ApplicationInput): Promise<void>
+  // Resolves to the new application's id, so My family can bring it into view.
+  submitApplication(input: ApplicationInput): Promise<string>
   acceptOffer(offerId: string, retainedEntryIds: string[]): Promise<void>
   declineOffer(offerId: string): Promise<void>
   withdraw(applicationId: string, daycareIds: string[] | null): Promise<void>

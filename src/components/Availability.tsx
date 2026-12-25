@@ -65,13 +65,22 @@ export function StatusDot({ status, className = '' }: { status: GroupStatus; cla
 // Compact three-up strip for directory cards and apply ranking cards.
 // Text wraps rather than truncating: cells are ~100 px wide on a phone,
 // and translated labels will run longer than the English ones.
-export function AvailabilityStrip({ availability }: { availability: Record<AgeGroup, GroupStatus> }) {
+// `highlight` outlines the group a particular child needs (the apply page).
+export function AvailabilityStrip({ availability, highlight }: { availability: Record<AgeGroup, GroupStatus>; highlight?: AgeGroup }) {
   const { t } = useTranslation()
   return (
     <dl className="grid grid-cols-3 gap-1.5" aria-label={t('availability.stripLabel', 'Availability by age group')}>
       {AGE_GROUPS.map((g) => (
-        <div key={g} className="min-w-0 rounded-lg bg-slate-50 px-2 py-1.5 leading-snug break-words">
-          <dt className="text-sm text-slate-500">{groupName(t, g)}</dt>
+        <div
+          key={g}
+          className={`min-w-0 rounded-lg px-2 py-1.5 leading-snug break-words ${
+            g === highlight ? 'bg-white ring-2 ring-arctic-600' : 'bg-slate-50'
+          }`}
+        >
+          <dt className={`text-sm ${g === highlight ? 'font-medium text-arctic-800' : 'text-slate-500'}`}>
+            {groupName(t, g)}
+            {g === highlight && <span className="sr-only"> {t('availability.yourGroup', '(your child’s group)')}</span>}
+          </dt>
           <dd
             className={`mt-0.5 flex items-start gap-1.5 text-sm font-medium ${
               availability[g] === 'not_offered' ? 'text-slate-500' : 'text-slate-800'

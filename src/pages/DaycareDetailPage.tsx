@@ -2,9 +2,9 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
 import { AGE_GROUPS } from '../domain/types'
-import { Badge, Button, Card, SectionTitle } from '../components/ui'
+import { Badge, buttonClass, Card, SectionTitle } from '../components/ui'
 import { StatusDot, groupNameWithAges, statusLabel, statusMeaning } from '../components/Availability'
-import { useSession } from '../auth'
+import { loginFor, useSession } from '../auth'
 
 export function DaycareDetailPage() {
   const { t } = useTranslation()
@@ -96,8 +96,12 @@ export function DaycareDetailPage() {
 
       <div className="mt-6 flex items-center gap-3">
         {/* Every daycare always accepts applications; a full one takes them onto its waitlist. */}
-        <Link to={grant?.role === 'parent' ? '/apply' : '/login'}>
-          <Button>{t('daycare.applyCta', 'Apply through the unified application')}</Button>
+        {/* Starts the application with this daycare as first choice, through sign-in if needed (UX-7). */}
+        <Link
+          className={buttonClass('primary')}
+          to={grant?.role === 'parent' ? `/apply?daycare=${daycare.id}` : loginFor(`/apply?daycare=${daycare.id}`)}
+        >
+          {t('daycare.applyCta', 'Apply through the unified application')}
         </Link>
       </div>
     </div>

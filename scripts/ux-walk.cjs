@@ -160,8 +160,9 @@ async function walk(browser, vp) {
     await page.waitForSelector('h1')
     await shot(page, vp, '03-daycare-detail-nanuq', 'Full toddler/preschool rooms, no infant room')
     await page.goto(BASE + '/daycare/dc_aakuluk')
-    await page.getByRole('button', { name: /Apply through/ }).click()
-    await page.waitForURL('**/login')
+    // A link since 2026-12-25; sign-in carries ?next= back to the application.
+    await page.getByRole('link', { name: /Apply through/ }).click()
+    await page.waitForURL((u) => u.pathname === '/login')
     await shot(page, vp, '04-login-from-apply', 'Signed-out visitor tapped Apply')
     await page.goto(BASE + '/daycare/does-not-exist')
     await page.waitForTimeout(400)
@@ -170,6 +171,16 @@ async function walk(browser, vp) {
     await page.waitForSelector('[role="alertdialog"]')
     await shot(page, vp, '06-demo-reset-confirm')
     await page.getByRole('button', { name: 'Cancel' }).click()
+  })
+
+  // Signing in from a daycare's Apply button lands on the application with that daycare first (2026-12-25)
+  await persona(browser, vp, async (page) => {
+    await page.goto(BASE + '/daycare/dc_tundra')
+    await page.getByRole('link', { name: /Apply through/ }).click()
+    await page.getByRole('button', { name: /Leah Qanatsiaq/ }).click()
+    await page.waitForURL('**/apply?daycare=dc_tundra')
+    await page.waitForSelector('h3')
+    await shot(page, vp, '04a-apply-from-daycare')
   })
 
   // Parent with an open offer: apply, then accept with the holding fee
