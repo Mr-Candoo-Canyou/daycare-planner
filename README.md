@@ -43,7 +43,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            47 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places against real Postgres;
+  tests/            48 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places + per-group open spots against real Postgres;
                     availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)

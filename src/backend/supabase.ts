@@ -329,7 +329,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
 
         const enrolment = enrolments.find((e) => e.child_id === child.id) ?? null
         const fee = holdingFees.find((h) => h.child_id === child.id) ?? null
-        const feeCount = fee ? feeEntries.filter((fe) => fe.holding_fee_id === fee.id).length : 0
+        // Only places still on a list count (released ones keep their row).
+        const activeIds = new Set(places.filter((p) => p.status === 'active').map((p) => p.id))
+        const feeCount = fee ? feeEntries.filter((fe) => fe.holding_fee_id === fee.id && activeIds.has(fe.entry_id)).length : 0
         out.push({
           childId: child.id,
           name: child.name,

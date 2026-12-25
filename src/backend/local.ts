@@ -20,6 +20,7 @@ import {
   acceptOffer,
   activeEnrolment,
   ageGroupFor,
+  ageGroupNeeded,
   audit,
   availabilityByGroup,
   childById,
@@ -35,6 +36,7 @@ import {
   nextEligible,
   notify,
   openSpots,
+  openSpotsByGroup,
   orderedWaitlist,
   positionOf,
   suppressSmall,
@@ -179,6 +181,7 @@ export function createLocalBackend(): Backend {
     async getFamily(): Promise<FamilyChild[]> {
       const db = loadDB()
       const u = requireUser(db)
+      const now = nowIso()
       return db.children
         .filter((c) => c.parentUserId === u.id)
         .map((child) => {
@@ -186,6 +189,9 @@ export function createLocalBackend(): Backend {
           const enrolment = activeEnrolment(db, child.id)
           const holdingFee =
             db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid') ?? null
+          const keptActive = holdingFee
+            ? holdingFee.retainedEntryIds.filter((id) => db.entries.some((e) => e.id === id && e.status === 'active')).length
+            : 0
 
           const positions: PositionRow[] = application
             ? db.entries
@@ -200,7 +206,8 @@ export function createLocalBackend(): Backend {
                   totalActive: db.entries.filter(
                     (x) => x.daycareId === e.daycareId && x.status === 'active'
                   ).length,
-                  openSpots: openSpots(db, e.daycareId),
+                  // In the group this child needs (SQL: application_positions, 00012).
+                  openSpots: openSpotsByGroup(db, e.daycareId, now)[ageGroupNeeded(child, now)],
                   heldByFee: !!holdingFee?.retainedEntryIds.includes(e.id),
                   missedOffer: lastMissed(db, e.id, !!e.skipNextOffer),
                 }))
@@ -274,11 +281,13 @@ export function createLocalBackend(): Backend {
             offers,
             positions,
             inactivePlaces,
-            holdingFee: holdingFee && holdingFee.retainedEntryIds.length > 0
-              ? { id: holdingFee.id, termEnd: holdingFee.termEnd, retainedCount: holdingFee.retainedEntryIds.length }
+            // Only places still on a list count; a kept place can be left,
+            // marked inactive or accepted since.
+            holdingFee: holdingFee && keptActive > 0
+              ? { id: holdingFee.id, termEnd: holdingFee.termEnd, retainedCount: keptActive }
               : null,
             feePaidUntil:
-              db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid' && h.termEnd > nowIso())?.termEnd ?? null,
+              db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid' && h.termEnd > now)?.termEnd ?? null,
           }
         })
     },

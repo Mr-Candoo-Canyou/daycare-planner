@@ -5,12 +5,9 @@ import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
-import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, SectionTitle, Stat, useToast } from '../../components/ui'
-import { formatDate, timeLeft } from '../../i18n/dates'
-
-function fmtDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-CA')
-}
+import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, SectionTitle, SheetAction, useToast } from '../../components/ui'
+import { ageGroupNeeded } from '../../domain/waitlist'
+import { formatDate, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 
 /** "A, B and C" in the UI language. */
 function listOf(lang: string, items: string[]): string {
@@ -397,34 +394,197 @@ function InactiveNote({ child }: { child: FamilyChild }) {
 
 type PlaceRow = { kind: 'active'; place: PositionRow } | { kind: 'inactive'; place: InactivePlace }
 
-function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlighted?: boolean }) {
-  const { t } = useTranslation()
-  const deadlineWhen = useDeadlineWhen()
-  const [offerModal, setOfferModal] = useState<OfferView | null>(null)
-  const [pending, setPending] = useState<Pending | null>(null)
+const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arctic-600'
 
-  const totalAhead = child.positions.reduce((s, p) => s + Math.max(0, (p.position ?? 1) - 1), 0)
-  const totalOpenSpots = child.positions.reduce((s, p) => s + p.openSpots, 0)
-  // Active and inactive places together, in the family's own ranking.
-  const placeRows: PlaceRow[] = [
+// One plain sentence that says where the child stands (UX-10), before any
+// detail: the offer if there is one, else their best-ranked list.
+function LeadSentence({ child }: { child: FamilyChild }) {
+  const { t, i18n } = useTranslation()
+  const name = child.name
+  const choice = (rank: number) => (rank === 1 ? t('family.yourFirstChoice', 'your first choice') : t('family.yourChoiceN', 'your choice #{{rank}}', { rank }))
+  let text: string | null = null
+  if (!child.applicationId) return null
+  if (child.enrolledDaycareName) {
+    const kept = child.positions.map((p) => p.daycareName)
+    text =
+      kept.length > 0
+        ? t('family.leadEnrolledKept', '{{child}} is enrolled at {{daycare}}, and still on the waitlist at {{kept}}.', {
+            child: name,
+            daycare: child.enrolledDaycareName,
+            kept: listOf(i18n.language, kept),
+          })
+        : t('family.leadEnrolled', '{{child}} is enrolled at {{daycare}}.', { child: name, daycare: child.enrolledDaycareName })
+  } else if (child.applicationStatus === 'withdrawn') {
+    text = t('family.leadClosed', '{{child}} isn’t on any waitlist now.', { child: name })
+  } else if (child.offers.length > 0) {
+    const o = child.offers[0]
+    text = t('family.leadOffer', '{{daycare}}, {{choice}}, has offered {{child}} a spot.', { daycare: o.daycareName, choice: choice(o.rank), child: name })
+  } else if (child.positions.length > 0) {
+    const p = child.positions[0]
+    const lead =
+      p.position !== null
+        ? t('family.leadPosition', '{{child}} is #{{pos}} of {{total}} at {{daycare}}, {{choice}}.', {
+            child: name,
+            pos: p.position,
+            total: p.totalActive,
+            daycare: p.daycareName,
+            choice: choice(p.rank),
+          })
+        : t('family.leadOnList', '{{child}} is on the waitlist at {{daycare}}, {{choice}}.', { child: name, daycare: p.daycareName, choice: choice(p.rank) })
+    const others = child.positions.length - 1
+    text =
+      others === 0
+        ? lead
+        : `${lead} ${others === 1 ? t('family.leadOneOther', 'They’re on 1 other waitlist too.') : t('family.leadOthers', 'They’re on {{count}} other waitlists too.', { count: others })}`
+  }
+  return text ? <p className="mt-2 text-base text-slate-800">{text}</p> : null
+}
+
+// Every place in the family's own ranking, active and inactive. A row is
+// one big link to the daycare's page; leaving a list is under Manage.
+function PlacesList({ child }: { child: FamilyChild }) {
+  const { t } = useTranslation()
+  const rows: PlaceRow[] = [
     ...child.positions.map((place): PlaceRow => ({ kind: 'active', place })),
     ...child.inactivePlaces.map((place): PlaceRow => ({ kind: 'inactive', place })),
   ].sort((a, b) => a.place.rank - b.place.rank)
+  return (
+    <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200" aria-label={t('family.placesLabel', '{{child}}’s waitlists', { child: child.name })}>
+      {rows.map((row) => {
+        const p = row.place
+        const held = row.kind === 'active' && row.place.heldByFee
+        return (
+          <li key={p.entryId}>
+            <Link to={`/daycare/${p.daycareId}`} className={`flex min-h-12 items-center justify-between gap-3 px-3 py-2 hover:bg-slate-50 ${focusRing}`}>
+              <span className="min-w-0">
+                <span className={`block font-medium ${row.kind === 'inactive' ? 'text-slate-500' : 'text-arctic-700'}`}>{p.daycareName}</span>
+                <span className="block text-sm text-slate-600">
+                  {p.rank === 1 ? t('family.firstChoiceLabel', 'Your first choice') : t('family.choiceLabel', 'Your choice #{{rank}}', { rank: p.rank })}
+                  {held && ` · ${t('family.keptOnFee', 'kept on the holding fee')}`}
+                </span>
+              </span>
+              <span className="shrink-0 text-right">
+                {row.kind === 'inactive' ? (
+                  <Badge>{t('family.inactiveBadge', 'Inactive')}</Badge>
+                ) : row.place.position !== null ? (
+                  <span className="font-semibold text-slate-900">
+                    {t('family.positionOf', '#{{pos}} of {{total}}', { pos: row.place.position, total: row.place.totalActive })}
+                  </span>
+                ) : (
+                  '—'
+                )}
+              </span>
+            </Link>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+// SPEC §4.2.2's global view, labelled for what it is. Places ahead are
+// added up list by list; open spots are in the child's own age group only
+// (both backends, 00012). Whether to count each child ahead once is a
+// question for Will (it would reveal how many share the family's lists).
+function GlobalView({ child }: { child: FamilyChild }) {
+  const { t } = useTranslation()
+  const ahead = child.positions.reduce((s, p) => s + Math.max(0, (p.position ?? 1) - 1), 0)
+  const open = child.positions.reduce((s, p) => s + p.openSpots, 0)
+  const group = ageGroupNeeded(child, new Date().toISOString())
+  const openLabel =
+    group === 'infant'
+      ? t('family.openInfantShort', 'Open infant spots at these daycares')
+      : group === 'toddler'
+        ? t('family.openToddlerShort', 'Open toddler spots at these daycares')
+        : t('family.openPreschoolShort', 'Open preschool spots at these daycares')
+  return (
+    <div className="mt-3 rounded-lg bg-slate-50 p-3">
+      <dl className="grid grid-cols-2 gap-3">
+        <div>
+          <dt className="text-sm text-slate-600">{t('family.aheadShort', 'Places ahead, all lists added up')}</dt>
+          <dd className="text-xl font-semibold text-slate-900">{ahead}</dd>
+        </div>
+        <div>
+          <dt className="text-sm text-slate-600">{openLabel}</dt>
+          <dd className="text-xl font-semibold text-slate-900">{open}</dd>
+        </div>
+      </dl>
+      {/* SPEC §4.2.2: a position is a snapshot, never a promise of steady progress. */}
+      <p className="mt-2 text-sm text-slate-600">
+        {t('family.globalHintShort', 'A child on several of your lists counts on each. Positions are a snapshot, not a guarantee: they can go down as well as up.')}
+      </p>
+    </div>
+  )
+}
+
+// Leaving lists, withdrawing and stopping the fee, kept out of the way of
+// the page's information (UX-10). Each choice still asks first.
+function ManageSheet({ child, onPick, onClose }: { child: FamilyChild; onPick: (p: Pending) => void; onClose: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <Modal title={t('family.manageTitle', 'Manage {{child}}’s waitlists', { child: child.name })} onClose={onClose}>
+      <div className="-mx-3 divide-y divide-slate-100">
+        {child.positions.length > 0 && (
+          <div className="pb-1">
+            {child.positions.map((p) => (
+              <SheetAction
+                key={p.entryId}
+                tone="danger"
+                hint={p.position !== null ? t('family.leaveHintPos', 'Gives up place #{{pos}}', { pos: p.position }) : undefined}
+                onClick={() => onPick({ kind: 'leave', position: p })}
+              >
+                {t('family.leaveNamed', 'Leave {{daycare}}’s waitlist…', { daycare: p.daycareName })}
+              </SheetAction>
+            ))}
+          </div>
+        )}
+        {child.applicationStatus === 'pending' && child.positions.length > 1 && (
+          <div className="py-1">
+            <SheetAction
+              tone="danger"
+              hint={t('family.withdrawHint', 'Leaves all {{count}} waitlists', { count: child.positions.length })}
+              onClick={() => onPick({ kind: 'withdraw' })}
+            >
+              {t('family.withdrawEverywhere', 'Withdraw from every waitlist…')}
+            </SheetAction>
+          </div>
+        )}
+        {child.holdingFee && (
+          <div className="pt-1">
+            <SheetAction tone="danger" hint={t('family.stopFeeHint', 'Releases the places it keeps')} onClick={() => onPick({ kind: 'stopFee' })}>
+              {t('family.stopFeeShort', 'Stop the holding fee…')}
+            </SheetAction>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlighted?: boolean }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language
+  const deadlineWhen = useDeadlineWhen()
+  const [offerModal, setOfferModal] = useState<OfferView | null>(null)
+  const [pending, setPending] = useState<Pending | null>(null)
+  const [managing, setManaging] = useState(false)
+  const held = child.positions.filter((p) => p.heldByFee).map((p) => p.daycareName)
+  const canManage = child.positions.length > 0 || !!child.holdingFee
 
   return (
     <Card className={`mb-4 transition-shadow ${highlighted ? 'ring-2 ring-arctic-600' : ''}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           {/* scroll-mt clears the sticky header when a new application is brought into view. */}
           <h3 id={`child-${child.childId}`} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold text-arctic-800 focus:outline-none">
             {child.name}
           </h3>
-          <div className="text-xs text-slate-500">
-            {t('family.dobLine', 'Born {{dob}} · desired start {{start}}', { dob: child.dob, start: child.desiredStartDate })}
+          <div className="text-sm text-slate-600">
+            {t('family.dobLine', 'Born {{dob}} · desired start {{start}}', { dob: formatDay(child.dob, lang), start: formatDay(child.desiredStartDate, lang) })}
           </div>
         </div>
         {child.enrolledDaycareName ? (
-          <Badge tone="green">{t('family.enrolledAt', 'Enrolled at {{daycare}}', { daycare: child.enrolledDaycareName })}</Badge>
+          <Badge tone="green">{t('family.enrolled', 'Enrolled')}</Badge>
         ) : child.applicationStatus === 'withdrawn' ? (
           // Closed by the parent, or because no list was left (a decline, a
           // second missed offer, or the last place marked inactive).
@@ -435,6 +595,8 @@ function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlig
           <Badge>{t('family.noApplication', 'No application yet')}</Badge>
         )}
       </div>
+
+      <LeadSentence child={child} />
 
       {child.offers.map((offer) => (
         <div key={offer.id} className="mt-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3">
@@ -490,7 +652,7 @@ function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlig
                 {t('family.missedPassedOver', 'You missed {{daycare}}’s offer for {{child}}: it ran out on {{date}}. They kept their place, but the next spot there goes to the next family. After that, they’re back in line as usual.', {
                   child: child.name,
                   daycare: p.daycareName,
-                  date: fmtDate(p.missedOffer!.expiredAt),
+                  date: formatWeekdayDate(p.missedOffer!.expiredAt, lang),
                 })}
               </p>
             ) : (
@@ -512,109 +674,49 @@ function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlig
 
       {child.inactivePlaces.length > 0 && <InactiveNote child={child} />}
 
-      {child.applicationId && placeRows.length > 0 && (
+      {child.applicationId && (child.positions.length > 0 || child.inactivePlaces.length > 0) && (
         <div className="mt-4">
-          {child.positions.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-3">
-              <Stat label={t('family.childrenAhead', 'children ahead of {{name}} across your ranked daycares', { name: child.name })} value={totalAhead} />
-              <Stat label={t('family.openSpots', 'open spots across those daycares right now')} value={totalOpenSpots} />
-            </div>
-          )}
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
-                <th className="py-1.5">{t('family.colRank', 'Your rank')}</th>
-                <th>{t('family.colDaycare', 'Daycare')}</th>
-                <th>{t('family.colPosition', 'Waitlist position')}</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {placeRows.map((row) => {
-                if (row.kind === 'inactive') {
-                  const ip = row.place
-                  return (
-                    <tr key={ip.entryId} className="border-b border-slate-100 text-slate-500">
-                      <td className="py-2">#{ip.rank}</td>
-                      <td>
-                        <Link className="text-arctic-600 hover:underline" to={`/daycare/${ip.daycareId}`}>
-                          {ip.daycareName}
-                        </Link>
-                      </td>
-                      <td>
-                        <Badge>{t('family.inactiveBadge', 'Inactive')}</Badge>
-                      </td>
-                      <td></td>
-                    </tr>
-                  )
-                }
-                const p = row.place
-                return (
-                  <tr key={p.entryId} className="border-b border-slate-100">
-                    <td className="py-2">#{p.rank}</td>
-                    <td>
-                      <Link className="text-arctic-600 hover:underline" to={`/daycare/${p.daycareId}`}>
-                        {p.daycareName}
-                      </Link>
-                      {p.heldByFee && <Badge tone="amber">{t('family.heldBadge', 'held (fee paid)')}</Badge>}
-                    </td>
-                    <td>
-                      {p.position !== null
-                        ? t('family.positionOf', '#{{pos}} of {{total}}', { pos: p.position, total: p.totalActive })
-                        : '—'}
-                    </td>
-                    <td className="text-right">
-                      <Button variant="danger" onClick={() => setPending({ kind: 'leave', position: p })}>
-                        {t('family.leaveList', 'Leave list')}
-                      </Button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-          {child.positions.length > 0 && (
-            <p className="mt-2 text-xs text-slate-500">
-              {t(
-                'family.volatilityNote',
-                'Positions are a live snapshot, not a guarantee — they can move down as well as up when daycares apply priority rules (siblings, community priority) or new families join.'
-              )}
-            </p>
-          )}
-          {child.applicationStatus === 'pending' && child.positions.length > 0 && (
-            <div className="mt-2">
-              <Button variant="danger" onClick={() => setPending({ kind: 'withdraw' })}>
-                {t('family.withdrawAll', 'Withdraw application everywhere')}
-              </Button>
-            </div>
-          )}
+          <PlacesList child={child} />
+          {child.positions.length > 0 && <GlobalView child={child} />}
         </div>
       )}
 
-      {child.holdingFee && (
-        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {t('family.holdingFeeStatus', 'Holding fee paid — term ends {{date}}. Covers {{count}} higher-ranked waitlist(s).', {
-                date: fmtDate(child.holdingFee.termEnd),
-                count: child.holdingFee.retainedCount,
-              })}
-            </span>
-            <Button variant="danger" onClick={() => setPending({ kind: 'stopFee' })}>
-              {t('family.stopFee', 'Stop paying / release held places')}
-            </Button>
-          </div>
+      {child.holdingFee && held.length > 0 && (
+        <Note className="mt-3">
+          {t('family.feeLine', 'Holding fee paid until {{date}}. It keeps {{child}} on the waitlist at {{daycares}}.', {
+            date: formatDate(child.holdingFee.termEnd, lang),
+            child: child.name,
+            daycares: listOf(lang, held),
+          })}
+        </Note>
+      )}
+
+      {canManage && (
+        <div className="mt-3 flex justify-end">
+          <Button variant="secondary" aria-haspopup="dialog" onClick={() => setManaging(true)}>
+            {t('family.manage', 'Manage…')}
+          </Button>
         </div>
       )}
 
       {!child.applicationId && (
         <div className="mt-3">
-          <Link to="/apply">
-            <Button>{t('family.startApplication', 'Start an application')}</Button>
+          <Link to="/apply" className={buttonClass('primary')}>
+            {t('family.startApplication', 'Start an application')}
           </Link>
         </div>
       )}
 
+      {managing && (
+        <ManageSheet
+          child={child}
+          onPick={(p) => {
+            setManaging(false)
+            setPending(p)
+          }}
+          onClose={() => setManaging(false)}
+        />
+      )}
       {offerModal && <OfferModal offer={offerModal} child={child} onClose={() => setOfferModal(null)} />}
       {pending && <ChildConfirm child={child} pending={pending} onClose={() => setPending(null)} />}
     </Card>
@@ -623,9 +725,11 @@ function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlig
 
 // Sharing contact details with funders (SPEC §4.8.1) is consent, so it's
 // asked for in a dialog that shows exactly what is shared. Removing the
-// flag only takes privacy back, so it happens straight away.
+// flag only takes privacy back, so it happens straight away. It's an
+// invitation, not part of the family's waitlists, so it sits last and
+// quiet (UX-10).
 function OutreachCard({ session }: { session: SessionInfo }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const toast = useToast()
   const [asking, setAsking] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -644,34 +748,28 @@ function OutreachCard({ session }: { session: SessionInfo }) {
   }
 
   return (
-    <Card className="mt-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="max-w-xl">
-          <div className="font-semibold text-arctic-800">{t('outreach.title', 'Help start a new daycare in Iqaluit')}</div>
-          <p className="mt-1 text-sm text-slate-600">
-            {t(
-              'outreach.body',
-              'Iqaluit needs more childcare capacity. If you flag yourself here, you consent to funders and government bodies seeing your name and contact information so they can invite you to planning meetings and share grants for starting new childcare organizations. You can remove the flag at any time; removal immediately hides your details.'
-            )}
-          </p>
-        </div>
+    <section className="mt-8 rounded-xl border border-dashed border-slate-300 p-4" aria-labelledby="outreach-title">
+      <h2 id="outreach-title" className="text-base font-semibold text-slate-800">
+        {t('outreach.title', 'Help start a new daycare in Iqaluit')}
+      </h2>
+      <p className="mt-1 max-w-xl text-sm text-slate-600">
+        {flagged
+          ? t('outreach.activeSinceShort', 'Funders and government staff can see your name and contact details, since {{date}}. Remove your flag to hide them straight away.', {
+              date: formatDate(session.willingFlagAt!, i18n.language),
+            })
+          : t('outreach.bodyShort', 'Iqaluit needs more childcare. If you’d like to help start a new daycare, you can let funders and government staff contact you about planning meetings and grants.')}
+      </p>
+      <div className="mt-3">
         {flagged ? (
           <Button variant="danger" busy={removing} onClick={remove}>
             {t('outreach.remove', 'Remove my flag')}
           </Button>
         ) : (
           <Button variant="secondary" onClick={() => setAsking(true)}>
-            {t('outreach.set', 'I’m willing to help — share my contact info')}
+            {t('outreach.setShort', 'I’m willing to help…')}
           </Button>
         )}
       </div>
-      {flagged && (
-        <p className="mt-2 text-sm text-emerald-800">
-          {t('outreach.activeSince', 'Flag active since {{date}}. Funders can see your name and contact details.', {
-            date: fmtDate(session.willingFlagAt!),
-          })}
-        </p>
-      )}
       <ConfirmDialog
         open={asking}
         title={t('outreach.confirmTitle', 'Share your contact details with funders?')}
@@ -697,7 +795,7 @@ function OutreachCard({ session }: { session: SessionInfo }) {
         </p>
         <p>{t('outreach.confirmRemove', 'You can remove this here at any time, and your details are hidden straight away.')}</p>
       </ConfirmDialog>
-    </Card>
+    </section>
   )
 }
 

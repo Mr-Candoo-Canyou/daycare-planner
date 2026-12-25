@@ -232,7 +232,9 @@ async function walk(browser, vp) {
     await shot(page, vp, '18-parent-after-decline')
   })
 
-  // Parent sharing contact details with funders, then withdrawing everywhere
+  // Parent sharing contact details with funders, then leaving her only list
+  // (under "Manage…" since 2026-12-25; with one list there's no separate
+  // "withdraw everywhere", and leaving it closes the application)
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Dora Angutialuk')
     await shot(page, vp, '19-parent-dora-family')
@@ -240,10 +242,13 @@ async function walk(browser, vp) {
     await page.waitForSelector('[role="alertdialog"]')
     await shot(page, vp, '19a-parent-outreach-confirm')
     await page.getByRole('button', { name: 'Not now' }).click()
-    await page.getByRole('button', { name: /Withdraw application everywhere/ }).click()
+    await page.getByRole('button', { name: 'Manage…' }).click()
+    await page.waitForSelector('[role="dialog"]')
+    await shot(page, vp, '20b-parent-manage-sheet')
+    await page.getByRole('button', { name: /^Leave Aakuluk Daycare’s waitlist/ }).click()
     await page.waitForSelector('[role="alertdialog"]')
-    await shot(page, vp, '20a-parent-withdraw-confirm')
-    await page.getByRole('button', { name: 'Withdraw from every waitlist' }).click()
+    await shot(page, vp, '20a-parent-withdraw-confirm', 'Leaving her last list')
+    await page.getByRole('button', { name: 'Leave the waitlist' }).click()
     await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
     await shot(page, vp, '20-parent-after-withdraw')
   })

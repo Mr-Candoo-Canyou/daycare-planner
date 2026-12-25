@@ -26,7 +26,7 @@ integration-tested against a live instance — do that on the staging deploy
 | Frontend (src/domain) | Database (RPC / view) | Access enforced |
 |---|---|---|
 | `submit_application` (ApplyPage inline) | `public.submit_application(name, dob, start, criteria, form_data, ranked[])` | signed-in parent |
-| `globalView` / `positionOf` | `public.application_positions(application_id)` | parent of the application |
+| `globalView` / `positionOf`; open spots in the child's age group (`openSpotsByGroup` at `ageGroupNeeded`, 00012) | `public.application_positions(application_id)` | parent of the application |
 | `orderedWaitlist` + tier labels and tier index (00009) | `public.daycare_waitlist(daycare_id)`; open offers' `expires_at` read from `offers` under `offers_select_daycare` | staff/admin of that daycare; **rank never exposed** |
 | `makeOffer` | `public.make_offer(entry_id)` | daycare admin of the entry's daycare |
 | `acceptOffer` | `public.accept_offer(offer_id, retained[])` | parent of the child |

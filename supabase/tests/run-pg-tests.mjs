@@ -718,5 +718,37 @@ await test('only a place still on the list can be marked ineligible, and the gra
   assert((await status('waitlist_entries', bea.entry[SIKU])) === 'released', 'still released')
 })
 
+// --- open spots in the child's own age group (00012; UX-5) ------------------
+// A fresh daycare: 1 infant spot, 3 toddler spots, no preschool room.
+const UMIAQ = '10000000-0000-4000-8000-000000000008'
+await pg.exec(`
+  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values
+    ('${UMIAQ}', 'Umiaq Test Centre', 1, 3, 0);
+  insert into public.daycare_tiers (daycare_id, kind, label, sort_order) values ('${UMIAQ}', 'general', 'General', 0);
+  insert into public.role_grants (user_id, role, daycare_id) values ('${U.will}', 'daycare_admin', '${UMIAQ}');
+`)
+async function umiaqApplies(name, dob) {
+  const r = await as(PAUL, `select public.submit_application(
+    '${name}', ${dob}, ${PAST_START}, '{}', '{}', array['${UMIAQ}']::uuid[]) as id`)
+  return r.rows[0].id
+}
+const openFor = async (app) =>
+  Number((await as(PAUL, `select open_spots from public.application_positions('${app}')`)).rows[0].open_spots)
+
+await test('application_positions counts open spots in the child’s age group only', async () => {
+  const lia = await umiaqApplies('Lia Akavak', TODDLER_DOB)
+  const max = await umiaqApplies('Max Akavak', `(app.today() - interval '6 months')::date`)
+  const ned = await umiaqApplies('Ned Akavak', PRESCHOOL_DOB)
+  assert((await openFor(lia)) === 3, `toddler: 3 of the daycare's 4 spots, got ${await openFor(lia)}`)
+  assert((await openFor(max)) === 1, `infant: 1, got ${await openFor(max)}`)
+  assert((await openFor(ned)) === 0, `no preschool room: 0, got ${await openFor(ned)}`)
+  // An offer to a toddler takes a toddler spot, not an infant one.
+  const entry = (await as(PAUL, `select id from waitlist_entries where application_id = '${lia}'`)).rows[0].id
+  await offer(entry)
+  const ora = await umiaqApplies('Ora Akavak', TODDLER_DOB)
+  assert((await openFor(ora)) === 2, `toddler after an offer: 2, got ${await openFor(ora)}`)
+  assert((await openFor(max)) === 1, 'infant unchanged')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

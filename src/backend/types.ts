@@ -73,6 +73,7 @@ export interface PositionRow {
   rank: number
   position: number | null
   totalActive: number
+  // Open spots at that daycare in the age group this child needs (§4.2.7).
   openSpots: number
   heldByFee: boolean
   // The latest offer on this place that expired unanswered, if any. One

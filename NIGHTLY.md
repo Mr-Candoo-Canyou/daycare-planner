@@ -102,7 +102,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Inline field errors, with focus on the first one.
   - A success toast, then scroll to the new child on My family.
   - Ranking cards already show availability per age group (2026-12-12). Once date of birth and start date are filled in, highlight the group this child needs (`ageGroupNeeded()`).
-- [ ] **My family clarity** (UX-10, UX-5).
+- [x] **My family clarity** (UX-10, UX-5). Done 2026-12-25 (`00012`; see the log). Whether to count each child ahead once is under *Questions for Will*.
   - Lead each child's card with one plain sentence ("Maata is #2 at Aakuluk, your first choice").
   - Replace the "children ahead / open spots" totals, which double-count and ignore age group. `application_positions()` still returns a whole-daycare open-spot total; the per-group counts now exist (`groupCounts()` / `app.group_counts()`).
   - Move Leave and Withdraw into a per-child "Manage" menu. The kit's `SheetAction` (2026-12-22) is built for this: a `Modal` listing `SheetAction`s, as in the daycare waitlist's `RowSheet`.
@@ -132,7 +132,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - The demo audit log already names admins who don't exist (`u_admin_sikusiilaq`, and `u_admin_nanuq` since 2026-12-25), so the IT audit page shows those raw IDs as the actor. Seeding the admins fixes it.
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
-  - Friendly dates ("Tue 15 Dec") instead of ISO. Use `src/i18n/dates.ts`; the daycare waitlist, the offer banner and dialog, and notifications already do. Note that ICU's en-GB writes September as "Sept". Still ISO: My family's `fmtDate` (holding-fee term, missed-offer note, outreach "since"), and the offer notification's body ("Sign in to respond by 2026-12-30"), which is the SMS text built in both backends (engine `makeOffer`, SQL `make_offer`'s `to_char`): change both and the DB tests that read the body. For a date-only value such as a desired start date, format it at noon UTC (see `formatDay` in `FamilyPage.tsx`), or Iqaluit's clock shows the day before.
+  - Friendly dates ("Tue 15 Dec") instead of ISO. Use `src/i18n/dates.ts`; the daycare waitlist, the offer banner and dialog, and notifications already do. Note that ICU's en-GB writes September as "Sept". Still ISO: the offer notification's body ("Sign in to respond by 2026-12-30"), which is the SMS text built in both backends (engine `makeOffer`, SQL `make_offer`'s `to_char`): change both and the DB tests that read the body. For a date-only value such as a desired start date, format it at noon UTC (see `formatDay` in `FamilyPage.tsx`), or Iqaluit's clock shows the day before.
   - `tel:`/`mailto:` links on daycare pages.
   - Per-route page titles.
   - A proper not-found page.
@@ -153,11 +153,32 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Questions for Will
 
+- My family's "places ahead" figure (SPEC §4.2.2's "total children ahead … across all their ranked daycares") adds up the positions on each list, so a child who is ahead on two of the family's lists counts twice. It's labelled "all lists added up" now. Counting each child once is easy, but it tells the parent how many of the children ahead are on several of the same lists, which is cross-daycare application data (§5) in a small community. Keep the added-up figure, count each child once, or replace it with the closest list ("fewest ahead: 1, at Aakuluk")? (Asked 2026-12-25.)
 - When a daycare marks a child ineligible, should the family get a notification? SPEC §4.3 only says they see the place as inactive at that daycare. The reason is internal, so it wouldn't be in the message. Today they're told nothing. (Asked 2026-12-22. The rest of that item doesn't wait on this.)
 - Persona review #10 and #11 need a retention decision: how long should a daycare keep access to a family's record after they withdraw, and how long should broadcast recipient snapshots be kept?
 
 ## Log
 
+- **2026-12-25, My family clarity** (UX-10, UX-5) (end-of-week).
+  - **One plain sentence per child,** under the name: "Joanasie Qanatsiaq is #4 of 5 at Tundra Buds Early Learning, your first choice. They’re on 1 other waitlist too." Or the offer ("Sikusiilaq Childcare Centre, your choice #2, has offered Maata Qanatsiaq a spot."), the enrolment ("… is enrolled at Sikusiilaq Childcare Centre, and still on the waitlist at Aakuluk Daycare."), or "… isn’t on any waitlist now." The badge is shorter ("Enrolled") since the sentence names the daycare. Dates in the card header are friendly.
+  - **A compact list** replaces the table: one 48 px row per place (daycare, "Your first choice" / "Your choice #2", "kept on the holding fee" where it is, and "#2 of 5" or "Inactive"), each a link to the daycare's page.
+  - **Leave, Withdraw and Stop the fee are under "Manage…"**, a sheet like the daycare waitlist's (kit `Modal` + `SheetAction`): "Leave Aakuluk Daycare’s waitlist…" per list with "Gives up place #2", "Withdraw from every waitlist…" when there are two or more, "Stop the holding fee…" when it keeps something. Each still opens the same confirm dialog. With one list, leaving it is the withdrawal, and its dialog says the application closes.
+  - **The global view (SPEC §4.2.2) is honest now,** in one small box: "Places ahead, all lists added up" and "Open infant spots at these daycares", with "A child on several of your lists counts on each. Positions are a snapshot, not a guarantee: they can go down as well as up." That folds in the old separate snapshot note.
+    - **Open spots are for the child's own age group, in both backends.** New migration `00012_positions_open_spots_by_group.sql` makes `application_positions().open_spots` the open spots at that daycare in the group the child needs (`app.group_counts()` at `app.age_group_needed()`); the local adapter uses `openSpotsByGroup()` at `ageGroupNeeded()`. In the demo, Maata (infant) went from 8 open spots to 2 and Joanasie (preschool) from 8 to 4, checked against the engine.
+    - Places ahead are still added up list by list; counting each child once would reveal list overlap, so it's a new question for Will.
+  - **Holding-fee fix, both adapters:** the fee counts only places still on a list (it counted released ones). The line names them: "Holding fee paid until 25 Dec 2027. It keeps Maata Qanatsiaq on the waitlist at Aakuluk Daycare." Once it keeps nothing, the line and "Stop the holding fee" go.
+  - **Outreach** is last and quiet: a dashed box with a two-line invitation and a secondary "I’m willing to help…" button. The consent dialog still shows exactly what's shared (§4.8.1). When flagged: "Funders and government staff can see your name and contact details, since 13 Dec 2026."
+  - **My calls, easy to revisit:**
+    - Kept SPEC §4.2.2's two totals rather than dropping them (the audit's other option), since SPEC requires them.
+    - The sentence leads with the best-ranked active list, not the shortest queue: it's the family's own preference.
+    - Missed-offer notes stay as separate amber notes, not folded into the sentence: they carry a warning that should stand out.
+    - Withdraw isn't offered separately for a single list (it would do the same as leaving it).
+  - **Checks:** `npm ci`, 43 unit tests, `test:db` 48 (1 new; it fails without `00012`, showing the whole-daycare 4), `test:parity` 0 mismatches, build, i18n extract (452 strings).
+    - Walk at 390 px and 1280 px: every step passes, no console errors. Step 20 goes through Manage (new shot `20b-parent-manage-sheet`; Dora has one list, so it's "Leave", which closes her application). My family screens are down to 1 tap target under 44 px each (the hidden skip link), from between 2 and 8; phone total 27 % (173 of 646), was 32 %.
+    - Page height for Leah: phone 1,903 px (was 1,939), desktop 1,555 px (was 1,463: list rows are two lines where table rows were one).
+    - A throwaway Playwright script (not committed) ran 58 checks at both widths: each kind of sentence; friendly dates; the per-group open spots (2 and 4) and the added-up places ahead; no Leave/Withdraw buttons outside Manage; list order, 44 px rows and links; outreach last and secondary; Manage's items and their confirms; accept keeping Aakuluk, then the enrolled sentence, fee line and "kept" row; leaving the kept list removes the fee line and Manage; a single list's Manage and closing confirm; the flagged outreach date; an inactive row. No sideways overflow.
+    - JS is +0.8 KB gzipped (138.2 KB).
+  - Next: **Loading and error states on every page**.
 - **2026-12-25, Apply flow** (UX-7) (end-of-week).
   - **Intent survives sign-in.** A daycare page's Apply button now goes to `/apply?daycare=<id>`, or for a signed-out visitor to `/login?next=…`, which says "Sign in to apply. You’ll come straight back to your application." After signing in (demo picker or Supabase password sign-in) they land on the form with that daycare as choice #1 ("Tundra Buds Early Learning is your first choice. Add any others you’d like, in order of preference."). Any signed-out visit to a role page now goes to sign-in with `next` too, instead of to `/login` and then the role's home.
     - `next` only accepts paths in this app (`/…`, not `//host` or `/\host`, not `/login`), checked by `nextPath()` in `auth.ts`. A signed-in account that can't use the page is sent to its own home by `RequireRole`, as before.
