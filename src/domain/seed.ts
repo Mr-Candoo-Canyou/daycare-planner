@@ -317,7 +317,7 @@ export function buildSeed(now = Date.now()): DB {
       { id: 'app_joanasie', childId: 'c_joanasie', submittedAt: daysAgo(60, now), status: 'pending', rankedDaycareIds: ['dc_tundra', 'dc_aakuluk'] },
       { id: 'app_sophie', childId: 'c_sophie', submittedAt: daysAgo(120, now), status: 'pending', rankedDaycareIds: ['dc_sikusiilaq', 'dc_aakuluk'] },
       { id: 'app_aput', childId: 'c_aput', submittedAt: daysAgo(45, now), status: 'pending', rankedDaycareIds: ['dc_aakuluk', 'dc_tundra'] },
-      { id: 'app_nuka', childId: 'c_nuka', submittedAt: daysAgo(30, now), status: 'pending', rankedDaycareIds: ['dc_tundra', 'dc_sikusiilaq'] },
+      { id: 'app_nuka', childId: 'c_nuka', submittedAt: daysAgo(30, now), status: 'pending', rankedDaycareIds: ['dc_tundra', 'dc_sikusiilaq', 'dc_nanuq'] },
       { id: 'app_elisapee', childId: 'c_elisapee', submittedAt: daysAgo(150, now), status: 'pending', rankedDaycareIds: ['dc_aakuluk'] },
       { id: 'app_sila', childId: 'c_sila', submittedAt: daysAgo(20, now), status: 'pending', rankedDaycareIds: ['dc_tundra'] },
     ],
@@ -333,6 +333,9 @@ export function buildSeed(now = Date.now()): DB {
       { id: 'we_aput_tb', applicationId: 'app_aput', childId: 'c_aput', daycareId: 'dc_tundra', rank: 2, dateAdded: daysAgo(45, now), status: 'active', notes: [] },
       { id: 'we_nuka_tb', applicationId: 'app_nuka', childId: 'c_nuka', daycareId: 'dc_tundra', rank: 1, dateAdded: daysAgo(30, now), status: 'active', notes: [] },
       { id: 'we_nuka_sk', applicationId: 'app_nuka', childId: 'c_nuka', daycareId: 'dc_sikusiilaq', rank: 2, dateAdded: daysAgo(30, now), status: 'active', notes: [] },
+      // Nanuq marked Nuka ineligible: Pitseolak sees the place as inactive
+      // there, never the reason (SPEC §4.3).
+      { id: 'we_nuka_nq', applicationId: 'app_nuka', childId: 'c_nuka', daycareId: 'dc_nanuq', rank: 3, dateAdded: daysAgo(30, now), status: 'ineligible', ineligibleReason: 'Lives outside our catchment area', notes: [] },
       // Elisapee's offer from Aakuluk went unanswered (below), so Aakuluk's
       // next offer passes over her; she keeps her place (Will, 2026-12-17).
       { id: 'we_elisapee_aa', applicationId: 'app_elisapee', childId: 'c_elisapee', daycareId: 'dc_aakuluk', rank: 1, dateAdded: daysAgo(150, now), status: 'active', notes: [], skipNextOffer: true },
@@ -413,6 +416,7 @@ export function buildSeed(now = Date.now()): DB {
     audit: [
       { id: 'aud_seed_1', actor: 'u_admin_sikusiilaq', action: 'offer.created', detail: 'Offer created for child c_maata at Sikusiilaq Childcare Centre', at: daysAgo(2, now) },
       { id: 'aud_seed_3', actor: 'system', action: 'offer.expired', detail: 'Offer off_elisapee_aa expired unanswered; entry we_elisapee_aa passed over for the next offer', at: daysAgo(3, now) },
+      { id: 'aud_seed_4', actor: 'u_admin_nanuq', action: 'entry.ineligible', detail: 'Entry we_nuka_nq marked ineligible: Lives outside our catchment area', at: daysAgo(6, now) },
       { id: 'aud_seed_2', actor: 'u_admin_aakuluk', action: 'offer.created', detail: 'Offer created for child c_elisapee at Aakuluk Daycare', at: daysAgo(10, now) },
       { id: 'aud_seed_0', actor: 'system', action: 'platform.seeded', detail: 'Demo data initialised', at: daysAgo(2, now) },
     ],

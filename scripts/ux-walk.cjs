@@ -232,6 +232,13 @@ async function walk(browser, vp) {
     await shot(page, vp, '20-parent-after-withdraw')
   })
 
+  // Parent with a place a daycare marked ineligible: shown as inactive there (2026-12-25)
+  await persona(browser, vp, async (page) => {
+    await signIn(page, 'Pitseolak Alainga')
+    await page.getByText('Inactive', { exact: true }).waitFor({ timeout: 4000 })
+    await shot(page, vp, '21-parent-inactive-place')
+  })
+
   // Dual role: parent + staff
   await persona(browser, vp, async (page) => {
     await signIn(page, 'Siula Ipeelie')

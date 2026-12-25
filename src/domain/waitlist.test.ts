@@ -320,6 +320,25 @@ describe('admin ops & views', () => {
     markIneligible(db, 'we_sophie_aa', 'Outside licensed age range at intake', 'u_admin_aakuluk', nowIso)
     expect(positionOf(db, 'dc_aakuluk', 'c_sophie')).toBeNull()
     expect(db.audit[0].action).toBe('entry.ineligible')
+    // Sophie is still on Sikusiilaq's list, so her application stays open.
+    expect(db.applications.find((a) => a.id === 'app_sophie')!.status).toBe('pending')
+  })
+
+  it('marking the last list ineligible closes the application, like a decline', () => {
+    markIneligible(db, 'we_sila_tb', 'Outside our catchment', 'u_admin_tundra', nowIso)
+    expect(db.applications.find((a) => a.id === 'app_sila')!.status).toBe('withdrawn')
+  })
+
+  it('an enrolled child keeps their enrolment when a retained list marks them ineligible', () => {
+    acceptOffer(db, 'off_maata_sk', ['we_maata_aa'], 'u_leah', nowIso)
+    markIneligible(db, 'we_maata_aa', 'Outside our catchment', 'u_admin_aakuluk', nowIso)
+    expect(db.applications.find((a) => a.id === 'app_maata')!.status).toBe('enrolled')
+  })
+
+  it('only a place still on the list can be marked ineligible', () => {
+    withdraw(db, 'app_sophie', ['dc_aakuluk'], 'u_marc', nowIso)
+    expect(() => markIneligible(db, 'we_sophie_aa', 'x', 'u_admin_aakuluk', nowIso)).toThrow('entry not active')
+    expect(db.entries.find((e) => e.id === 'we_sophie_aa')!.status).toBe('released')
   })
 
   it('global view sums children ahead and open spots across ranked daycares (§4.2.2)', () => {

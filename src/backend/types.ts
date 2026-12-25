@@ -94,16 +94,28 @@ export interface OfferView {
   higherRanked: { entryId: string; rank: number; daycareName: string; position: number | null }[]
 }
 
+// A place a daycare marked ineligible. The family sees it as inactive at
+// that daycare and never the reason, which is internal (SPEC §4.3).
+export interface InactivePlace {
+  entryId: string
+  daycareId: string
+  daycareName: string
+  rank: number
+}
+
 export interface FamilyChild {
   childId: string
   name: string
   dob: string
   desiredStartDate: string
   applicationId: string | null
+  // 'withdrawn' means closed: by the parent, or because no list is left.
   applicationStatus: 'pending' | 'enrolled' | 'withdrawn' | null
   enrolledDaycareName: string | null
   offers: OfferView[]
+  // Active places only, by rank.
   positions: PositionRow[]
+  inactivePlaces: InactivePlace[]
   holdingFee: { id: string; termEnd: string; retainedCount: number } | null
 }
 

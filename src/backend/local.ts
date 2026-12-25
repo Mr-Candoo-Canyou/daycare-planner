@@ -7,6 +7,7 @@ import type {
   DaycareCard,
   DaycareWaitlist,
   FamilyChild,
+  InactivePlace,
   OfferView,
   PositionRow,
   SessionGrant,
@@ -205,6 +206,18 @@ export function createLocalBackend(): Backend {
                 }))
             : []
 
+          const inactivePlaces: InactivePlace[] = application
+            ? db.entries
+                .filter((e) => e.applicationId === application.id && e.status === 'ineligible')
+                .sort((a, b) => a.rank - b.rank)
+                .map((e) => ({
+                  entryId: e.id,
+                  daycareId: e.daycareId,
+                  daycareName: daycareById(db, e.daycareId).name,
+                  rank: e.rank,
+                }))
+            : []
+
           const offers: OfferView[] = db.offers
             .filter((o) => o.childId === child.id && o.status === 'open')
             .map((o) => {
@@ -246,6 +259,7 @@ export function createLocalBackend(): Backend {
             enrolledDaycareName: enrolment ? daycareById(db, enrolment.daycareId).name : null,
             offers,
             positions,
+            inactivePlaces,
             holdingFee: holdingFee && holdingFee.retainedEntryIds.length > 0
               ? { id: holdingFee.id, termEnd: holdingFee.termEnd, retainedCount: holdingFee.retainedEntryIds.length }
               : null,

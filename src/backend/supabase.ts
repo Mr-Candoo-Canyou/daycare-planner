@@ -226,7 +226,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async getFamily(): Promise<FamilyChild[]> {
       const me = await uid()
       if (!me) return []
-      const [children, applications, offerRows, entryFlags, holdingFees, feeEntries, enrolments, names] =
+      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names] =
         await Promise.all([
           select<{ id: string; name: string; dob: string; desired_start_date: string }[]>(
             sb.from('children').select('id, name, dob, desired_start_date').eq('parent_user_id', me)
@@ -237,9 +237,15 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           select<
             { id: string; child_id: string; daycare_id: string; waitlist_entry_id: string; expires_at: string; status: string }[]
           >(sb.from('offers').select('*').in('status', ['open', 'expired'])),
-          // RLS: a parent reads only their own children's places.
-          select<{ id: string; skip_next_offer: boolean }[]>(
-            sb.from('waitlist_entries').select('id, skip_next_offer').eq('status', 'active')
+          // RLS: a parent reads only their own children's places, and only
+          // the columns 00010 grants: never the daycare's reason.
+          select<
+            { id: string; application_id: string; daycare_id: string; rank: number; status: string; skip_next_offer: boolean }[]
+          >(
+            sb
+              .from('waitlist_entries')
+              .select('id, application_id, daycare_id, rank, status, skip_next_offer')
+              .in('status', ['active', 'ineligible'])
           ),
           select<{ id: string; child_id: string; status: string; term_end: string }[]>(
             sb.from('holding_fees').select('*').eq('status', 'paid')
@@ -259,7 +265,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const missed = offerRows
         .filter((o) => o.status === 'expired')
         .sort((a, b) => b.expires_at.localeCompare(a.expires_at))
-      const passedOver = new Set(entryFlags.filter((e) => e.skip_next_offer).map((e) => e.id))
+      const passedOver = new Set(
+        places.filter((e) => e.status === 'active' && e.skip_next_offer).map((e) => e.id)
+      )
 
       const out: FamilyChild[] = []
       for (const child of children) {
@@ -328,6 +336,18 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           enrolledDaycareName: enrolment ? (names.get(enrolment.daycare_id) ?? '') : null,
           offers: childOffers,
           positions,
+          // Marked ineligible: shown as inactive at that daycare (§4.3).
+          inactivePlaces: application
+            ? places
+                .filter((e) => e.application_id === application.id && e.status === 'ineligible')
+                .sort((a, b) => a.rank - b.rank)
+                .map((e) => ({
+                  entryId: e.id,
+                  daycareId: e.daycare_id,
+                  daycareName: names.get(e.daycare_id) ?? '',
+                  rank: e.rank,
+                }))
+            : [],
           holdingFee: fee && feeCount > 0 ? { id: fee.id, termEnd: fee.term_end, retainedCount: feeCount } : null,
         })
       }

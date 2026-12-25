@@ -24,6 +24,7 @@ The app runs in **demo mode**: a local data adapter seeds realistic sample data 
 | **Siula Ipeelie** (parent + staff) | Dual role grant (§7.5) — switch context from the header menu. Also flagged for the funder outreach tool. |
 | **Rhoda Nauyuq** (daycare admin, Aakuluk) | Priority tiers in action, manual reordering, notes/flags/ineligible, and one-click "offer the spot" to the next eligible child. Elisapee didn't answer Aakuluk's last offer, so the next one passes her over once. |
 | **Dora Angutialuk** (parent) | Missed Aakuluk's offer for Elisapee: kept her place, and a second unanswered offer would take her off that list. |
+| **Pitseolak Alainga** (parent) | Nanuq marked Nuka ineligible: My family shows that place as inactive, with no reason, and her other lists carry on (§4.3). |
 | **Meeka Arnaquq** (funder) | Aggregates with small-cell suppression ("<5"), CSV export, flagged-parent list, broadcast messaging. |
 | **Will Thomas** (IT admin) | System settings, the no-code application form editor, policy template library, users, audit log. |
 
@@ -42,7 +43,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            43 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries against real Postgres;
+  tests/            47 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places against real Postgres;
                     availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)
@@ -77,4 +78,4 @@ The app is an installable PWA (manifest + app-shell service worker). Offline que
 
 ## Tests
 
-`npm test` runs 40 unit tests: 35 over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation — and 5 for the Iqaluit-time date helpers in `src/i18n/dates.ts`. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.
+`npm test` runs 43 unit tests: 38 over the engine — age groups, per-age-group availability, tier ordering, manual reordering boundaries, offer expiry, declined and unanswered offers, ineligible places, the acceptance cascade (rank-1 vs. lower-rank, retained lists, superseded offers, seamless transition), withdrawal, holding-fee lapse, and funder aggregation — and 5 for the Iqaluit-time date helpers in `src/i18n/dates.ts`. A Playwright smoke script exercising all 13 user flows end-to-end lives outside the repo and was run against the production build.

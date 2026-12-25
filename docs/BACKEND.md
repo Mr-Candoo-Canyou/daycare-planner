@@ -34,7 +34,7 @@ integration-tested against a live instance — do that on the staging deploy
 | `nextEligible` | `daycare_waitlist().next_eligible` via `app.next_eligible_entry()` (internal) | staff/admin of that daycare |
 | `withdraw` | `public.withdraw_application(application_id, daycares[]?)` | parent |
 | `lapseHoldingFee` | `public.lapse_holding_fee(fee_id)` | parent (or system) |
-| `markIneligible` | `public.mark_ineligible(entry_id, reason)` | daycare admin; reason required |
+| `markIneligible` (active places only; closes the application if it was the last list, 00011) | `public.mark_ineligible(entry_id, reason)` | daycare admin; reason required |
 | `moveEntry` | `public.move_entry(entry_id, direction)` | daycare admin; within-tier only |
 | `expireOffers` (on load; 1st miss passes over, 2nd releases) | `public.expire_offers()` | **service role only** (pg_cron) |
 | `funderAggregates` | `public.funder_overview()` | funder/IT; small cells pre-suppressed |
@@ -74,6 +74,8 @@ enforced per-grant by RLS regardless of the selected context.
   `manual_order` stay internal (§4.3). A new column is unreadable by clients
   until a migration grants it; `test:db` checks the exact list and runs every
   `from('waitlist_entries')` select in `src/backend/supabase.ts` as a parent.
+  My family reads a place marked ineligible from its `status` and shows it
+  as inactive at that daycare, with no reason (§4.3).
 - Releases are indistinguishable: acceptance elsewhere, withdrawal, and
   holding-fee lapse all just advance the list (§4.2.3/§8).
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);

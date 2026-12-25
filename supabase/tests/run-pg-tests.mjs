@@ -682,5 +682,41 @@ await test('reordering stops at the tier boundary the index shows', async () => 
   assert(finn.tier_index === 0, 'unchanged')
 })
 
+// --- ineligible places, parent side (00011; SPEC §4.3) ----------------------
+// Will is admin at Siku and Ukiuq (above); more of Paul's children apply.
+const ivy = await paulApplies('Ivy Akavak', [SIKU, UKIUQ])
+const jon = await paulApplies('Jon Akavak', [SIKU])
+const kim = await paulApplies('Kim Akavak', [SIKU, UKIUQ])
+
+await test('marking one of several lists ineligible leaves the others and the application open', async () => {
+  await as(U.will, `select public.mark_ineligible('${ivy.entry[SIKU]}', 'Outside our catchment')`)
+  assert((await status('waitlist_entries', ivy.entry[SIKU])) === 'ineligible', 'Siku place inactive')
+  assert((await status('waitlist_entries', ivy.entry[UKIUQ])) === 'active', 'Ukiuq place untouched')
+  assert((await status('applications', ivy.app)) === 'pending', 'application still open')
+})
+
+await test('marking the last list ineligible closes the application; the parent still sees the place', async () => {
+  await as(U.will, `select public.mark_ineligible('${jon.entry[SIKU]}', 'Outside our catchment')`)
+  assert((await status('applications', jon.app)) === 'withdrawn', 'application closed')
+  // What My family reads to show it as inactive at that daycare (00010's columns).
+  const mine = await as(PAUL, `select daycare_id, rank, status from waitlist_entries where application_id = '${jon.app}'`)
+  assert(mine.rows.length === 1 && mine.rows[0].status === 'ineligible' && mine.rows[0].daycare_id === SIKU, JSON.stringify(mine.rows))
+})
+
+await test('a child enrolled elsewhere stays enrolled when a kept list marks them ineligible', async () => {
+  const o = await offer(kim.entry[UKIUQ]) // rank 2; Kim keeps Siku (rank 1) on the holding fee
+  await as(PAUL, `select public.accept_offer('${o}', array['${kim.entry[SIKU]}']::uuid[])`)
+  await as(U.will, `select public.mark_ineligible('${kim.entry[SIKU]}', 'Outside our catchment')`)
+  assert((await status('applications', kim.app)) === 'enrolled', 'still enrolled')
+})
+
+await test('only a place still on the list can be marked ineligible, and the grant is checked first', async () => {
+  // Bea declined Siku's offer earlier, so her place there is released.
+  await expectError(as(U.will, `select public.mark_ineligible('${bea.entry[SIKU]}', 'x')`), 'not active')
+  // Someone without the grant learns nothing about the place's status.
+  await expectError(as(PAUL, `select public.mark_ineligible('${bea.entry[SIKU]}', 'x')`), 'admin')
+  assert((await status('waitlist_entries', bea.entry[SIKU])) === 'released', 'still released')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

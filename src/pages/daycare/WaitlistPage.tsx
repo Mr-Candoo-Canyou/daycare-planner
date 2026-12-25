@@ -807,6 +807,8 @@ function IneligibleDialog({ row, onClose }: { row: WaitlistRow; onClose: () => v
       <div className="space-y-2 text-base text-slate-700">
         <p>{t('waitlist.ineligibleWhat', '{{child}} comes off your waitlist for good. You can’t undo this from here.', { child: row.childName })}</p>
         {row.hasOpenOffer && <p>{t('waitlist.ineligibleOffer', 'The offer you sent them is withdrawn.')}</p>}
+        {/* What the family sees (SPEC §4.3); true in both builds. */}
+        <p>{t('waitlist.ineligibleFamilySees', 'Their family sees the place as inactive at your daycare.')}</p>
       </div>
       <form onSubmit={confirm} noValidate className="mt-4">
         <Field

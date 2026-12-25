@@ -526,14 +526,20 @@ export function lapseHoldingFee(db: DB, recordId: string, actor: string, nowIso:
 
 // ------------------------------------------------------------ admin ops
 
+// Only a place still on the list can be marked (§4.3). The family sees it as
+// inactive at this daycare, never the reason, and if it was the child's last
+// list the application closes, as after a decline. SQL twin:
+// public.mark_ineligible() (00011).
 export function markIneligible(db: DB, entryId: string, reason: string, actor: string, nowIso: string): void {
   const e = db.entries.find((x) => x.id === entryId)
   if (!e) throw new Error('missing entry')
+  if (e.status !== 'active') throw new Error('entry not active')
   e.status = 'ineligible'
   e.ineligibleReason = reason
   for (const o of db.offers) {
     if (o.waitlistEntryId === e.id && o.status === 'open') o.status = 'superseded'
   }
+  closeIfNoListsLeft(db, e.applicationId)
   audit(db, actor, 'entry.ineligible', `Entry ${entryId} marked ineligible: ${reason}`, nowIso)
 }
 
