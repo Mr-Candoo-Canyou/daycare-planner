@@ -7,6 +7,8 @@ import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } 
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, useToast } from '../../components/ui'
 import { ageGroupNeeded } from '../../domain/waitlist'
+import type { AgeGroup } from '../../domain/types'
+import { groupNameWithAges } from '../../components/Availability'
 import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 
 /** "A, B and C" in the UI language. */
@@ -401,6 +403,32 @@ function InactiveNote({ child }: { child: FamilyChild }) {
 
 type PlaceRow = { kind: 'active'; place: PositionRow } | { kind: 'inactive'; place: InactivePlace }
 
+// A daycare on the child's list that doesn't take the age group they need:
+// SPEC §4.2.7 says to flag it to the family, not remove it, so they can
+// decide (persona review #8). The place stays; the family can leave it.
+function NoRoomNote({ child }: { child: FamilyChild }) {
+  const { t, i18n } = useTranslation()
+  const places = child.positions.filter((p) => !p.groupOffered)
+  if (places.length === 0) return null
+  const group = groupNameWithAges(t, places[0].groupNeeded)
+  const name = child.name
+  return (
+    <Note tone="warning" className="mt-3">
+      {places.length === 1
+        ? t('family.noRoomOne', '{{daycare}} doesn’t take children in the {{group}} group, which {{child}} needs. {{child}} can stay on its list, but it can’t offer them a spot at this age. To leave the list, use Manage.', {
+            daycare: places[0].daycareName,
+            group,
+            child: name,
+          })
+        : t('family.noRoomMany', '{{daycares}} don’t take children in the {{group}} group, which {{child}} needs. {{child}} can stay on those lists, but they can’t offer them a spot at this age. To leave one, use Manage.', {
+            daycares: listOf(i18n.language, places.map((p) => p.daycareName)),
+            group,
+            child: name,
+          })}
+    </Note>
+  )
+}
+
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arctic-600'
 
 // One plain sentence that says where the child stands (UX-10), before any
@@ -451,6 +479,11 @@ function LeadSentence({ child }: { child: FamilyChild }) {
 // one big link to the daycare's page; leaving a list is under Manage.
 function PlacesList({ child }: { child: FamilyChild }) {
   const { t } = useTranslation()
+  const noRoom: Record<AgeGroup, string> = {
+    infant: t('family.noInfantRoom', 'No infant room'),
+    toddler: t('family.noToddlerRoom', 'No toddler room'),
+    preschool: t('family.noPreschoolRoom', 'No preschool room'),
+  }
   const rows: PlaceRow[] = [
     ...child.positions.map((place): PlaceRow => ({ kind: 'active', place })),
     ...child.inactivePlaces.map((place): PlaceRow => ({ kind: 'inactive', place })),
@@ -469,6 +502,9 @@ function PlacesList({ child }: { child: FamilyChild }) {
                   {p.rank === 1 ? t('family.firstChoiceLabel', 'Your first choice') : t('family.choiceLabel', 'Your choice #{{rank}}', { rank: p.rank })}
                   {held && ` · ${t('family.keptOnFee', 'kept on the holding fee')}`}
                 </span>
+                {row.kind === 'active' && !row.place.groupOffered && (
+                  <span className="block text-sm font-medium text-amber-900">{noRoom[row.place.groupNeeded]}</span>
+                )}
               </span>
               <span className="shrink-0 text-right">
                 {row.kind === 'inactive' ? (
@@ -821,6 +857,7 @@ function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlig
         ))}
 
       {child.inactivePlaces.length > 0 && <InactiveNote child={child} />}
+      <NoRoomNote child={child} />
 
       {child.applicationId && (child.positions.length > 0 || child.inactivePlaces.length > 0) && (
         <div className="mt-4">

@@ -75,6 +75,12 @@ export interface PositionRow {
   totalActive: number
   // Open spots at that daycare in the age group this child needs (§4.2.7).
   openSpots: number
+  // The age group the child needs (on their start date, or today once
+  // that's passed), and whether this daycare takes it at all. When it
+  // doesn't, the place is flagged to the family, not removed (§4.2.7,
+  // persona review #8).
+  groupNeeded: AgeGroup
+  groupOffered: boolean
   heldByFee: boolean
   // The latest offer on this place that expired unanswered, if any. One
   // more unanswered offer from this daycare takes the child off its list;

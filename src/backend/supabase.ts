@@ -23,6 +23,8 @@ import type {
   SessionInfo,
 } from './types'
 import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, Tier } from '../domain/types'
+// Pure helper, the twin of SQL app.age_group_needed().
+import { ageGroupNeeded } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
 
@@ -234,7 +236,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async getFamily(): Promise<FamilyChild[]> {
       const me = await uid()
       if (!me) return []
-      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names] =
+      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names, capacities] =
         await Promise.all([
           select<
             {
@@ -274,9 +276,17 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
             sb.from('enrolments').select('child_id, daycare_id, status').eq('status', 'active')
           ),
           daycareNames(),
+          // Public profile facts (§4.1): which age groups each daycare takes.
+          select<{ id: string; capacity_infant: number; capacity_toddler: number; capacity_preschool: number }[]>(
+            sb.from('daycares').select('id, capacity_infant, capacity_toddler, capacity_preschool')
+          ),
         ])
 
       const offers = offerRows.filter((o) => o.status === 'open')
+      const takes = (daycareId: string, g: AgeGroup) => {
+        const d = capacities.find((c) => c.id === daycareId)
+        return !!d && (g === 'infant' ? d.capacity_infant : g === 'toddler' ? d.capacity_toddler : d.capacity_preschool) > 0
+      }
       // Offers that expired unanswered, newest first, for the missed-offer
       // notes and the second-offer warning (Will, 2026-12-17).
       const missed = offerRows
@@ -302,6 +312,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           const held = new Set(
             fee ? feeEntries.filter((fe) => fe.holding_fee_id === fee.id).map((fe) => fe.entry_id) : []
           )
+          // Same rule as SQL's app.age_group_needed (both use Iqaluit's date).
+          const needed = ageGroupNeeded({ dob: child.dob, desiredStartDate: child.desired_start_date }, new Date().toISOString())
           positions = rows.map((r) => ({
             entryId: r.entry_id,
             daycareId: r.daycare_id,
@@ -310,6 +322,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
             position: r.list_position,
             totalActive: Number(r.total_active),
             openSpots: Number(r.open_spots),
+            groupNeeded: needed,
+            groupOffered: takes(r.daycare_id, needed),
             heldByFee: held.has(r.entry_id),
             missedOffer: (() => {
               const m = missed.find((o) => o.waitlist_entry_id === r.entry_id)

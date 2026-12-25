@@ -574,6 +574,9 @@ function RowStatus({ row, offerable }: { row: WaitlistRow; offerable: boolean })
   if (row.hasOpenOffer) badges.push(<Badge key="offer" tone="green">{t('waitlist.offerPending', 'Offer out')}</Badge>)
   else if (row.nextEligible && offerable) badges.push(<Badge key="next" tone="arctic">{t('waitlist.nextOffer', 'Next offer')}</Badge>)
   else if (row.passedOver) badges.push(<Badge key="passed">{t('waitlist.passedOverBadge', 'Passed over once')}</Badge>)
+  // Needs an age group this daycare has no room for (§4.2.7): they never
+  // come up for an offer here, and their family is told on My family.
+  if (!offerable) badges.push(<Badge key="group">{t('waitlist.noRoomForGroup', 'No room for their age group')}</Badge>)
   if (row.flagged) badges.push(<Badge key="flag" tone="amber">{t('waitlist.flagged', 'Flagged')}</Badge>)
   if (badges.length === 0) return null
   return (

@@ -217,6 +217,8 @@ export function createLocalBackend(): Backend {
                   ).length,
                   // In the group this child needs (SQL: application_positions, 00012).
                   openSpots: openSpotsByGroup(db, e.daycareId, now)[ageGroupNeeded(child, now)],
+                  groupNeeded: ageGroupNeeded(child, now),
+                  groupOffered: daycareById(db, e.daycareId).capacity[ageGroupNeeded(child, now)] > 0,
                   heldByFee: !!holdingFee?.retainedEntryIds.includes(e.id),
                   missedOffer: lastMissed(db, e.id, !!e.skipNextOffer),
                 }))
