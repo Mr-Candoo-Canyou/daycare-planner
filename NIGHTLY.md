@@ -123,7 +123,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Persona review #8 (done 2026-12-25; see the log): flag waitlisted children who have aged out of what a daycare serves.
   - Not done: telling the family when it happens (a notification the day a child crosses into a group the daycare doesn't take). It needs a daily job on the server, like the offer-expiry sweep; the flag shows whenever they look.
 - [x] Persona review #9 (done 2026-12-25, `00017`; see the log): band public waitlist sizes on the directory and detail pages (the SQL side is `directory_waitlist_sizes()`), and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is done (2026-12-12).
-- [ ] **Funder dashboard clarity** (UX-11).
+- [x] **Funder dashboard clarity** (UX-11). Done 2026-12-25 (`00018`; see the log).
   - Add a headline count of unique children waiting.
   - Add a "data as of" time.
   - Say that per-daycare waitlist counts include children waiting at several daycares.
@@ -164,6 +164,15 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Funder dashboard clarity** (UX-11) (end-of-week).
+  - **Headline:** the first stat is "children waiting for a spot, each counted once" (7 in the demo), small-cell suppressed like every other figure. Both backends: engine `funderAggregates().childrenWaiting`, SQL `funder_overview()` gains `childrenWaiting` and `asOf` (migration `00018_funder_overview_clarity.sql`, `create or replace`, the rest unchanged).
+  - **As of:** "Figures as of Fri 25 Dec, 6:39 p.m., Iqaluit time." with a Refresh button, under the title. The CSV file name carries the date (`idn-aggregate-report-2026-12-25.csv`).
+  - **Overlap said plainly:** under the per-daycare table, "A child waiting at several daycares counts once on each of their rows, so the waitlist column adds up to more than the children waiting above."
+  - **Broadcast history** shows each message's reach: "Fri 25 Dec · went to 2: …", from the recipient snapshot (local: `recipientUserIds`; Supabase: `broadcast_recipients`, which RLS shows only to the sender and IT). Dates there are friendly now.
+  - **Not done:** SPEC §4.8's waitlist by neighbourhood and PDF export are still under *Later*. The by-age table still counts children by their age today, not the group they need (see *Later*'s "today" item).
+  - **Checks:** `npm ci`, 59 unit tests (1 new), `test:db` 62 (1 new: `childrenWaiting` matches the distinct count with suppression, the per-list total is larger, `asOf` is now, the funder reads her broadcast's recipients and a parent doesn't), `test:parity` 0 mismatches, build, i18n extract (527 strings). Walk at 390 px and 1280 px: every step passes, no console errors; phone tap targets under 44 px 24 % (177 of 739). A throwaway Playwright script (not committed) ran 14 checks at both widths: the as-of line, the headline value against the demo data and its place first, the overlap note, a broadcast's reach in the history, the dated CSV name, no overflow.
+  - JS is +0.4 KB gzipped (145.5 KB).
+  - Next: **Persona review #6** (IT panel: onboarding, role grants, templates, UX-12).
 - **2026-12-25, Persona review #9: banded public waitlist sizes, Apply at the top** (end-of-week).
   - **Bands, not counts:** the directory cards and daycare pages show "No waitlist", "Fewer than 5 waiting", "5–9 waiting", "10–19 waiting" or "20 or more waiting", and the daycare page adds "Shown as a range so no family can be picked out." New migration `00017_banded_waitlist_sizes.sql` drops `directory_waitlist_sizes()` and adds `directory_waitlist_bands()`, so exact counts never reach anonymous visitors at all; engine twin `waitlistBand()`. "Under 5" matches the funder side's small-cell rule; zero stays exact (nobody to identify).
   - **Apply near the top:** the daycare page's one Apply button moved into the header card, right under the name and address: full width on phones and inside the first screen at 390 px (it was the last thing on a 1,228 px page).

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, queryFallback, SectionTitle, Stat, inputClass, useToast } from '../../components/ui'
+import { formatTime, formatWeekdayDate } from '../../i18n/dates'
 
 function downloadCsv(filename: string, rows: (string | number)[][]) {
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -18,7 +19,7 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
 // identified-data exception is the self-flagged willing-to-start list
 // (§4.8.1).
 export function FunderPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { session } = useSession()
   const overviewQ = useQuery(() => backend.funderOverview(), [session?.userId])
   const flaggedQ = useQuery(() => backend.listFlaggedParents(), [session?.userId])
@@ -38,7 +39,7 @@ export function FunderPage() {
   const exportCsv = () =>
     // perDaycare.waitlist is already "<5"-suppressed by the backend, so the
     // CSV carries the same values as the on-screen table (SPEC §4.8).
-    downloadCsv('idn-aggregate-report.csv', [
+    downloadCsv(`idn-aggregate-report-${agg.asOf.slice(0, 10)}.csv`, [
       ['daycare', 'licensed_capacity', 'enrolled', 'waitlist'],
       ...agg.perDaycare.map((p) => [p.name, p.capacity, p.enrolled, p.waitlist]),
     ])
@@ -53,7 +54,20 @@ export function FunderPage() {
   return (
     <div>
       <SectionTitle>{t('funder.title', 'System-wide overview')}</SectionTitle>
+      {/* For grant reports: when these figures were read (UX-11). */}
+      <p className="-mt-2 mb-3 text-sm text-slate-600">
+        {t('funder.asOf', 'Figures as of {{when}}, Iqaluit time.', {
+          when: t('funder.asOfWhen', '{{day}}, {{time}}', { day: formatWeekdayDate(agg.asOf, i18n.language), time: formatTime(agg.asOf, i18n.language) }),
+        })}{' '}
+        <Button variant="ghost" className="-my-2 align-middle" onClick={overviewQ.reload}>
+          {t('funder.refresh', 'Refresh')}
+        </Button>
+      </p>
       <div className="mb-4 flex flex-wrap gap-3">
+        <Stat
+          label={t('funder.childrenWaiting', 'children waiting for a spot, each counted once')}
+          value={agg.childrenWaiting}
+        />
         <Stat label={t('funder.capacity', 'licensed spots across all daycares')} value={agg.totalCapacity} />
         <Stat label={t('funder.enrolled', 'children enrolled')} value={agg.totalEnrolled} />
         <Stat
@@ -95,6 +109,9 @@ export function FunderPage() {
               ))}
             </tbody>
           </table>
+          <p className="mt-2 text-sm text-slate-600">
+            {t('funder.perDaycareNote', 'A child waiting at several daycares counts once on each of their rows, so the waitlist column adds up to more than the children waiting above.')}
+          </p>
         </Card>
 
         <Card>
@@ -207,8 +224,11 @@ export function FunderPage() {
             <div className="mt-3 border-t border-slate-100 pt-2">
               <div className="mb-1 text-xs font-medium text-slate-500">{t('funder.broadcastHistory', 'Sent messages')}</div>
               {broadcasts.map((b, i) => (
-                <div key={i} className="mb-1 text-xs text-slate-600">
-                  <span className="text-slate-400">{new Date(b.at).toLocaleDateString('en-CA')}:</span> {b.body}
+                <div key={i} className="mb-1.5 text-sm text-slate-700">
+                  <span className="text-slate-500">
+                    {t('funder.historyMeta', '{{date}} · went to {{count}}:', { date: formatWeekdayDate(b.at, i18n.language), count: b.recipients })}
+                  </span>{' '}
+                  {b.body}
                 </div>
               ))}
             </div>

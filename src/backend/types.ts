@@ -239,6 +239,10 @@ export interface FunderOverview {
   perDaycare: { daycareId: string; name: string; capacity: number; enrolled: number; waitlist: string }[]
   waitlistByAgeGroup: Record<AgeGroup, string>
   indigenousEnrolledDisclosed: string
+  // Each child once, small-cell suppressed (UX-11).
+  childrenWaiting: string
+  // When the figures were read.
+  asOf: string
 }
 
 export interface FlaggedParent {
@@ -251,6 +255,8 @@ export interface FlaggedParent {
 export interface BroadcastView {
   body: string
   at: string
+  // How many flagged parents it went to, counted when it was sent.
+  recipients: number
 }
 
 // ------------------------------------------------------------- IT admin

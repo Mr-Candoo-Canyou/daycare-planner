@@ -8,6 +8,7 @@ import {
   availabilityByGroup,
   declineOffer,
   expireOffers,
+  funderAggregates,
   globalView,
   groupCounts,
   groupStatus,
@@ -497,5 +498,14 @@ describe('daycare admins hear about their own offers and new families (persona r
 describe('public waitlist sizes are banded (persona review #9)', () => {
   it('bands match the SQL function', () => {
     expect([0, 1, 4, 5, 9, 10, 19, 20, 57].map(waitlistBand)).toEqual(['none', 'under5', 'under5', 'from5to9', 'from5to9', 'from10to19', 'from10to19', 'from20', 'from20'])
+  })
+})
+
+describe('funder headline (UX-11)', () => {
+  it('counts each waiting child once, however many lists they are on', () => {
+    const agg = funderAggregates(db, nowIso)
+    const distinct = new Set(db.entries.filter((e) => e.status === 'active').map((e) => e.childId)).size
+    expect(agg.childrenWaiting).toBe(distinct)
+    expect(agg.perDaycare.reduce((n, p) => n + p.waitlist, 0)).toBeGreaterThan(agg.childrenWaiting)
   })
 })

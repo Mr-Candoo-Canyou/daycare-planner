@@ -964,5 +964,19 @@ await test('public waitlist bands match the real counts', async () => {
   assert(new Set(bands.map((b) => b.band)).size >= 2, `more than one band exercised: ${bands.map((b) => b.band)}`)
 })
 
+// --- funder headline numbers (00018; UX-11) ----------------------------------
+await test('funders get children waiting (each once, suppressed), a time, and broadcast reach', async () => {
+  const o = (await as(U.meeka, 'select public.funder_overview() as o')).rows[0].o
+  const n = (await pg.query(`select count(distinct child_id)::int n from public.waitlist_entries where status = 'active'`)).rows[0].n
+  assert(o.childrenWaiting === (n > 0 && n < 5 ? '<5' : String(n)), `childrenWaiting ${o.childrenWaiting} vs ${n}`)
+  const perList = (await pg.query(`select count(*)::int n from public.waitlist_entries where status = 'active'`)).rows[0].n
+  assert(perList > n, 'the per-daycare figures overlap')
+  assert(Math.abs(Date.now() - new Date(o.asOf).getTime()) < 60_000, `asOf ${o.asOf}`)
+  const reach = (await as(U.meeka, 'select count(*)::int n from broadcast_recipients')).rows[0].n
+  assert(reach >= 1, 'the funder reads the recipient snapshot of their own broadcasts')
+  const parent = (await as(U.leah, 'select count(*)::int n from broadcast_recipients')).rows[0].n
+  assert(parent === 0, 'parents do not')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

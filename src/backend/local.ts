@@ -526,6 +526,8 @@ export function createLocalBackend(): Backend {
           toddler: suppressSmall(agg.waitlistByAgeGroup.toddler),
           preschool: suppressSmall(agg.waitlistByAgeGroup.preschool),
         },
+        childrenWaiting: suppressSmall(agg.childrenWaiting),
+        asOf: nowIso(),
         indigenousEnrolledDisclosed: agg.indigenousShareDisclosed,
       }
     },
@@ -559,7 +561,9 @@ export function createLocalBackend(): Backend {
     async listBroadcasts() {
       const db = loadDB()
       const u = requireUser(db)
-      return db.broadcasts.filter((b) => b.funderUserId === u.id).map((b) => ({ body: b.body, at: b.at }))
+      return db.broadcasts
+        .filter((b) => b.funderUserId === u.id)
+        .map((b) => ({ body: b.body, at: b.at, recipients: b.recipientUserIds.length }))
     },
 
     // ------------------------------------------------------ IT admin

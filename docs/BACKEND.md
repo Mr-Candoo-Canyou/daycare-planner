@@ -41,7 +41,7 @@ integration-tested against a live instance — do that on the staging deploy
 | `markIneligible` (active places only; closes the application if it was the last list, 00011) | `public.mark_ineligible(entry_id, reason)` | daycare admin; reason required |
 | `moveEntry` | `public.move_entry(entry_id, direction)` | daycare admin; within-tier only |
 | `expireOffers` (on load; 1st miss passes over, 2nd releases) | `public.expire_offers()` | **service role only** (pg_cron) |
-| `funderAggregates` | `public.funder_overview()` | funder/IT; small cells pre-suppressed |
+| `funderAggregates` (incl. children waiting, each once, and `asOf`, 00018) | `public.funder_overview()` | funder/IT; small cells pre-suppressed |
 | broadcast (FunderPage inline) | `public.send_broadcast(body)` | funder; recipients snapshotted |
 | `notify` (simulated channels) | `notify` Edge Function drains `public.notifications` | service role |
 | `notifyDaycareAdmins` (own offer accepted/declined/expired, new family) | triggers on `offers` status and new `waitlist_entries` (00016) | daycare admins only; no names in bodies |

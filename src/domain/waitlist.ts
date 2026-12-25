@@ -765,6 +765,9 @@ export interface FunderAggregates {
   waitlistByAgeGroup: Record<AgeGroup, number>
   perDaycare: { daycareId: string; capacity: number; enrolled: number; waitlist: number }[]
   indigenousShareDisclosed: string
+  // Each child once, however many lists they're on (UX-11). Suppress
+  // before showing it.
+  childrenWaiting: number
 }
 
 export function funderAggregates(db: DB, nowIso: string): FunderAggregates {
@@ -793,5 +796,6 @@ export function funderAggregates(db: DB, nowIso: string): FunderAggregates {
     waitlistByAgeGroup,
     perDaycare,
     indigenousShareDisclosed: suppressSmall(indigenous),
+    childrenWaiting: seen.size,
   }
 }

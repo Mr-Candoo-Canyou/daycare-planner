@@ -633,6 +633,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         perDaycare: { daycareId: string; name: string; capacity: number; enrolled: number; waitlist: string }[]
         waitlistByAgeGroup: Partial<Record<AgeGroup, string>> | null
         indigenousEnrolledDisclosed: string
+        childrenWaiting: string
+        asOf: string
       }>('funder_overview')
       return {
         totalCapacity: Number(o.totalCapacity),
@@ -644,6 +646,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           preschool: o.waitlistByAgeGroup?.preschool ?? '0',
         },
         indigenousEnrolledDisclosed: o.indigenousEnrolledDisclosed,
+        childrenWaiting: o.childrenWaiting,
+        asOf: o.asOf,
       }
     },
     async listFlaggedParents() {
@@ -663,10 +667,18 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       return n
     },
     async listBroadcasts() {
-      const rows = await select<{ body: string; created_at: string }[]>(
-        sb.from('broadcast_messages').select('body, created_at').order('created_at', { ascending: false })
-      )
-      return rows.map((r) => ({ body: r.body, at: r.created_at }))
+      const [rows, recipients] = await Promise.all([
+        select<{ id: string; body: string; created_at: string }[]>(
+          sb.from('broadcast_messages').select('id, body, created_at').order('created_at', { ascending: false })
+        ),
+        // RLS: the funder who sent it (or IT) reads its recipient snapshot.
+        select<{ broadcast_id: string }[]>(sb.from('broadcast_recipients').select('broadcast_id')),
+      ])
+      return rows.map((r) => ({
+        body: r.body,
+        at: r.created_at,
+        recipients: recipients.filter((x) => x.broadcast_id === r.id).length,
+      }))
     },
 
     // ------------------------------------------------------ IT admin
