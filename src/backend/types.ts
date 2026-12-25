@@ -91,7 +91,9 @@ export interface OfferView {
   // one takes the child off this daycare's list.
   lastChance: boolean
   // higher-ranked active entries the parent may retain on accept (§4.2.4)
-  higherRanked: { entryId: string; rank: number; daycareName: string; position: number | null }[]
+  higherRanked: { entryId: string; daycareId: string; rank: number; daycareName: string; position: number | null }[]
+  // lower-ranked active entries, which accepting releases (§4.2.3)
+  lowerRanked: { entryId: string; daycareId: string; rank: number; daycareName: string }[]
 }
 
 // A place a daycare marked ineligible. The family sees it as inactive at
@@ -117,6 +119,10 @@ export interface FamilyChild {
   positions: PositionRow[]
   inactivePlaces: InactivePlace[]
   holdingFee: { id: string; termEnd: string; retainedCount: number } | null
+  // End of a paid holding-fee term still running, even if it keeps no list
+  // now. While it runs, keeping lists on a new acceptance costs nothing more
+  // (both backends reuse it, §4.2.4).
+  feePaidUntil: string | null
 }
 
 export interface ApplicationInput {

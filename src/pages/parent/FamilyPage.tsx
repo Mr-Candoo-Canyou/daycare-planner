@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Modal, Note, SectionTitle, Stat, useToast } from '../../components/ui'
+import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
+import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, SectionTitle, Stat, useToast } from '../../components/ui'
+import { formatDate, timeLeft } from '../../i18n/dates'
 
 function fmtDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-CA')
@@ -15,17 +17,62 @@ function listOf(lang: string, items: string[]): string {
   return new Intl.ListFormat(lang, { type: 'conjunction' }).format(items)
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** A date-only value ("2027-02-25") as a friendly date, without a time-zone shift. */
+function formatDay(day: string, lang: string): string {
+  return formatDate(`${day}T12:00:00Z`, lang)
+}
+
+type Ranked = { entryId: string; daycareId: string; rank: number; daycareName: string }
+
+// What an acceptance did, kept for the done view: the family data refreshes
+// underneath it, so it's worked out from the choices made, not re-read.
+interface Accepted {
+  kept: string[]
+  left: string[]
+  feeCharged: boolean
+  feeUntil: string | null
+  previous: string | null
+}
+
+// Accepting a spot (SPEC §4.2.3–4.2.5). Everything it changes is named
+// before the parent confirms: lists ranked below this daycare always go,
+// higher ones go unless kept on the holding fee, and offers on lists that
+// go are cancelled. Afterwards the dialog says what happens next.
 function OfferModal({ offer, child, onClose }: { offer: OfferView; child: FamilyChild; onClose: () => void }) {
-  const { t } = useTranslation()
-  const toast = useToast()
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language
   const settings = useQuery(() => backend.getSettings())
+  const daycares = useQuery(() => backend.listDaycares())
   // Opt-in (Will, 2026-12-11): no higher-ranked list is kept, and no holding
   // fee is charged, unless the parent ticks one.
   const [retained, setRetained] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [done, setDone] = useState<Accepted | null>(null)
   const inFlight = useRef(false)
+  const doneButton = useRef<HTMLButtonElement>(null)
   const fee = settings.data?.holdingFeeAnnual ?? 0
+  const name = child.name
+  const daycare = offer.daycareName
+  const names = (xs: Ranked[]) => listOf(lang, xs.map((x) => x.daycareName))
+
+  const kept = offer.higherRanked.filter((e) => retained.includes(e.entryId))
+  const leaving: Ranked[] = [...offer.higherRanked.filter((e) => !retained.includes(e.entryId)), ...offer.lowerRanked].sort(
+    (a, b) => a.rank - b.rank
+  )
+  const leavingDaycares = new Set(leaving.map((e) => e.daycareId))
+  const keptDaycares = new Set(kept.map((e) => e.daycareId))
+  const otherOffers = child.offers.filter((o) => o.id !== offer.id)
+  const cancelled = otherOffers.filter((o) => leavingDaycares.has(o.daycareId)).map((o) => o.daycareName)
+  const stayOpen = otherOffers.filter((o) => keptDaycares.has(o.daycareId)).map((o) => o.daycareName)
+  // A fee term that's still running is reused, not charged again (§4.2.4).
+  const charges = kept.length > 0 && !child.feePaidUntil
+
+  useEffect(() => {
+    if (done) doneButton.current?.focus()
+  }, [done])
 
   const accept = async () => {
     // A double tap must not send a second acceptance.
@@ -41,66 +88,150 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
       setFailed(true)
       return
     }
-    toast.success(t('offer.acceptedToast', '{{child}} has a spot at {{daycare}}.', { child: child.name, daycare: offer.daycareName }))
-    onClose()
+    inFlight.current = false
+    setBusy(false)
+    setDone({
+      kept: kept.map((e) => e.daycareName),
+      left: leaving.map((e) => e.daycareName),
+      feeCharged: charges,
+      // Both backends start a new term at one year from now.
+      feeUntil: kept.length === 0 ? null : charges ? new Date(Date.now() + 365 * DAY_MS).toISOString() : child.feePaidUntil,
+      previous: child.enrolledDaycareName,
+    })
   }
   const close = () => {
     if (!inFlight.current) onClose()
   }
 
+  if (done) {
+    const contact = daycares.data?.find((d) => d.id === offer.daycareId)
+    const today = new Date().toISOString().slice(0, 10)
+    return (
+      <Modal title={t('offer.doneTitle', '{{child}} has a spot at {{daycare}}', { child: name, daycare })} onClose={onClose}>
+        <div role="status" className="space-y-3 text-base text-slate-700">
+          <div>
+            <h3 className="font-semibold text-slate-900">{t('offer.doneNext', 'What happens next')}</h3>
+            <p className="mt-1">
+              {t('offer.doneContact', 'Contact {{daycare}} to arrange when {{child}} starts.', { daycare, child: name })}{' '}
+              {child.desiredStartDate >= today &&
+                t('offer.doneStartAsked', 'You asked for {{date}}.', { date: formatDay(child.desiredStartDate, lang) })}
+            </p>
+            {contact && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <a className={buttonClass('secondary')} href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`}>
+                  {t('offer.doneCall', 'Call {{phone}}', { phone: contact.phone })}
+                </a>
+                <a className={buttonClass('secondary')} href={`mailto:${contact.email}`}>
+                  {t('offer.doneEmail', 'Email {{email}}', { email: contact.email })}
+                </a>
+              </div>
+            )}
+          </div>
+          {done.previous && (
+            <p>{t('offer.doneEnded', '{{child}}’s spot at {{current}} is released.', { child: name, current: done.previous })}</p>
+          )}
+          {done.kept.length > 0 && done.feeUntil && (
+            <p>
+              {done.feeCharged
+                ? t('offer.donePaid', 'You paid the ${{fee}} holding fee. It keeps {{child}} on the waitlist at {{daycares}} until {{date}}.', {
+                    fee,
+                    child: name,
+                    daycares: listOf(lang, done.kept),
+                    date: formatDate(done.feeUntil, lang),
+                  })
+                : t('offer.doneKeptCovered', 'Your holding fee keeps {{child}} on the waitlist at {{daycares}} until {{date}}.', {
+                    child: name,
+                    daycares: listOf(lang, done.kept),
+                    date: formatDate(done.feeUntil, lang),
+                  })}{' '}
+              {t('offer.doneKeptOffer', 'If a spot opens there, you’ll get an offer as usual.')}
+            </p>
+          )}
+          {done.left.length > 0 && (
+            <p>{t('offer.doneLeft', '{{child}} is off these waitlists: {{daycares}}.', { child: name, daycares: listOf(lang, done.left) })}</p>
+          )}
+        </div>
+        <div className="mt-4 flex justify-end">
+          <Button ref={doneButton} onClick={onClose}>
+            {t('offer.doneButton', 'Done')}
+          </Button>
+        </div>
+      </Modal>
+    )
+  }
+
   return (
-    <Modal title={t('offer.modalTitle', 'Accept spot at {{daycare}}', { daycare: offer.daycareName })} onClose={close}>
-      <p className="text-sm text-slate-600">
-        {t('offer.acceptIntro', '{{child}} will be enrolled at {{daycare}}. Waitlists you ranked below this daycare are released automatically.', {
-          child: child.name,
-          daycare: offer.daycareName,
-        })}
+    <Modal title={t('offer.modalTitle', 'Accept the spot at {{daycare}}?', { daycare })} onClose={close}>
+      <p className="text-base text-slate-700">
+        {t('offer.acceptEnrols', '{{child}} will be enrolled at {{daycare}}.', { child: name, daycare })}{' '}
+        {child.enrolledDaycareName &&
+          t('offer.acceptEndsCurrent', 'Their spot at {{current}} is released.', { current: child.enrolledDaycareName })}
       </p>
       {offer.higherRanked.length > 0 && (
-        <div className="mt-4 rounded-lg bg-amber-50 p-3">
-          <div className="text-sm font-medium text-amber-900">
+        <fieldset className="mt-4 rounded-lg bg-amber-50 p-3">
+          <legend className="sr-only">{t('offer.retainTitle', 'Keep your place at higher-ranked daycares?')}</legend>
+          <div aria-hidden="true" className="text-sm font-medium text-amber-950">
             {t('offer.retainTitle', 'Keep your place at higher-ranked daycares?')}
           </div>
-          <p className="mt-1 text-xs text-amber-800">
-            {t('offer.retainFee', 'Keeping any higher-ranked waitlist costs an annual holding fee of ${{fee}} per child (covers all lists you keep). If you stop paying, the kept places are released.', {
-              fee,
-            })}
+          <p className="mt-1 text-sm text-amber-950">
+            {child.feePaidUntil
+              ? t('offer.retainCovered', 'Your holding fee is paid until {{date}}, so keeping places costs nothing more.', {
+                  date: formatDate(child.feePaidUntil, lang),
+                })
+              : t('offer.retainFeeYear', 'Keeping any of them costs a holding fee of ${{fee}} a year for {{child}}, however many you keep. If you stop paying, the places you kept are released.', {
+                  fee,
+                  child: name,
+                })}
           </p>
-          <div className="mt-2 space-y-1">
+          <div className="mt-1">
             {offer.higherRanked.map((e) => (
-              <label key={e.entryId} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={retained.includes(e.entryId)}
-                  onChange={(ev) =>
-                    setRetained((r) => (ev.target.checked ? [...r, e.entryId] : r.filter((x) => x !== e.entryId)))
-                  }
-                />
-                <span>
-                  {t('offer.retainChoice', 'Choice #{{rank}}: {{daycare}} (currently position {{pos}})', {
-                    rank: e.rank,
-                    daycare: e.daycareName,
-                    pos: e.position ?? '—',
-                  })}
-                </span>
-              </label>
+              <Checkbox
+                key={e.entryId}
+                label={t('offer.retainChoiceShort', 'Choice #{{rank}}: {{daycare}}', { rank: e.rank, daycare: e.daycareName })}
+                hint={e.position !== null ? t('offer.retainPosition', '#{{pos}} on its waitlist now', { pos: e.position }) : undefined}
+                checked={retained.includes(e.entryId)}
+                onChange={(ev) => setRetained((r) => (ev.target.checked ? [...r, e.entryId] : r.filter((x) => x !== e.entryId)))}
+              />
             ))}
           </div>
-        </div>
+        </fieldset>
       )}
+      <div className="mt-4 space-y-1 text-base text-slate-700" aria-live="polite">
+        {leaving.length > 0 && (
+          <p>
+            {t('offer.acceptLeaves', '{{child}} comes off these waitlists: {{daycares}}.', { child: name, daycares: names(leaving) })}{' '}
+            {t('offer.acceptLeavesPermanent', 'Those places can’t be restored.')}
+          </p>
+        )}
+        {kept.length > 0 && (
+          <p>{t('offer.acceptKeeps', '{{child}} stays on the waitlist at {{daycares}}.', { child: name, daycares: names(kept) })}</p>
+        )}
+        {cancelled.length > 0 && (
+          <p>
+            {cancelled.length === 1
+              ? t('offer.acceptCancelsOne', 'Your open offer from {{daycare}} is cancelled too.', { daycare: cancelled[0] })
+              : t('offer.acceptCancelsMany', 'Your open offers from {{daycares}} are cancelled too.', { daycares: listOf(lang, cancelled) })}
+          </p>
+        )}
+        {stayOpen.length > 0 && (
+          <p>
+            {stayOpen.length === 1
+              ? t('offer.acceptOfferStaysOne', 'Your offer from {{daycare}} stays open, so you can still accept it.', { daycare: stayOpen[0] })
+              : t('offer.acceptOfferStaysMany', 'Your offers from {{daycares}} stay open, so you can still accept them.', { daycares: listOf(lang, stayOpen) })}
+          </p>
+        )}
+      </div>
       {failed && (
         <Note tone="error" className="mt-4">
           <p role="alert">{t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.')}</p>
         </Note>
       )}
-      <div className="mt-4 flex justify-end gap-2">
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
         <Button variant="secondary" onClick={close} disabled={busy}>
           {t('common.cancel', 'Cancel')}
         </Button>
         <Button onClick={accept} busy={busy}>
-          {retained.length > 0
-            ? t('offer.acceptWithFee', 'Accept & pay ${{fee}} holding fee', { fee })
-            : t('offer.acceptPlain', 'Accept spot')}
+          {charges ? t('offer.acceptWithFee', 'Accept & pay ${{fee}} holding fee', { fee }) : t('offer.acceptPlain', 'Accept spot')}
         </Button>
       </div>
     </Modal>
@@ -268,6 +399,7 @@ type PlaceRow = { kind: 'active'; place: PositionRow } | { kind: 'inactive'; pla
 
 function ChildCard({ child }: { child: FamilyChild }) {
   const { t } = useTranslation()
+  const deadlineWhen = useDeadlineWhen()
   const [offerModal, setOfferModal] = useState<OfferView | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
 
@@ -311,13 +443,22 @@ function ChildCard({ child }: { child: FamilyChild }) {
                   rank: offer.rank,
                 })}
               </div>
-              <div className="text-sm text-emerald-800">
-                {t('offer.bannerRespondBy', 'Respond by {{date}}.', { date: fmtDate(offer.expiresAt) })}{' '}
-                {!offer.lastChance &&
-                  t('offer.bannerIfUnanswered', 'If you don’t answer by then, the spot goes to the next family and {{child}} keeps their place on the list.', {
+              <p className="text-sm text-emerald-900">
+                {timeLeft(offer.expiresAt).passed ? (
+                  t('offer.bannerReplyWasDue', 'Your reply was due {{when}}.', { when: deadlineWhen(offer.expiresAt) })
+                ) : (
+                  <>
+                    {t('offer.bannerReplyBy', 'Reply by {{when}}', { when: deadlineWhen(offer.expiresAt) })} · <TimeLeft iso={offer.expiresAt} />
+                  </>
+                )}
+              </p>
+              {!offer.lastChance && (
+                <p className="text-sm text-emerald-800">
+                  {t('offer.bannerIfUnanswered', 'If you don’t answer by then, the spot goes to the next family and {{child}} keeps their place on the list.', {
                     child: child.name,
                   })}
-              </div>
+                </p>
+              )}
               {offer.lastChance && (
                 <p className="mt-1 text-sm font-medium text-amber-900">
                   {t('offer.bannerLastChance', 'You didn’t answer an earlier offer from {{daycare}}, so if this one isn’t answered by then, {{child}} comes off {{daycare}}’s waitlist.', {

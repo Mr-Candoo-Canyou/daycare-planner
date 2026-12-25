@@ -106,6 +106,11 @@ const buttonSizes = {
 
 export type ButtonVariant = keyof typeof buttonVariants
 
+/** A button's look, for a link that acts like one (a `tel:` or `mailto:` link, say). */
+export function buttonClass(variant: ButtonVariant = 'primary', size: keyof typeof buttonSizes = 'md'): string {
+  return `inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors disabled:cursor-not-allowed ${focusRing} ${buttonSizes[size]} ${buttonVariants[variant]}`
+}
+
 export function Button({
   variant = 'primary',
   size = 'md',
@@ -119,12 +124,13 @@ export function Button({
   size?: keyof typeof buttonSizes
   /** The request is in flight: shows a spinner and blocks a second tap. */
   busy?: boolean
+  ref?: Ref<HTMLButtonElement>
 }) {
   return (
     <button
       disabled={disabled || busy}
       aria-busy={busy || undefined}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors disabled:cursor-not-allowed ${focusRing} ${buttonSizes[size]} ${buttonVariants[variant]} ${className}`}
+      className={`${buttonClass(variant, size)} ${className}`}
       {...rest}
     >
       {busy && <Spinner className="size-4" />}

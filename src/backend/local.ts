@@ -230,11 +230,24 @@ export function createLocalBackend(): Backend {
                         e.status === 'active' &&
                         e.rank < entry.rank
                     )
+                    .sort((a, b) => a.rank - b.rank)
                     .map((e) => ({
                       entryId: e.id,
+                      daycareId: e.daycareId,
                       rank: e.rank,
                       daycareName: daycareById(db, e.daycareId).name,
                       position: positionOf(db, e.daycareId, child.id),
+                    }))
+                : []
+              const lowerRanked = application
+                ? db.entries
+                    .filter((e) => e.applicationId === application.id && e.status === 'active' && e.rank > entry.rank)
+                    .sort((a, b) => a.rank - b.rank)
+                    .map((e) => ({
+                      entryId: e.id,
+                      daycareId: e.daycareId,
+                      rank: e.rank,
+                      daycareName: daycareById(db, e.daycareId).name,
                     }))
                 : []
               return {
@@ -245,6 +258,7 @@ export function createLocalBackend(): Backend {
                 expiresAt: o.expiresAt,
                 lastChance: missedOffers(db, entry.id) > 0,
                 higherRanked,
+                lowerRanked,
               }
             })
             .sort((a, b) => a.rank - b.rank)
@@ -263,6 +277,8 @@ export function createLocalBackend(): Backend {
             holdingFee: holdingFee && holdingFee.retainedEntryIds.length > 0
               ? { id: holdingFee.id, termEnd: holdingFee.termEnd, retainedCount: holdingFee.retainedEntryIds.length }
               : null,
+            feePaidUntil:
+              db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid' && h.termEnd > nowIso())?.termEnd ?? null,
           }
         })
     },

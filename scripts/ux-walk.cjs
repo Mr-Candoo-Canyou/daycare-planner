@@ -202,6 +202,11 @@ async function walk(browser, vp) {
     await shot(page, vp, '16-parent-family-after-apply')
     await page.getByRole('button', { name: /Accept…/ }).click()
     await page.getByRole('button', { name: /Accept & pay|Accept spot/ }).click()
+    // Since 2026-12-25 the dialog stays open to say what happens next.
+    await page.getByRole('button', { name: 'Done' }).waitFor()
+    await shot(page, vp, '17a-parent-accept-done')
+    await page.getByRole('button', { name: 'Done' }).click()
+    await page.waitForSelector('[role="dialog"]', { state: 'detached' })
     await shot(page, vp, '17-parent-family-after-accept')
   })
 

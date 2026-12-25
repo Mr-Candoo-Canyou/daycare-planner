@@ -1,57 +1,112 @@
+import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import { Badge, Card, EmptyState, SectionTitle } from '../../components/ui'
+import type { NotificationRecord } from '../../domain/types'
+import { Button, EmptyState, ErrorState, Loading, Note, SectionTitle } from '../../components/ui'
+import { formatTime, formatWeekdayDate } from '../../i18n/dates'
 
-// Notification history with per-channel delivery (SPEC §4.2.3): priority
-// SMS → push → email, all channels attempted for critical events.
+// What a notification is about, and where in the app it's dealt with.
+// Bodies are the same text as the SMS and email (SPEC §4.2.3), so they
+// carry no names; the title and the link make them useful in the app.
+// Funder broadcasts are just messages: there's nothing to open.
+function about(event: string, t: TFunction): { title: string; to?: string; action?: string } {
+  switch (event) {
+    case 'offer':
+      return { title: t('notifications.offerTitle', 'Spot offered'), to: '/family', action: t('notifications.offerAction', 'See the offer') }
+    case 'offer_expired':
+      return { title: t('notifications.expiredTitle', 'Offer not answered'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
+    case 'enrolment':
+      return { title: t('notifications.enrolmentTitle', 'Spot accepted'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
+    case 'application':
+      return { title: t('notifications.applicationTitle', 'Application received'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
+    case 'broadcast':
+      return { title: t('notifications.broadcastTitle', 'Message about starting a daycare') }
+    default:
+      return { title: t('notifications.otherTitle', 'Notification') }
+  }
+}
+
+function NotificationCard({ n }: { n: NotificationRecord }) {
+  const { t, i18n } = useTranslation()
+  const { title, to, action } = about(n.event, t)
+  const when = t('notifications.when', '{{day}}, {{time}}', { day: formatWeekdayDate(n.at, i18n.language), time: formatTime(n.at, i18n.language) })
+  const body = (
+    <>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+          {!n.read && (
+            <>
+              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-arctic-600" />
+              <span className="sr-only">{t('notifications.unread', 'New:')}</span>
+            </>
+          )}
+          {title}
+        </h3>
+        <span className="text-sm text-slate-500">{when}</span>
+      </div>
+      <p className="mt-1 text-sm text-slate-700">{n.body}</p>
+      {to && (
+        <span className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-arctic-700">
+          {action}
+          <span aria-hidden="true">→</span>
+        </span>
+      )}
+    </>
+  )
+  const box = `block rounded-xl border p-4 shadow-sm ${n.read ? 'border-slate-200 bg-white' : 'border-arctic-600/30 bg-arctic-50'}`
+  return (
+    <li>
+      {to ? (
+        <Link to={to} className={`${box} transition-colors hover:border-arctic-600/50 hover:bg-arctic-100/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arctic-600`}>
+          {body}
+        </Link>
+      ) : (
+        <div className={box}>{body}</div>
+      )}
+    </li>
+  )
+}
+
 export function NotificationsPage() {
   const { t } = useTranslation()
   const { session } = useSession()
   const q = useQuery(() => backend.listMyNotifications(), [session?.userId])
   if (!session) return null
-  const mine = q.data ?? []
 
-  const channelBadge = (channel: string, ok: boolean) => {
-    if (channel === 'sms') return ok ? t('channel.smsOk', 'SMS ✓') : t('channel.smsNo', 'SMS —')
-    if (channel === 'push') return ok ? t('channel.pushOk', 'Push ✓') : t('channel.pushNo', 'Push —')
-    return ok ? t('channel.emailOk', 'Email ✓') : t('channel.emailNo', 'Email —')
-  }
+  let content
+  if (q.error && !q.data) content = <ErrorState onRetry={q.reload} />
+  else if (!q.data) content = <Loading />
+  else if (q.data.length === 0)
+    content = <EmptyState>{t('notifications.empty', 'Nothing yet — offers and reminders will appear here.')}</EmptyState>
+  else
+    content = (
+      <ul className="space-y-2">
+        {q.data.map((n) => (
+          <NotificationCard key={n.id} n={n} />
+        ))}
+      </ul>
+    )
 
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <SectionTitle>{t('notifications.title', 'Notifications')}</SectionTitle>
-        {mine.some((n) => !n.read) && (
-          <button className="text-sm text-arctic-600 underline" onClick={() => backend.markNotificationsRead()}>
+        {q.data?.some((n) => !n.read) && (
+          <Button variant="ghost" className="-mt-3" onClick={() => backend.markNotificationsRead()}>
             {t('notifications.markRead', 'Mark all read')}
-          </button>
+          </Button>
         )}
       </div>
-      {!q.loading && mine.length === 0 && (
-        <EmptyState>{t('notifications.empty', 'Nothing yet — offers and reminders will appear here.')}</EmptyState>
-      )}
-      <div className="space-y-2">
-        {mine.map((n) => (
-          <Card key={n.id} className={n.read ? 'opacity-70' : ''}>
-            <div className="text-sm">{n.body}</div>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-              <span>{new Date(n.at).toLocaleString('en-CA')}</span>
-              {n.channels.map((c) => (
-                <Badge key={c.channel} tone={c.delivered ? 'green' : 'slate'}>
-                  {channelBadge(c.channel, c.delivered)}
-                </Badge>
-              ))}
-            </div>
-          </Card>
-        ))}
-      </div>
-      <p className="mt-3 text-xs text-slate-500">
+      {content}
+      {/* SPEC §4.2.3: SMS first, then push, then email; every channel for offers and expiring windows. */}
+      <Note className="mt-3">
         {t(
-          'notifications.channelNote',
-          'Critical events (offers, expiring windows) are sent by SMS first, then app push, then email. In production these are dispatched via Twilio and Firebase Cloud Messaging (SPEC §7.2); this demo records the attempt per channel.'
+          'notifications.channelPlain',
+          'Offers and deadline reminders are also sent by text message (if your mobile number is on file), app notification and email.'
         )}
-      </p>
+      </Note>
     </div>
   )
 }

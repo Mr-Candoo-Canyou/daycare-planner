@@ -315,10 +315,14 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
                 .filter((p) => p.rank < rank)
                 .map((p) => ({
                   entryId: p.entryId,
+                  daycareId: p.daycareId,
                   rank: p.rank,
                   daycareName: p.daycareName,
                   position: p.position,
                 })),
+              lowerRanked: positions
+                .filter((p) => p.rank > rank)
+                .map((p) => ({ entryId: p.entryId, daycareId: p.daycareId, rank: p.rank, daycareName: p.daycareName })),
             }
           })
           .sort((a, b) => a.rank - b.rank)
@@ -349,6 +353,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
                 }))
             : [],
           holdingFee: fee && feeCount > 0 ? { id: fee.id, termEnd: fee.term_end, retainedCount: feeCount } : null,
+          // Same test accept_offer() uses to reuse a fee: paid, term not over.
+          feePaidUntil:
+            holdingFees.find((h) => h.child_id === child.id && new Date(h.term_end).getTime() > Date.now())?.term_end ?? null,
         })
       }
       return out

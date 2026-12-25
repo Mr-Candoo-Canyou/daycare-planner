@@ -22,7 +22,8 @@ import {
   inputClass,
   useToast,
 } from '../../components/ui'
-import { formatDate, formatTime, formatWeekdayDate, timeLeft } from '../../i18n/dates'
+import { formatDate, timeLeft } from '../../i18n/dates'
+import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 
 type Direction = -1 | 1
 type Outcome = 'done' | 'failed' | 'skipped'
@@ -510,20 +511,12 @@ function RowStatus({ row }: { row: WaitlistRow }) {
 
 /** "Reply due Thu 24 Dec, 10:34 p.m. · 2 days left", on Iqaluit time. */
 function OfferDeadline({ iso }: { iso: string }) {
-  const { t, i18n } = useTranslation()
-  const when = t('waitlist.deadlineWhen', '{{day}}, {{time}}', { day: formatWeekdayDate(iso, i18n.language), time: formatTime(iso, i18n.language) })
-  const left = timeLeft(iso)
-  if (left.passed) return <p className="text-sm text-slate-700">{t('waitlist.replyWasDue', 'Reply was due {{when}}.', { when })}</p>
+  const { t } = useTranslation()
+  const when = useDeadlineWhen()(iso)
+  if (timeLeft(iso).passed) return <p className="text-sm text-slate-700">{t('waitlist.replyWasDue', 'Reply was due {{when}}.', { when })}</p>
   return (
     <p className="text-sm text-slate-700">
-      {t('waitlist.replyDue', 'Reply due {{when}}', { when })} ·{' '}
-      <span className={`whitespace-nowrap ${left.underADay ? 'font-medium text-amber-800' : ''}`}>
-        {left.underADay
-          ? t('waitlist.underADayLeft', 'under a day left')
-          : left.days === 1
-            ? t('waitlist.oneDayLeft', '1 day left')
-            : t('waitlist.daysLeft', '{{days}} days left', { days: left.days })}
-      </span>
+      {t('waitlist.replyDue', 'Reply due {{when}}', { when })} · <TimeLeft iso={iso} />
     </p>
   )
 }
