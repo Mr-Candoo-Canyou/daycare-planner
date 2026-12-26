@@ -1990,5 +1990,15 @@ await test('the expiry sweep takes each offer’s daycare before its application
   assert(idx.length === 1 && /\(application_id\)/.test(idx[0].indexdef), JSON.stringify(idx))
 })
 
+await test('a fee lapse step takes the daycares of its kept places before the fee (00044)', async () => {
+  const d = (await pg.query(`select pg_get_functiondef('public.sweep_holding_fees()'::regprocedure) d`)).rows[0].d
+  const daycares = d.search(/from public\.daycares d\s+where d\.id in \([^;]*now\(\) >= h\.term_end \+ v_grace[^;]*order by d\.id\s+for no key update/)
+  const fee = d.search(/from public\.holding_fees h\s+[^;]*for update skip locked/)
+  const begin = d.indexOf('   begin')
+  assert(begin > 0 && daycares > begin && daycares < fee, `daycares ${daycares}, fee ${fee}`)
+  // Still the yielding sweep of 00035/00037.
+  assert(/lock_timeout', '500ms'/.test(d) && /exception when lock_not_available or deadlock_detected/.test(d), 'yields')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

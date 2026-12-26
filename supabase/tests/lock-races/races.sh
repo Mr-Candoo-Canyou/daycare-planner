@@ -2,8 +2,8 @@
 # Lock-order races, with two real connections (PGlite has one). Each
 # scenario has a "gate" (a superuser transaction) hold one lock for 1.5 s
 # so two calls reach the interleaving that used to deadlock, then let go.
-# Expect "=> no deadlock" everywhere since 00043; on a database set up to
-# 00041, D1-D8 and R6 deadlock, and up to 00042, R6. Set deadlock_timeout low (e.g. 200ms) on the server
+# Expect "=> no deadlock" everywhere since 00044; on a database set up to
+# 00041, D1-D8, R6 and R7 deadlock; up to 00042, R6 and R7; up to 00043, R7. Set deadlock_timeout low (e.g. 200ms) on the server
 # so a deadlock shows before the gate lets go. Usage, after setup.sh:
 #   supabase/tests/lock-races/races.sh idn_races
 DB=$1
@@ -141,4 +141,27 @@ run gate super "begin; select 1 from applications where id in ('$AV1','$AV2') fo
 run t1 super "set deadlock_timeout = '1s'; set role service_role; select public.expire_offers();"; sleep 0.25
 run t2 super "set deadlock_timeout = '1s'; set role authenticated; select set_config('test.uid', '$ADM', false); select public.move_entry('$EW', -1);"; wait
 show t1 "expire_offers"; show t2 "admin reorders"; verdict
+
+echo "R7 (00044). the fee sweep lapsing kept places at a daycare while an admin reorders there (deadlock_timeout 1 s)"
+# Four families kept a place (rank 1) when they accepted a spot at D1: two
+# at D3, two at D2; every fee is past its grace period. The D2 families are
+# busy on those places, so the sweep spends about 1 s on them while holding
+# the first D3 place it released; the admin reorders W, whose kept place
+# the sweep is about to release (so afterwards: "entry not active").
+keeper() {
+  read A K E2 _ <<< "$(fam "'$1','$D1'")"
+  O=$($P -c "select t.offer('$E2')")
+  as $PAR "select public.accept_offer('$O', array['$K']::uuid[])" | $P >/dev/null
+  F=$($P -c "select id from holding_fees where child_id = (select child_id from applications where id = '$A')")
+  echo "$K $F"
+}
+read KZ FZ <<< "$(keeper $D3)"; read KB1 FB1 <<< "$(keeper $D2)"; read KB2 FB2 <<< "$(keeper $D2)"; read KW FW <<< "$(keeper $D3)"
+i=0; for F in $FZ $FB1 $FB2 $FW; do
+  $P -c "update holding_fees set term_end = now() - interval '30 days' - interval '$((10 - i)) minutes' where id = '$F'" >/dev/null; i=$((i+1))
+done
+run gate super "begin; select 1 from waitlist_entries where id in ('$KB1','$KB2') for update; select pg_sleep(3); commit;"; sleep 0.3
+run t1 super "set deadlock_timeout = '1s'; set role service_role; select public.sweep_holding_fees();"; sleep 0.25
+run t2 super "set deadlock_timeout = '1s'; set role authenticated; select set_config('test.uid', '$ADM', false); select public.move_entry('$KW', -1);"; wait
+show t1 "fee sweep"; show t2 "admin reorders"; verdict
+echo "   fees afterwards: D3 ones $($P -c "select string_agg(status::text, ',') from holding_fees where id in ('$FZ','$FW')"), busy D2 ones $($P -c "select string_agg(status::text, ',') from holding_fees where id in ('$FB1','$FB2')") (next run)"
 rm -rf $OUT
