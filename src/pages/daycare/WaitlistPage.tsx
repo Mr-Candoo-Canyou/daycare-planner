@@ -28,6 +28,7 @@ import {
 import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 import { groupNameWithAges } from '../../components/Availability'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
+import { LiveView } from '../../components/Freshness'
 import { usePageTitle } from '../../components/usePageTitle'
 
 type Direction = -1 | 1
@@ -48,7 +49,8 @@ export function WaitlistPage() {
   usePageTitle(t('waitlist.title', 'Waitlist — {{daycare}}', { daycare: grant?.daycareName ?? '' }))
   const q = useQuery(
     () => (daycareId ? backend.getDaycareWaitlist(daycareId) : Promise.resolve(null)),
-    [daycareId]
+    [daycareId],
+    { live: true }
   )
   const settingsQ = useQuery(() => backend.getSettings())
   const toast = useToast()
@@ -242,6 +244,8 @@ export function WaitlistPage() {
         {t('waitlist.title', 'Waitlist — {{daycare}}', { daycare: grant.daycareName ?? '' })}
       </SectionTitle>
 
+      {/* SPEC §7.3: positions and offer deadlines are never shown from an out-of-date copy as if live. */}
+      <LiveView q={q} changed={t('fresh.waitlistChanged', 'The list and its offers may have changed since.')}>
       <Card className="mb-4">
         <dl className="grid grid-cols-3 gap-3">
           {(
@@ -563,6 +567,7 @@ export function WaitlistPage() {
       {noteFor && <NoteDialog row={noteFor} onClose={() => setNoteFor(null)} />}
       {ineligibleFor && <IneligibleDialog row={ineligibleFor} onClose={() => setIneligibleFor(null)} />}
       {applicantFor && <ApplicantDialog row={applicantFor} tierName={tierName(applicantFor)} onClose={() => setApplicantFor(null)} />}
+      </LiveView>
     </div>
   )
 }
@@ -598,7 +603,8 @@ function OfferDeadline({ iso }: { iso: string }) {
   if (timeLeft(iso).passed) return <p className="text-sm text-slate-700">{t('waitlist.replyWasDue', 'Reply was due {{when}}.', { when })}</p>
   return (
     <p className="text-sm text-slate-700">
-      {t('waitlist.replyDue', 'Reply due {{when}}', { when })} · <TimeLeft iso={iso} />
+      {t('waitlist.replyDue', 'Reply due {{when}}', { when })}
+      <TimeLeft iso={iso} separated />
     </p>
   )
 }

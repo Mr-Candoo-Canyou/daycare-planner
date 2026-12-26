@@ -7,6 +7,7 @@ import type { NotificationRecord } from '../../domain/types'
 import { Button, EmptyState, ErrorState, Loading, Note, SectionTitle, useToast } from '../../components/ui'
 import { formatTime, formatWeekdayDate } from '../../i18n/dates'
 import { usePageTitle } from '../../components/usePageTitle'
+import { LiveView } from '../../components/Freshness'
 
 // What a notification is about, and where in the app it's dealt with.
 // Bodies are the same text as the SMS and email (SPEC §4.2.3), so they
@@ -91,7 +92,7 @@ function NotificationCard({ n }: { n: NotificationRecord }) {
 export function NotificationsPage() {
   const { t } = useTranslation()
   const { session, grant } = useSession()
-  const q = useQuery(() => backend.listMyNotifications(), [session?.userId])
+  const q = useQuery(() => backend.listMyNotifications(), [session?.userId], { live: true })
   const toast = useToast()
   usePageTitle(t('notifications.title', 'Notifications'))
   if (!session) return null
@@ -127,7 +128,9 @@ export function NotificationsPage() {
           </Button>
         )}
       </div>
-      {content}
+      <LiveView q={q} changed={t('fresh.notificationsChanged', 'Newer notifications may have arrived since.')}>
+        {content}
+      </LiveView>
       {/* SPEC §4.2.3: SMS first, then push, then email; every channel for offers and expiring windows. */}
       {grant?.role === 'parent' && (
         <Note className="mt-3">

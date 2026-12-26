@@ -95,6 +95,11 @@ enforced per-grant by RLS regardless of the selected context.
   holding-fee lapse all just advance the list (§4.2.3/§8).
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);
   the sweep runs under the service role.
+- API answers are never cached by the service worker (`public/sw.js` caches
+  only the app shell), and a failed connection is never read as "signed
+  out" or "no data": the adapter throws, so live views keep the last copy
+  and mark it "As of …" (SPEC §7.3, `LiveView` in
+  `src/components/Freshness.tsx`) instead of showing an empty page.
 - `audit_log` is append-only — there is no UPDATE/DELETE grant or policy.
 - Every IT change is audited (00027): system settings and new form versions by triggers, under the caller's name; daycares, policy templates, role grants and daycare tiers have no direct write grant for client roles, only their audited RPCs.
 - A parent's outreach consent (flag / unflag) is audited by a trigger on `profiles` (00028), as in the demo. The demo's `auth.login` / `auth.logout` entries have no SQL twin: Supabase Auth keeps its own sign-in log.

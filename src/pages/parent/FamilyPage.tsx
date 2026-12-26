@@ -5,6 +5,7 @@ import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
+import { LiveView } from '../../components/Freshness'
 import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, telHref, useToast } from '../../components/ui'
 import { ageGroupNeeded, iqaluitDate } from '../../domain/waitlist'
 import type { AgeGroup } from '../../domain/types'
@@ -905,7 +906,8 @@ function ChildCard({ child, highlighted = false, estimatesNote = false }: { chil
                   t('offer.bannerReplyWasDue', 'Your reply was due {{when}}.', { when: deadlineWhen(offer.expiresAt) })
                 ) : (
                   <>
-                    {t('offer.bannerReplyBy', 'Reply by {{when}}', { when: deadlineWhen(offer.expiresAt) })} · <TimeLeft iso={offer.expiresAt} />
+                    {t('offer.bannerReplyBy', 'Reply by {{when}}', { when: deadlineWhen(offer.expiresAt) })}
+                    <TimeLeft iso={offer.expiresAt} separated />
                   </>
                 )}
               </p>
@@ -1096,7 +1098,7 @@ function OutreachCard({ session }: { session: SessionInfo }) {
 export function FamilyPage() {
   const { t } = useTranslation()
   const { session } = useSession()
-  const family = useQuery(() => backend.getFamily(), [session?.userId])
+  const family = useQuery(() => backend.getFamily(), [session?.userId], { live: true })
   usePageTitle(t('family.title', 'My family'))
   const location = useLocation()
   const navigate = useNavigate()
@@ -1139,14 +1141,17 @@ export function FamilyPage() {
           </Link>
         </EmptyState>
       )}
-      {children.map((c) => (
-        <ChildCard
-          key={c.childId}
-          child={c}
-          highlighted={!!highlight && c.applicationId === highlight}
-          estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
-        />
-      ))}
+      {/* SPEC §7.3: positions and offer countdowns are never shown from an out-of-date copy as if live. */}
+      <LiveView q={family} changed={t('fresh.familyChanged', 'Places on the waitlists and offers may have changed since.')}>
+        {children.map((c) => (
+          <ChildCard
+            key={c.childId}
+            child={c}
+            highlighted={!!highlight && c.applicationId === highlight}
+            estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
+          />
+        ))}
+      </LiveView>
 
       <OutreachCard session={session} />
     </div>

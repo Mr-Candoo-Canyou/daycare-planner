@@ -45,8 +45,19 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       .subscribe()
   }
 
+  // No session, or one the server rejects (4xx), is "signed out". Anything
+  // else, a dropped connection say, is an error to retry: reading it as
+  // signed out would show a parent an empty My family while offline, as if
+  // live (SPEC §7.3), or send them to the sign-in page (UX-6).
+  function throwUnlessSignedOut(error: { status?: number } | null) {
+    if (error && !isAuthSessionMissingError(error) && !(typeof error.status === 'number' && error.status >= 400 && error.status < 500)) {
+      throw error
+    }
+  }
+
   async function uid(): Promise<string | null> {
-    const { data } = await sb.auth.getUser()
+    const { data, error } = await sb.auth.getUser()
+    throwUnlessSignedOut(error)
     return data.user?.id ?? null
   }
 
@@ -78,12 +89,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     // ------------------------------------------------------- session
     async getSession(): Promise<SessionInfo | null> {
       const { data, error } = await sb.auth.getUser()
-      // No session, or one the server rejects (4xx), is "signed out". Anything
-      // else, a dropped connection say, is an error to retry: sending a
-      // signed-in parent to the sign-in page would mislead them (UX-6).
-      if (error && !isAuthSessionMissingError(error) && !(typeof error.status === 'number' && error.status >= 400 && error.status < 500)) {
-        throw error
-      }
+      throwUnlessSignedOut(error)
       const user = data.user
       if (!user) return null
 
