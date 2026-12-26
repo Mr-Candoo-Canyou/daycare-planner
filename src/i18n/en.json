@@ -91,6 +91,7 @@
   "family.empty": "No children on file yet.",
   "family.emptyCta": "Start your first application",
   "family.enrolled": "Enrolled",
+  "family.estimatesLater": "No wait-time estimates yet: they’ll appear here once each daycare has a full year of history on the platform.",
   "family.feeLine": "Holding fee paid until {{date}}. It keeps {{child}} on the waitlist at {{daycares}}.",
   "family.firstChoiceLabel": "Your first choice",
   "family.globalHintShort": "A child on several of your lists counts on each. Positions are a snapshot, not a guarantee: they can go down as well as up.",

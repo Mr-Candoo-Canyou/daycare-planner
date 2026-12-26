@@ -130,8 +130,9 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Add recipient counts to the broadcast history.
 - [x] Persona review #6: IT panel (§4.9). Done 2026-12-25 in four pieces (see the log): **Users & roles** (`00019`), the **form editor**, **daycare onboarding** (`00020`) and **template library editing** (`00021`).
 - [x] Persona review #15: a seeded admin account for each daycare. Done 2026-12-25 (see the log).
-- [ ] Persona review #13, #14: wait-time explainer, and audit log filters, pagination and export.
-  - The audit log's phone overflow (+76 px since #15 replaced raw IDs with names) goes with #14.
+- [x] Persona review #13: wait-time explainer. Done 2026-12-25 (see the log).
+- [ ] Persona review #14: audit log filters (actor, action, date), pagination and CSV export.
+  - The audit log's phone overflow (+76 px since #15 replaced raw IDs with names) goes with it.
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
   - Friendly dates ("Tue 15 Dec") instead of ISO. Use `src/i18n/dates.ts`; the daycare waitlist, the offer banner and dialog, and notifications already do. Note that ICU's en-GB writes September as "Sept". Still ISO: the offer notification's body ("Sign in to respond by 2026-12-30"), which is the SMS text built in both backends (engine `makeOffer`, SQL `make_offer`'s `to_char`): change both and the DB tests that read the body. For a date-only value such as a desired start date, format it at noon UTC (see `formatDay` in `FamilyPage.tsx`), or Iqaluit's clock shows the day before.
@@ -166,6 +167,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Persona review #13: say why there's no wait-time estimate** (end-of-week).
+  - My family's numbers box (places ahead, open spots) now ends with: "No wait-time estimates yet: they’ll appear here once each daycare has a full year of history on the platform." That is SPEC §4.2.2's threshold ("at least one full year of turnover history per daycare") and §9's "projections placeholder", worded as a plain expectation, not a promise of a date.
+  - **Once per page:** only the first child with an open application shows it, so a family with three children doesn't read it three times (it first went on every card; Leah's page had it twice).
+  - **Checks:** `npm ci`, 66 unit tests, build, i18n extract (643 strings). No backend change. Walk at 390 px and 1280 px: every step passes, console errors 0. A throwaway Playwright check on Leah's page at both widths: the note shows exactly once, no overflow.
+  - Next: **Persona review #14** (audit log filters, pagination and export).
 - **2026-12-25, Persona review #15: an admin for every daycare in the demo** (end-of-week).
   - **Two new demo accounts:** Lucy Akavak (daycare admin, Sikusiilaq) and Sam Nowdlak (daycare admin, Nanuq), on the sign-in list after Claire Fortin. They use the IDs the seeded audit log already named, so the IT audit page now shows names, not `u_admin_sikusiilaq` / `u_admin_nanuq` (and its phone overflow drops from 107 px to 76 px).
   - **Something to run at Nanuq:** it was full with nobody waiting, so its admin would have had an empty list. Joanasie (Leah's preschooler) is now on Nanuq's list too, 3rd choice. Nanuq stays full (14/14), so its admin sees him as next for a preschool spot with offers locked until one frees up; every availability status the seed was built to show is unchanged.

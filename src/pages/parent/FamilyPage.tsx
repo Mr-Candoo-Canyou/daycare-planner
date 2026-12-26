@@ -529,7 +529,7 @@ function PlacesList({ child }: { child: FamilyChild }) {
 // added up list by list; open spots are in the child's own age group only
 // (both backends, 00012). Whether to count each child ahead once is a
 // question for Will (it would reveal how many share the family's lists).
-function GlobalView({ child }: { child: FamilyChild }) {
+function GlobalView({ child, estimatesNote }: { child: FamilyChild; estimatesNote: boolean }) {
   const { t } = useTranslation()
   const ahead = child.positions.reduce((s, p) => s + Math.max(0, (p.position ?? 1) - 1), 0)
   const open = child.positions.reduce((s, p) => s + p.openSpots, 0)
@@ -556,6 +556,12 @@ function GlobalView({ child }: { child: FamilyChild }) {
       <p className="mt-2 text-sm text-slate-600">
         {t('family.globalHintShort', 'A child on several of your lists counts on each. Positions are a snapshot, not a guarantee: they can go down as well as up.')}
       </p>
+      {/* §4.2.2: projections stay hidden until each daycare has a year of turnover history (persona review #13). Said once per page. */}
+      {estimatesNote && (
+        <p className="mt-1 text-sm text-slate-600">
+          {t('family.estimatesLater', 'No wait-time estimates yet: they’ll appear here once each daycare has a full year of history on the platform.')}
+        </p>
+      )}
     </div>
   )
 }
@@ -745,7 +751,7 @@ function ManageSheet({ child, onPick, onClose }: { child: FamilyChild; onPick: (
   )
 }
 
-function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlighted?: boolean }) {
+function ChildCard({ child, highlighted = false, estimatesNote = false }: { child: FamilyChild; highlighted?: boolean; estimatesNote?: boolean }) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language
   const deadlineWhen = useDeadlineWhen()
@@ -862,7 +868,7 @@ function ChildCard({ child, highlighted = false }: { child: FamilyChild; highlig
       {child.applicationId && (child.positions.length > 0 || child.inactivePlaces.length > 0) && (
         <div className="mt-4">
           <PlacesList child={child} />
-          {child.positions.length > 0 && <GlobalView child={child} />}
+          {child.positions.length > 0 && <GlobalView child={child} estimatesNote={estimatesNote} />}
         </div>
       )}
 
@@ -1039,7 +1045,12 @@ export function FamilyPage() {
         </EmptyState>
       )}
       {children.map((c) => (
-        <ChildCard key={c.childId} child={c} highlighted={!!highlight && c.applicationId === highlight} />
+        <ChildCard
+          key={c.childId}
+          child={c}
+          highlighted={!!highlight && c.applicationId === highlight}
+          estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
+        />
       ))}
 
       <OutreachCard session={session} />
