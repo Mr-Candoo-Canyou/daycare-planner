@@ -2000,5 +2000,26 @@ await test('a fee lapse step takes the daycares of its kept places before the fe
   assert(/lock_timeout', '500ms'/.test(d) && /exception when lock_not_available or deadlock_detected/.test(d), 'yields')
 })
 
+await test('a child has at most one current holding fee record (00045)', async () => {
+  const fee = (await pg.query(`select child_id from public.holding_fees where status in ('paid', 'due') limit 1`)).rows[0]
+  assert(fee, 'a fixture with a current fee')
+  await expectError(pg.query(`insert into public.holding_fees (child_id, term_end) values ($1, now() + interval '1 year')`, [fee.child_id]), 'holding_fees_one_current_per_child')
+  await expectError(pg.query(`insert into public.holding_fees (child_id, status, term_end) values ($1, 'due', now())`, [fee.child_id]), 'holding_fees_one_current_per_child')
+  // Lapsed records stay as history beside the current one.
+  await pg.query(`insert into public.holding_fees (child_id, status, term_end) values ($1, 'lapsed', now() - interval '1 year')`, [fee.child_id])
+  // The migration refuses a database that already has two, with the reason.
+  const sql = readFileSync(join(here, '..', 'migrations', '00045_one_current_fee_per_child.sql'), 'utf8')
+  await pg.exec('begin')
+  try {
+    await pg.exec('drop index public.holding_fees_one_current_per_child')
+    await pg.query(`insert into public.holding_fees (child_id, term_end) values ($1, now() + interval '1 year')`, [fee.child_id])
+    await expectError(pg.exec(sql), 'more than one current .* holding fee record')
+  } finally {
+    await pg.exec('rollback')
+  }
+  const idx = (await pg.query(`select 1 from pg_indexes where indexname = 'holding_fees_one_current_per_child'`)).rows
+  assert(idx.length === 1, 'index back after the rollback')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

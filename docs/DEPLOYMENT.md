@@ -47,6 +47,8 @@ supabase db push --db-url "postgresql://postgres:<password>@<host>:5432/postgres
 # or apply supabase/migrations/*.sql in order with psql.
 ```
 
+Migration `00045` stops with an explanation if the database already holds a child with two current (paid or due) holding-fee records, which only code before `00033` could leave; a fresh instance never does. If it stops, decide which record each family keeps, mark the others `lapsed`, and apply it again.
+
 Migration `00038` adds `offers`, `notifications` and `enrolments` to the `supabase_realtime` publication (Realtime sends changes only for tables in it, filtered by each subscriber's RLS); nothing else needs setting up for live updates.
 
 The migrations are self-contained and idempotence-safe to apply once in
@@ -133,3 +135,4 @@ instance exercises PostgREST/GoTrue end to end.
 - [ ] Holding-fee sweep observed: a fee in its last 30 days gets `reminded_at` and a `fee_renewal` notification (move a test fee's `term_end` on staging to see `due` and `lapsed` too).
 - [ ] Restore drill performed from a real nightly backup.
 - [ ] `expire_offers()` denied for a signed-in non-admin (run `npm run test:db`).
+- [ ] The lock-order races pass on the PostgreSQL version staging runs: `supabase/tests/lock-races/setup.sh` then `races.sh` on a scratch database there or on a matching local server (every scenario "no deadlock").
