@@ -1454,7 +1454,7 @@ await test('a child can’t end up with two open applications; racing RPCs take 
   const open = (await pg.query(`select child_id from public.applications where status = 'pending' limit 1`)).rows[0].child_id
   await expectError(pg.query(`insert into public.applications (child_id) values ('${open}')`), 'applications_one_open_per_child')
   const def = async (sig) => (await pg.query(`select pg_get_functiondef($1::regprocedure) d`, [sig])).rows[0].d
-  assert(/from public\.children where id = p_child for update/.test(await def('public.reapply(uuid, date, jsonb, jsonb, uuid[])')), 'reapply locks the child')
+  assert(/from public\.children where id = p_child for update/.test(await def('public.reapply(uuid, date, jsonb, jsonb, uuid[], uuid)')), 'reapply locks the child')
   assert(/from public\.applications where id = v_entry\.application_id for update/.test(await def('public.accept_offer(uuid, uuid[])')), 'accept_offer locks the application')
   assert(/where role = 'it_admin' for update/.test(await def('public.revoke_role(uuid, app.role, uuid)')), 'revoke_role locks the IT rows')
 })
@@ -1828,6 +1828,92 @@ await test('release_entry locks the place’s open offer before the place, like 
   assert(offerLock > 0 && offerLock < placeUpdate, 'offer, then place')
   // Still closed to clients (00024).
   await expectError(as(PAUL, `select app.release_entry('${eva.entry[UKIUQ]}')`), 'permission denied')
+})
+
+// --- a submission sent twice makes one application (00041) ---------------
+const NUKA = '00000000-0000-4000-8000-0000000000b1' // parent
+const NUKA2 = '00000000-0000-4000-8000-0000000000b2' // another parent
+await pg.exec(`
+  insert into public.profiles (id, name, email, mobile) values
+    ('${NUKA}', 'Nuka Kilabuk', 'nuka@example.com', null), ('${NUKA2}', 'Ida Kilabuk', 'ida@example.com', null);
+  insert into public.role_grants (user_id, role, daycare_id) values ('${NUKA}', 'parent', null), ('${NUKA2}', 'parent', null);
+`)
+const KEY1 = 'a1111111-1111-4111-8111-111111111111'
+const submitWithKey = (uid, name, dob, daycares, key) =>
+  as(uid, `select public.submit_application(p_name => $1, p_dob => $2::date, p_desired_start => ${PAST_START}, p_criteria => '{}', p_form_data => '{}',
+             p_ranked_daycares => $3::uuid[], p_request_key => $4::uuid) as id`, [name, dob, daycares, key])
+const nukaCounts = async () =>
+  (await pg.query(`select (select count(*)::int from children where parent_user_id = '${NUKA}') c,
+                          (select count(*)::int from applications a join children ch on ch.id = a.child_id where ch.parent_user_id = '${NUKA}') a,
+                          (select count(*)::int from notifications where user_id = '${NUKA}') n,
+                          (select count(*)::int from audit_log where actor = '${NUKA}') l`)).rows[0]
+
+await test('a submission sent again with its request key answers with the first application and makes nothing', async () => {
+  const first = (await submitWithKey(NUKA, 'Ane Kilabuk', '2024-05-01', [SIKU, UKIUQ], KEY1)).rows[0].id
+  const before = await nukaCounts()
+  assert(before.c === 1 && before.a === 1, JSON.stringify(before))
+  // Same key, same child (name differs only in case and spaces), even with another ranking: the first one's id.
+  const again = (await submitWithKey(NUKA, '  ane KILABUK ', '2024-05-01', [UKIUQ], KEY1)).rows[0].id
+  assert(again === first, `${again} vs ${first}`)
+  assert(JSON.stringify(await nukaCounts()) === JSON.stringify(before), `nothing new: ${JSON.stringify(await nukaCounts())}`)
+  const places = (await pg.query(`select daycare_id from waitlist_entries where application_id = $1 order by rank`, [first])).rows.map((r) => r.daycare_id)
+  assert(JSON.stringify(places) === JSON.stringify([SIKU, UKIUQ]), 'the first ranking stands')
+  // Another child under the same key is refused, not answered with Ane's application.
+  await expectError(submitWithKey(NUKA, 'Ane Kilabuk', '2024-05-02', [SIKU], KEY1), 'request key already used')
+  await expectError(submitWithKey(NUKA, 'Tomasi Kilabuk', '2024-05-01', [SIKU], KEY1), 'request key already used')
+  // Another parent's key of the same value is theirs: a new application.
+  const ida = (await submitWithKey(NUKA2, 'Ane Kilabuk', '2024-05-01', [SIKU], KEY1)).rows[0].id
+  assert(ida !== first, 'keys are per person')
+  // No key: as before, a second child record.
+  await as(NUKA, `select public.submit_application('Ane Kilabuk', '2024-05-01', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`)
+  assert((await nukaCounts()).c === 2, 'no key, no guard')
+})
+
+await test('a submission that failed leaves its key unused, so the retry goes through', async () => {
+  const KEY2 = 'a2222222-2222-4222-8222-222222222222'
+  await expectError(submitWithKey(NUKA, 'Lucy Kilabuk', '2024-06-01', [], KEY2), 'at least one')
+  const r = await submitWithKey(NUKA, 'Lucy Kilabuk', '2024-06-01', [SIKU], KEY2)
+  assert(r.rows[0].id, 'made on the retry')
+  assert((await pg.query(`select application_id from app.application_requests where user_id = $1 and request_key = $2`, [NUKA, KEY2])).rows[0].application_id === r.rows[0].id, 'key recorded with it')
+})
+
+await test('applying again with its request key answers with the same application; another child’s key is refused', async () => {
+  const KEY3 = 'a3333333-3333-4333-8333-333333333333'
+  const ane = (await pg.query(`select id from children where parent_user_id = $1 and name = 'Ane Kilabuk' order by created_at limit 1`, [NUKA])).rows[0].id
+  const aneApp = (await pg.query(`select id from applications where child_id = $1`, [ane])).rows[0].id
+  await as(NUKA, `select public.withdraw_application('${aneApp}', null)`)
+  const reapplyWithKey = (child, daycares, key) =>
+    as(NUKA, `select public.reapply(p_child => $1::uuid, p_desired_start => ${PAST_START}, p_criteria => '{}', p_form_data => '{}',
+               p_ranked_daycares => $2::uuid[], p_request_key => $3::uuid) as id`, [child, daycares, key])
+  const first = (await reapplyWithKey(ane, [UKIUQ], KEY3)).rows[0].id
+  const n = (await nukaCounts()).a
+  assert((await reapplyWithKey(ane, [SIKU, UKIUQ], KEY3)).rows[0].id === first, 'same application')
+  assert((await nukaCounts()).a === n, 'nothing new')
+  // Without the key, still refused as an open application (00031).
+  await expectError(as(NUKA, `select public.reapply('${ane}', ${PAST_START}, '{}', '{}', array['${UKIUQ}']::uuid[])`), 'open application')
+  // The key stands for Ane only.
+  const lucy = (await pg.query(`select id from children where parent_user_id = $1 and name = 'Lucy Kilabuk'`, [NUKA])).rows[0].id
+  await expectError(reapplyWithKey(lucy, [UKIUQ], KEY3), 'request key already used')
+  // And another parent can't use it on Ane at all.
+  await expectError(as(NUKA2, `select public.reapply(p_child => $1::uuid, p_desired_start => ${PAST_START}, p_criteria => '{}', p_form_data => '{}',
+               p_ranked_daycares => $2::uuid[], p_request_key => $3::uuid)`, [ane, [UKIUQ], KEY3]), 'not your child')
+})
+
+await test('request keys are out of every client’s reach', async () => {
+  for (const uid of [NUKA, U.will, U.rhoda]) {
+    await expectError(as(uid, `select * from app.application_requests`), 'permission denied')
+    await expectError(as(uid, `insert into app.application_requests (user_id, request_key) values ('${uid}', gen_random_uuid())`), 'permission denied')
+  }
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select * from app.application_requests`), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+  // The old signatures are gone, so PostgREST can't pick a keyless overload.
+  const sigs = (await pg.query(`select p.oid::regprocedure::text s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname in ('submit_application', 'reapply') order by 1`)).rows.map((r) => r.s)
+  assert(JSON.stringify(sigs) === JSON.stringify(['reapply(uuid,date,jsonb,jsonb,uuid[],uuid)', 'submit_application(text,date,date,jsonb,jsonb,uuid[],uuid)']), sigs.join('; '))
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

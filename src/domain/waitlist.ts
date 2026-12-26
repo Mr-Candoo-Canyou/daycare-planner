@@ -721,6 +721,42 @@ export interface ReapplyInput {
   criteria: PriorityCriteria
   formData: Record<string, string | boolean>
   rankedDaycareIds: string[]
+  // Same for every retry of one submission (see replayedApplication).
+  requestKey?: string
+}
+
+// A submission sent twice makes one application (SQL twin: 00041). The
+// Apply page sends a request key, the same for every retry of one
+// submission; the first call records it with the application it made. A
+// later call by the same person with the same key makes nothing and gets
+// that application's id back, as if it were the first. A key stands for
+// one child only: reused for another (sameChild says no), it's refused.
+export function replayedApplication(
+  db: DB,
+  userId: string,
+  key: string | undefined,
+  sameChild: (childId: string) => boolean
+): string | null {
+  if (!key) return null
+  const seen = (db.applicationRequests ?? []).find((r) => r.userId === userId && r.key === key)
+  if (!seen) return null
+  const application = db.applications.find((a) => a.id === seen.applicationId)
+  if (!application || !sameChild(application.childId)) throw new Error('request key already used')
+  return application.id
+}
+
+export function recordRequest(db: DB, userId: string, key: string | undefined, applicationId: string): void {
+  if (!key) return
+  ;(db.applicationRequests ??= []).push({ userId, key, applicationId })
+}
+
+// The SQL's test for "the same child" on a new application: same parent,
+// name (ignoring case and spaces around it) and date of birth.
+export function sameNewChild(db: DB, userId: string, name: string, dob: string): (childId: string) => boolean {
+  return (childId) => {
+    const c = db.children.find((x) => x.id === childId)
+    return !!c && c.parentUserId === userId && c.name.trim().toLowerCase() === name.trim().toLowerCase() && c.dob === dob
+  }
 }
 
 // Apply again for a child whose application closed (persona review #4):
@@ -728,8 +764,11 @@ export interface ReapplyInput {
 // Every place starts from today; places from the closed application stay
 // released (§4.2.4). Not while the child has an open application or a
 // spot. The start date, priority answers and form answers may have
-// changed, so they're updated. SQL twin: public.reapply() (00015).
+// changed, so they're updated. SQL twin: public.reapply() (00015, the
+// request key 00041).
 export function reapply(db: DB, childId: string, input: ReapplyInput, actor: string, nowIso: string): string {
+  const replayed = replayedApplication(db, actor, input.requestKey, (id) => id === childId)
+  if (replayed) return replayed
   const child = childById(db, childId)
   if (db.applications.some((a) => a.childId === childId && a.status !== 'withdrawn')) throw new Error('already has an open application')
   if (activeEnrolment(db, childId)) throw new Error('already enrolled')
@@ -747,6 +786,7 @@ export function reapply(db: DB, childId: string, input: ReapplyInput, actor: str
     db.entries.push({ id: newId('we'), applicationId, childId, daycareId, rank: i + 1, dateAdded: nowIso, status: 'active', notes: [] })
     notifyDaycareAdmins(db, daycareId, 'daycare_new_application', DAYCARE_NOTICE.joined, nowIso)
   })
+  recordRequest(db, actor, input.requestKey, applicationId)
   audit(db, actor, 'application.submitted', `Child ${childId}: applied again to ${ranked.length} daycare(s)`, nowIso)
   notifyParentOfChild(db, childId, 'application', `Application received — you are on ${ranked.length} waitlist(s). No fee applies.`, nowIso)
   return applicationId

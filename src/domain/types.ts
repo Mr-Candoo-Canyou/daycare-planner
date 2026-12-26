@@ -210,4 +210,14 @@ export interface DB {
   broadcasts: BroadcastMessage[]
   audit: AuditEntry[]
   session: { userId: string | null; grantIndex: number }
+  // Request keys of submitted applications, so a submission sent twice
+  // makes one (SQL twin: app.application_requests, 00041). Optional: demo
+  // data saved before 2026-12-26 has none.
+  applicationRequests?: ApplicationRequest[]
+}
+
+export interface ApplicationRequest {
+  userId: string
+  key: string
+  applicationId: string
 }

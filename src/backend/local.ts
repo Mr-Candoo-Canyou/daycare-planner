@@ -52,6 +52,9 @@ import {
   orderedWaitlist,
   positionOf,
   reapply as reapplyFor,
+  recordRequest,
+  replayedApplication,
+  sameNewChild,
   recentExits,
   notifyDaycareAdmins,
   DAYCARE_NOTICE,
@@ -334,6 +337,9 @@ export function createLocalBackend(): Backend {
     async submitApplication(input) {
       return change((db) => {
         const u = requireUser(db)
+        // Sent before with this key: its application, nothing new (00041).
+        const replayed = replayedApplication(db, u.id, input.requestKey, sameNewChild(db, u.id, input.name, input.dob))
+        if (replayed) return replayed
         const now = nowIso()
         const child = {
           id: newId('c'),
@@ -368,6 +374,7 @@ export function createLocalBackend(): Backend {
           // SQL: the new-place trigger in 00016.
           notifyDaycareAdmins(db, daycareId, 'daycare_new_application', DAYCARE_NOTICE.joined, now)
         })
+        recordRequest(db, u.id, input.requestKey, appId)
         audit(db, u.id, 'application.submitted', `Child ${child.id}: applied to ${input.rankedDaycareIds.length} daycare(s)`, now)
         notify(
           db,

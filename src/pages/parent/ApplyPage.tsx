@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../../backend'
+import { newRequestKey } from '../../backend/requestKey'
 import type { FamilyChild } from '../../backend/types'
 import type { AgeGroup, FormField } from '../../domain/types'
 import { ageGroupNeeded } from '../../domain/waitlist'
@@ -55,6 +56,11 @@ export function ApplyPage() {
   const [attempt, setAttempt] = useState(0)
   // A double tap must not send two applications.
   const inFlight = useRef(false)
+  // One request key per submission (00041), the same for every retry, so a
+  // submission sent twice makes one application even if the ranking or
+  // answers changed in between. Another child (a different name, date of
+  // birth or record) gets a new key.
+  const request = useRef<{ child: string; key: string } | null>(null)
   const form = useRef<HTMLDivElement>(null)
   const toast = useToast()
 
@@ -165,6 +171,9 @@ export function ApplyPage() {
     }
     inFlight.current = true
     setSubmitting(true)
+    const child = existing ? `record:${existing.childId}` : `new:${childName.toLowerCase()}|${dob}`
+    if (request.current?.child !== child) request.current = { child, key: newRequestKey() }
+    const requestKey = request.current.key
     // Applications on file before this one, to recognise it if the answer is lost.
     const before = new Set((familyQ.data ?? []).map((c) => c.applicationId))
     const sent = (applicationId: string) => {
@@ -181,14 +190,15 @@ export function ApplyPage() {
       }
       const formData = Object.fromEntries(Object.entries(values).filter(([k]) => !SYSTEM_IDS.includes(k)))
       const applicationId = existing
-        ? await backend.reapply(existing.childId, { desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds })
-        : await backend.submitApplication({ name: childName, dob, desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds })
+        ? await backend.reapply(existing.childId, { desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds, requestKey })
+        : await backend.submitApplication({ name: childName, dob, desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds, requestKey })
       sent(applicationId)
     } catch (e) {
       const message = (e as Error).message
       // No answer in time (src/backend/fetchTimeout.ts): the server may
-      // still have saved it, and sending it again would apply twice. Look
-      // for an application that wasn't on file before, for this child.
+      // still have saved it. Look for an application that wasn't on file
+      // before, for this child. Sending it again is safe either way: the
+      // request key makes the server answer with the first application.
       if (/AbortError|No answer after/.test(message ?? '')) {
         const family = await backend.getFamily().catch(() => null)
         const same = (c: { name: string; dob: string }) => c.name.trim().toLowerCase() === childName.trim().toLowerCase() && c.dob === dob
@@ -204,7 +214,7 @@ export function ApplyPage() {
         setFailed(
           family
             ? t('apply.noAnswerNotFound', 'The server didn’t answer in time, and this application isn’t on My family, so it doesn’t look like it went through. Try again.')
-            : t('apply.noAnswer', 'The server didn’t answer in time, so it isn’t clear whether this went through. Check My family before sending it again.')
+            : t('apply.noAnswerResend', 'The server didn’t answer in time, so it isn’t clear whether this went through. You can send it again: if the first one arrived, you won’t apply twice.')
         )
         return
       }

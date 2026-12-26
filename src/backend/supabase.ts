@@ -471,6 +471,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         },
         p_form_data: input.formData,
         p_ranked_daycares: input.rankedDaycareIds,
+        p_request_key: input.requestKey ?? null,
       })
       bump()
       return id
@@ -487,6 +488,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         },
         p_form_data: input.formData,
         p_ranked_daycares: input.rankedDaycareIds,
+        p_request_key: input.requestKey ?? null,
       })
       bump()
       return id

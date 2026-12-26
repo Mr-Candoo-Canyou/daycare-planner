@@ -27,7 +27,7 @@ staging deploy (docs/DEPLOYMENT.md) before inviting users.
 
 | Frontend (src/domain) | Database (RPC / view) | Access enforced |
 |---|---|---|
-| `submit_application` (ApplyPage inline) | `public.submit_application(name, dob, start, criteria, form_data, ranked[])` | signed-in parent |
+| `submit_application` (local adapter; a request key sent again answers with its first application: `replayedApplication`) | `public.submit_application(name, dob, start, criteria, form_data, ranked[], request_key?)` (key since 00041) | signed-in parent; a key is the caller's own and stands for one child |
 | `globalView` / `positionOf`; open spots in the child's age group (`openSpotsByGroup` at `ageGroupNeeded`, 00012) | `public.application_positions(application_id)`; My family reads every child's at once through `public.family_positions()` (00036), which gathers the same rows | parent of the application (`family_positions`: the caller's own children only) |
 | `orderedWaitlist` + tier labels and tier index (00009) | `public.daycare_waitlist(daycare_id)`; open offers' `expires_at` read from `offers` under `offers_select_daycare` | staff/admin of that daycare; **rank never exposed** |
 | `makeOffer` | `public.make_offer(entry_id)` | daycare admin of the entry's daycare |
@@ -37,7 +37,7 @@ staging deploy (docs/DEPLOYMENT.md) before inviting users.
 | `groupCounts` for the daycare's own rooms | `public.daycare_group_spots(daycare)` (00014) | staff/admin of that daycare |
 | `withdraw` | `public.withdraw_application(application_id, daycares[]?)` | parent |
 | `rerankApplication` (keeps every date added; may add daycares never on this application) | `public.rerank_application(application_id, daycares[])` (00015) | parent; open applications only |
-| `reapply` (new application on the same child; places start now) | `public.reapply(child_id, start, criteria, form_data, daycares[])` (00015) | parent; no open application or spot; not at a daycare that marked the child ineligible |
+| `reapply` (new application on the same child; places start now; request key as for `submit_application`) | `public.reapply(child_id, start, criteria, form_data, daycares[], request_key?)` (00015, key since 00041) | parent; no open application or spot; not at a daycare that marked the child ineligible |
 | `lapseHoldingFee` ("Stop the holding fee"; paid or due) | `public.lapse_holding_fee(fee_id)` (00033) | parent (or system) |
 | `renewHoldingFee` (another year from the old end; last 30 days of the year or the grace period; keeps at least one place) | `public.renew_holding_fee(fee_id)` (00033), returns the new end | parent of the child; audited; payment simulated, as at acceptance |
 | `sweepHoldingFees` (on load, after the offer sweeps: renewal reminder 30 days out, `due` at the end of the year, lapse after `grace_days`, releasing kept places) | `public.sweep_holding_fees()` (00033), called by the `expire-offers` Edge Function | **service role only** (pg_cron); notices only while a place is kept; no names |

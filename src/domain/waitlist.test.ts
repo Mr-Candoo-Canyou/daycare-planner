@@ -31,6 +31,9 @@ import {
   positionOf,
   reapply,
   recentExits,
+  recordRequest,
+  replayedApplication,
+  sameNewChild,
   rerankApplication,
   notifyAgeOuts,
   AGE_OUT_NOTICE,
@@ -603,6 +606,44 @@ describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
     expect(() => reapply(db, 'c_sila', input, 'u_ben', nowIso)).toThrow('ineligible')
     const appId = reapply(db, 'c_sila', { ...input, rankedDaycareIds: ['dc_nanuq'] }, 'u_ben', nowIso)
     expect(() => rerankApplication(db, appId, ['dc_nanuq', 'dc_tundra'], 'u_ben', nowIso)).toThrow('ineligible')
+  })
+})
+
+describe('a submission sent twice makes one application (00041)', () => {
+  const KEY = '6f1c2a9e-1d2b-4c3d-8e4f-5a6b7c8d9e0f'
+
+  it('applying again with the same key answers with the first application, even with other answers', () => {
+    withdraw(db, 'app_sila', null, 'u_ben', nowIso)
+    const input = { desiredStartDate: '2027-01-04', criteria: {}, formData: {}, rankedDaycareIds: ['dc_tundra'], requestKey: KEY }
+    const first = reapply(db, 'c_sila', input, 'u_ben', nowIso)
+    const counts = () => [db.applications.length, db.entries.length, db.notifications.length, db.audit.length]
+    const before = counts()
+    expect(reapply(db, 'c_sila', { ...input, rankedDaycareIds: ['dc_nanuq', 'dc_tundra'] }, 'u_ben', nowIso)).toBe(first)
+    expect(counts()).toEqual(before) // nothing new: no place, notice or audit entry
+    // Without a key, the second is refused as before.
+    expect(() => reapply(db, 'c_sila', { ...input, requestKey: undefined }, 'u_ben', nowIso)).toThrow('open application')
+  })
+
+  it('a key is one person’s and one child’s', () => {
+    recordRequest(db, 'u_leah', KEY, 'app_maata')
+    // Leah's key means nothing to Ben.
+    expect(replayedApplication(db, 'u_ben', KEY, () => true)).toBeNull()
+    // Leah, same key, same child (name ignoring case and spaces, same birthday): Maata's application.
+    const maata = db.children.find((c) => c.id === 'c_maata')!
+    expect(replayedApplication(db, 'u_leah', KEY, sameNewChild(db, 'u_leah', ` ${maata.name.toUpperCase()} `, maata.dob))).toBe('app_maata')
+    // Another name or birthday is another child: refused, not answered with Maata's.
+    expect(() => replayedApplication(db, 'u_leah', KEY, sameNewChild(db, 'u_leah', 'Someone Else', maata.dob))).toThrow('request key already used')
+    expect(() => replayedApplication(db, 'u_leah', KEY, sameNewChild(db, 'u_leah', maata.name, '2020-01-01'))).toThrow('request key already used')
+    // No key, or a new one: nothing to replay.
+    expect(replayedApplication(db, 'u_leah', undefined, () => true)).toBeNull()
+    expect(replayedApplication(db, 'u_leah', 'f0000000-0000-4000-8000-000000000000', () => true)).toBeNull()
+  })
+
+  it('demo data saved before keys existed still works', () => {
+    delete db.applicationRequests
+    expect(replayedApplication(db, 'u_leah', KEY, () => true)).toBeNull()
+    recordRequest(db, 'u_leah', KEY, 'app_maata')
+    expect(db.applicationRequests).toEqual([{ userId: 'u_leah', key: KEY, applicationId: 'app_maata' }])
   })
 })
 

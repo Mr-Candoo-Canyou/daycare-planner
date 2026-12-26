@@ -160,6 +160,9 @@ export interface ReapplyInput {
   criteria: PriorityCriteria
   formData: Record<string, string | boolean>
   rankedDaycareIds: string[]
+  // The same for every retry of one submission, so one sent twice (an
+  // answer lost on a slow connection) makes one application (00041).
+  requestKey?: string
 }
 
 export interface ApplicationInput {
@@ -169,6 +172,8 @@ export interface ApplicationInput {
   criteria: PriorityCriteria
   formData: Record<string, string | boolean>
   rankedDaycareIds: string[]
+  // As for ReapplyInput.
+  requestKey?: string
 }
 
 // -------------------------------------------------------------- daycare
