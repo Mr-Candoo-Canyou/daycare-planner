@@ -922,9 +922,13 @@ function UsersTab() {
                 {u.mobile && ` · ${u.mobile}`}
               </div>
             </div>
-            <Button variant="secondary" onClick={() => setAdding(u)} aria-label={t('it.addRoleFor', 'Add a role for {{user}}', { user: u.name })}>
-              {t('it.addRole', 'Add a role…')}
-            </Button>
+            {u.id === session?.userId ? (
+              <span className="text-sm text-slate-600">{t('it.ownRolesNote', 'Another IT administrator adds roles to your account.')}</span>
+            ) : (
+              <Button variant="secondary" onClick={() => setAdding(u)} aria-label={t('it.addRoleFor', 'Add a role for {{user}}', { user: u.name })}>
+                {t('it.addRole', 'Add a role…')}
+              </Button>
+            )}
           </div>
           <ul className="mt-2 flex flex-wrap gap-2" aria-label={t('it.rolesOf', 'Roles of {{user}}', { user: u.name })}>
             {(u.grants.length > 0 ? u.grants : [{ role: 'parent' as const }]).map((g, i) => (

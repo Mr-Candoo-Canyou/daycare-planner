@@ -624,7 +624,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         perDaycare: { daycareId: string; name: string; capacity: number; enrolled: number; waitlist: string }[]
         waitlistByAgeGroup: Partial<Record<AgeGroup, string>> | null
         indigenousEnrolledDisclosed: string
-        childrenWaiting: string
+        childrenWaiting: string | null
         asOf: string
       }>('funder_overview')
       return {

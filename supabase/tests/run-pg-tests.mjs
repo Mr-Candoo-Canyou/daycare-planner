@@ -968,7 +968,13 @@ await test('public waitlist bands match the real counts', async () => {
 await test('funders get children waiting (each once, suppressed), a time, and broadcast reach', async () => {
   const o = (await as(U.meeka, 'select public.funder_overview() as o')).rows[0].o
   const n = (await pg.query(`select count(distinct child_id)::int n from public.waitlist_entries where status = 'active'`)).rows[0].n
-  assert(o.childrenWaiting === (n > 0 && n < 5 ? '<5' : String(n)), `childrenWaiting ${o.childrenWaiting} vs ${n}`)
+  // Each child once; shown unless it would undo an age group's "<5" (00030).
+  const want = (await pg.query(`
+    select app.waiting_total_shown(count(*) filter (where g = 'infant'), count(*) filter (where g = 'toddler'),
+                                   count(*) filter (where g = 'preschool'), count(*)) v
+      from (select app.age_group(c.dob) g from public.children c
+             where exists (select 1 from public.waitlist_entries e where e.child_id = c.id and e.status = 'active')) w`)).rows[0].v
+  assert(o.childrenWaiting === want, `childrenWaiting ${o.childrenWaiting} vs ${want} (${n} children)`)
   const perList = (await pg.query(`select count(*)::int n from public.waitlist_entries where status = 'active'`)).rows[0].n
   assert(perList > n, 'the per-daycare figures overlap')
   assert(Math.abs(Date.now() - new Date(o.asOf).getTime()) < 60_000, `asOf ${o.asOf}`)
@@ -1391,6 +1397,51 @@ await test('daycare and template text is tidied like the engine; a missing capac
   const t = (await pg.query(`select name, description, tiers from public.policy_templates where name like 'Tidy%'`)).rows[0]
   assert(t.name === 'Tidy Template' && t.description === 'x' && JSON.stringify(t.tiers) === '[{"kind":"general","label":"Everyone"}]', JSON.stringify(t))
   await expectError(as(U.will, `select public.save_template(null, $1::jsonb)`, [JSON.stringify({ name: 'tidy template\t', tiers: [{ kind: 'general', label: 'E' }] })]), 'already exists')
+})
+
+// --- privacy fixes from an independent review (00030) ------------------------
+await test('the funder’s waiting total never undoes an age group’s "<5"', async () => {
+  const shown = async (i, t, p, total) => (await pg.query(`select app.waiting_total_shown($1, $2, $3, $4) v`, [i, t, p, total])).rows[0].v
+  // The same cases as childrenWaitingShown() in waitlist.test.ts.
+  assert((await shown(6, 5, 2, 13)) === null, 'one suppressed group')
+  assert((await shown(6, 1, 1, 8)) === null, 'two summing to 2')
+  assert((await shown(6, 4, 4, 14)) === null, 'two summing to 8')
+  assert((await shown(6, 2, 3, 11)) === '11', 'two summing to 5')
+  assert((await shown(2, 2, 3, 7)) === '7', 'three summing to 7')
+  assert((await shown(1, 1, 1, 3)) === '<5', 'small total')
+  assert((await shown(6, 5, 0, 11)) === '11', 'none suppressed')
+  assert((await shown(0, 0, 0, 0)) === '0', 'nobody waiting')
+  const o = (await as(U.meeka, `select public.funder_overview() o`)).rows[0].o
+  const n = (k) => { const v = o.waitlistByAgeGroup?.[k]; return v === '<5' ? null : Number(v ?? 0) }
+  const hidden = ['infant', 'toddler', 'preschool'].filter((k) => n(k) === null)
+  if (o.childrenWaiting !== null && o.childrenWaiting !== '<5' && hidden.length) {
+    const s = Number(o.childrenWaiting) - ['infant', 'toddler', 'preschool'].reduce((a, k) => a + (n(k) ?? 0), 0)
+    assert(s >= hidden.length + 3 && s <= 4 * hidden.length - 3, `total ${o.childrenWaiting} would reveal: ${JSON.stringify(o.waitlistByAgeGroup)}`)
+  }
+})
+
+await test('after re-applying, only the new application’s daycares can read the child', async () => {
+  const SIKU_STAFF = '00000000-0000-4000-8000-0000000000a1'
+  await pg.exec(`
+    insert into public.profiles (id, name, email) values ('${SIKU_STAFF}', 'Siku Staff', 'staff@siku.example');
+    insert into public.role_grants (user_id, role, daycare_id) values ('${SIKU_STAFF}', 'staff', '${SIKU}');`)
+  // Jon was on Siku's list (marked ineligible), then re-applied to Ukiuq only.
+  const jonChild = (await as(PAUL, `select child_id from waitlist_entries where application_id = '${jon.app}'`)).rows[0].child_id
+  const sees = async (who, child) => (await as(who, `select count(*)::int n from public.children where id = '${child}'`)).rows[0].n === 1
+  assert(!(await sees(SIKU_STAFF, jonChild)), 'Siku no longer reads Jon’s new answers')
+  assert(await sees(U.will, jonChild), 'Ukiuq (Will is its admin) still does')
+  // Bea re-applied to Siku and Ukiuq: Siku still knows her.
+  const beaChild = (await as(PAUL, `select child_id from waitlist_entries where application_id = '${bea.app}'`)).rows[0].child_id
+  assert(await sees(SIKU_STAFF, beaChild), 'a daycare on the latest application keeps access')
+})
+
+await test('an IT administrator can’t grant themselves a role', async () => {
+  await expectError(as(U.will, `select public.grant_role('${U.will}', 'staff', '${AAKULUK}')`), 'grant yourself')
+  await expectError(as(U.will, `select public.grant_role('${U.will}', 'funder')`), 'grant yourself')
+  assert((await pg.query(`select count(*)::int n from public.role_grants where user_id = '${U.will}' and role = 'staff' and daycare_id = '${AAKULUK}'`)).rows[0].n === 0, 'no self-grant')
+  // Another IT administrator still can (Meeka was made one earlier).
+  await as(U.meeka, `select public.grant_role('${U.will}', 'staff', '${AAKULUK}')`)
+  await as(U.meeka, `select public.revoke_role('${U.will}', 'staff', '${AAKULUK}')`)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

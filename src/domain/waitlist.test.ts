@@ -16,6 +16,7 @@ import {
   searchAudit,
   exportAudit,
   offerDeadlineText,
+  childrenWaitingShown,
   revokeRole,
   globalView,
   groupCounts,
@@ -681,5 +682,25 @@ describe('age group now, on Iqaluit’s date (00025)', () => {
     expect(ageGroupFor('2025-06-26', '2026-12-26T03:00:00.000Z')).toBe('infant')
     expect(ageGroupFor('2025-06-26', '2026-12-26T06:00:00.000Z')).toBe('toddler')
     expect(ageGroupFor('2025-06-26', '2026-12-26')).toBe('toddler')
+  })
+})
+
+describe('privacy fixes from an independent review (00030)', () => {
+  it('hides the waiting total when it would undo an age group’s "<5"', () => {
+    const g = (infant: number, toddler: number, preschool: number) => ({ infant, toddler, preschool })
+    expect(childrenWaitingShown(g(6, 5, 2), 13)).toBeNull() // one suppressed group: 13 − 11 = 2
+    expect(childrenWaitingShown(g(6, 1, 1), 8)).toBeNull() // two summing to 2: both 1
+    expect(childrenWaitingShown(g(6, 4, 4), 14)).toBeNull() // two summing to 8: both 4
+    expect(childrenWaitingShown(g(6, 2, 3), 11)).toBe('11') // two summing to 5: each 1–4
+    expect(childrenWaitingShown(g(2, 2, 3), 7)).toBe('7') // three summing to 7 (the demo)
+    expect(childrenWaitingShown(g(1, 1, 1), 3)).toBe('<5')
+    expect(childrenWaitingShown(g(6, 5, 0), 11)).toBe('11')
+    expect(childrenWaitingShown(g(0, 0, 0), 0)).toBe('0')
+  })
+
+  it('an IT administrator can’t grant themselves a role', () => {
+    expect(() => grantRole(db, 'u_it1', 'staff', 'dc_aakuluk', 'u_it1', nowIso)).toThrow('grant yourself')
+    grantRole(db, 'u_it1', 'staff', 'dc_aakuluk', 'u_it2', nowIso)
+    expect(db.users.find((u) => u.id === 'u_it1')!.grants.some((x) => x.role === 'staff')).toBe(true)
   })
 })

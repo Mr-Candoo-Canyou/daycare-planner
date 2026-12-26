@@ -54,6 +54,7 @@ import {
   DAYCARE_NOTICE,
   rerankApplication,
   suppressSmall,
+  childrenWaitingShown,
   tierIndexFor,
   waitlistBand,
   withdraw,
@@ -536,7 +537,7 @@ export function createLocalBackend(): Backend {
           toddler: suppressSmall(agg.waitlistByAgeGroup.toddler),
           preschool: suppressSmall(agg.waitlistByAgeGroup.preschool),
         },
-        childrenWaiting: suppressSmall(agg.childrenWaiting),
+        childrenWaiting: childrenWaitingShown(agg.waitlistByAgeGroup, agg.childrenWaiting),
         asOf: nowIso(),
         indigenousEnrolledDisclosed: agg.indigenousShareDisclosed,
       }

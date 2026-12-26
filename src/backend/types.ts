@@ -238,8 +238,9 @@ export interface FunderOverview {
   perDaycare: { daycareId: string; name: string; capacity: number; enrolled: number; waitlist: string }[]
   waitlistByAgeGroup: Record<AgeGroup, string>
   indigenousEnrolledDisclosed: string
-  // Each child once, small-cell suppressed (UX-11).
-  childrenWaiting: string
+  // Each child once, small-cell suppressed (UX-11); null when showing it
+  // would reveal an age group's count under 5 (00030).
+  childrenWaiting: string | null
   // When the figures were read.
   asOf: string
 }

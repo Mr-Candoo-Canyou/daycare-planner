@@ -724,6 +724,8 @@ export function itAdminCount(db: DB): number {
 
 export function grantRole(db: DB, userId: string, role: GrantableRole, daycareId: string | null, actor: string, nowIso: string): void {
   requireItAdmin(db, actor)
+  // Not to yourself: a daycare role would open child records to IT (SPEC §3). SQL: 00030.
+  if (userId === actor) throw new Error('you can’t grant yourself a role: ask another IT administrator')
   checkScope(db, role, daycareId)
   const user = db.users.find((u) => u.id === userId)
   if (!user) throw new Error('no such user')
@@ -1005,6 +1007,22 @@ export function waitlistBand(n: number): WaitlistBand {
 
 export function suppressSmall(n: number): string {
   return n > 0 && n < 5 ? '<5' : String(n)
+}
+
+// The funder's "children waiting" headline, unless it would undo the "<5"
+// on the age-group rows (an independent review, 2026-12-25). Each waiting
+// child is in exactly one age group, so total − the visible groups = the sum
+// S of the k suppressed groups, each 1–4. With one suppressed group that sum
+// IS its count; with more, it can pin them down (two groups summing to 2 are
+// both 1). The total is shown only when every suppressed group could still
+// be anything from 1 to 4: k + 3 ≤ S ≤ 4k − 3. Otherwise null ("not shown").
+// SQL twin: app.waiting_total_shown() (00030).
+export function childrenWaitingShown(byGroup: Record<AgeGroup, number>, total: number): string | null {
+  if (total < 5) return suppressSmall(total)
+  const hidden = AGE_GROUPS.map((g) => byGroup[g]).filter((n) => n > 0 && n < 5)
+  const k = hidden.length
+  const s = hidden.reduce((a, b) => a + b, 0)
+  return k === 0 || (s >= k + 3 && s <= 4 * k - 3) ? String(total) : null
 }
 
 export interface FunderAggregates {

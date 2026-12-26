@@ -66,7 +66,12 @@ export function FunderPage() {
       <div className="mb-4 flex flex-wrap gap-3">
         <Stat
           label={t('funder.childrenWaiting', 'children waiting for a spot, each counted once')}
-          value={agg.childrenWaiting}
+          value={agg.childrenWaiting ?? '—'}
+          hint={
+            agg.childrenWaiting === null
+              ? t('funder.childrenWaitingHidden', 'Not shown today: with the age groups below, it would give away a count under 5.')
+              : undefined
+          }
         />
         <Stat label={t('funder.capacity', 'licensed spots across all daycares')} value={agg.totalCapacity} />
         <Stat label={t('funder.enrolled', 'children enrolled')} value={agg.totalEnrolled} />
