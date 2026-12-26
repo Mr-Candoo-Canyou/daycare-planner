@@ -24,9 +24,6 @@ export function ItAdminPage() {
   const { t } = useTranslation()
   const { session } = useSession()
   const [tab, setTab] = useState<Tab>('settings')
-  usePageTitle(t('it.title', 'Platform administration'))
-  if (!session) return null
-
   const tabs: { id: Tab; label: string }[] = [
     { id: 'settings', label: t('it.tabSettings', 'System settings') },
     { id: 'daycares', label: t('it.tabDaycares', 'Daycares') },
@@ -35,6 +32,9 @@ export function ItAdminPage() {
     { id: 'users', label: t('it.tabUsers', 'Users & roles') },
     { id: 'audit', label: t('it.tabAudit', 'Audit log') },
   ]
+  // The open tab names the browser tab: "Audit log · Platform administration · …".
+  usePageTitle(`${tabs.find((x) => x.id === tab)!.label} · ${t('it.title', 'Platform administration')}`)
+  if (!session) return null
 
   return (
     <div>
