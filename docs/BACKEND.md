@@ -15,11 +15,13 @@ The frontend's domain layer (`src/domain/waitlist.ts` + `src/domain/store.ts`)
 and the database layer (`supabase/migrations/`) implement the **same rules
 twice, deliberately**: the TypeScript engine gives the demo and unit tests an
 in-browser backend; the SQL functions are the production authority. Both are
-tested (`npm test` — 27 engine tests; `npm run test:db` — 29 database tests
-covering the same scenarios plus RLS). The Supabase adapter itself is
-type-checked against the RPC signatures and column names but has not been
-integration-tested against a live instance — do that on the staging deploy
-(docs/DEPLOYMENT.md) before inviting users.
+tested (`npm test` — the engine's unit tests; `npm run test:db` — database
+tests covering the same scenarios plus RLS; see the README for counts). The
+Supabase adapter itself is type-checked against the column names, and a DB
+test matches every `rpc()` call in `src/backend/supabase.ts` to a public
+function with the same argument names that signed-in users may execute. It
+has not been integration-tested against a live instance — do that on the
+staging deploy (docs/DEPLOYMENT.md) before inviting users.
 
 ## Function mapping
 
