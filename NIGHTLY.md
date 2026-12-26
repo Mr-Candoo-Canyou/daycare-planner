@@ -144,6 +144,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Audit every IT change in production too (settings, form; no direct writes past the audited RPCs). Done 2026-12-25 (`00027`; see the log).
 - [x] Audit outreach consent changes in production too. Done 2026-12-25 (`00028`; see the log).
 - [x] Parity for the offer deadline's wording across DST. Done 2026-12-25 (see the log).
+- [x] Fix what an independent review of tonight's IT and database work found. Done 2026-12-25 (`00029`; see the log).
 
 ## Later
 
@@ -173,6 +174,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Fixes from an independent review of tonight's IT and database work** (end-of-week).
+  - A separate agent, which hadn't seen the work being written, reviewed `c24e4df..HEAD` (migrations `00020`–`00028`, the adapters, the engine, the IT page, the CSV and date helpers). It found no security or authorization defects; all suites passed. It reported one real UI bug and five smaller engine-vs-SQL differences, all fixed here:
+  - **Audit log kept showing old rows when a fetch failed** (e.g. the connection dropping on "Older →"): the label said "51–100" over rows 1–50, with no error. Now a failed page or filter replaces the list with "These entries didn’t load: … Try again", hides the count, the pages and the download; the list dims while a new page loads. A date box given a five-digit year (browsers allow it) shows "Enter a full date with a four-digit year." and isn't applied, instead of failing on the server.
+  - **Daycares tab said "Admins: none yet" while accounts loaded**, and for good if they failed: now the line waits for the accounts, and says "Admins didn’t load. Try again" on failure.
+  - **Engine vs SQL:** the demo audited every outreach flag call, SQL only real changes: the demo now matches. The engine accepted impossible dates such as 2026-02-30 in audit filters: now refused, like SQL's `::date`. Template checks now report an unknown kind before an empty label in both. **Migration `00029`:** `app.tidy()` trims tabs, line breaks and no-break spaces as JavaScript's `trim()` does (PostgreSQL's `trim()` only strips spaces, so a description typed with trailing new lines was stored differently, and a name ending in a tab could slip past one duplicate check); `save_daycare` and `save_template` use it, and `save_daycare` refuses a missing age group's capacity instead of storing 0.
+  - **Checks:** `npm run test:db` 81 passed (1 new: tidying, the "v" at the end of "Kiv" kept, missing capacity refused, a duplicate name with a trailing tab caught), 76 unit tests (2 new assertions: 30 February, check order), `npm run test:parity` 0 mismatches, `npm ci`, build, i18n extract (687 strings). Walk at 390 px and 1280 px: every step passes, none overflows, console errors 0. The Supabase-adapter harness (throwaway) now also fails a page fetch: error with retry, no stale rows, label or count; retry loads it; failed accounts show "Admins didn’t load." 17 of 17 checks. The demo IT checks rerun: daycares 35, templates 47, audit 45, all passing.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Offer deadline wording in the parity test** (end-of-week).
   - The SMS deadline text ("Wed 30 Dec at 7:08 p.m.", `00023`) is built separately in each backend, and the unit and DB tests only pinned three moments. `npm run test:parity` now words **10,844 moments** both ways (every 97 minutes through 2026–2027, so every month, hour and both DST changes each year, plus the minutes either side of each change) with the database in Pacific/Kiritimati: 0 mismatches. Mutation-checked: spelling September "Sept" in the engine shows up straight away.
   - **Checks:** `npm run test:parity` passes, `npm ci`, 76 unit tests, build. Test-only change.

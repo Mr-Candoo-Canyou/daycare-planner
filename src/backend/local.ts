@@ -396,6 +396,9 @@ export function createLocalBackend(): Backend {
     async setWillingFlag(flagged) {
       change((db) => {
         const u = requireUser(db)
+        // Audited only when consent actually changes, like the SQL trigger (00028).
+        const changed = !!u.willingToStartDaycare !== flagged
+        if (!changed) return
         u.willingToStartDaycare = flagged ? nowIso() : null
         audit(
           db,

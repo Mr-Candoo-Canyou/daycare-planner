@@ -674,11 +674,22 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
                   : t('it.capacityNone', '{{group}} not offered', { group: groupName(t, g) })
               ).join(' · ')}
             </p>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-slate-700">
-              <span>
-                <span className="font-medium">{t('it.adminsShort', 'Admins:')}</span>{' '}
-                {admins.length > 0 ? admins.join(', ') : <span className="text-amber-800">{t('it.noAdminYet', 'none yet')}</span>}
-              </span>
+            <div className="mt-1 flex min-h-6 flex-wrap items-center gap-x-2 text-sm text-slate-700">
+              {/* Only once accounts have loaded: "none yet" must not show by default. */}
+              {usersQ.data && (
+                <span>
+                  <span className="font-medium">{t('it.adminsShort', 'Admins:')}</span>{' '}
+                  {admins.length > 0 ? admins.join(', ') : <span className="text-amber-800">{t('it.noAdminYet', 'none yet')}</span>}
+                </span>
+              )}
+              {!usersQ.data && usersQ.error && (
+                <span role="alert" className="text-rose-700">
+                  {t('it.adminsFailed', 'Admins didn’t load.')}{' '}
+                  <button className="font-medium underline" onClick={usersQ.reload}>
+                    {t('ui.retry', 'Try again')}
+                  </button>
+                </span>
+              )}
               {usersQ.data && admins.length === 0 && (
                 <Button
                   variant="ghost"
@@ -1064,6 +1075,8 @@ function AddRoleDialog({ user, daycares, onClose }: { user: UserRow; daycares: D
   )
 }
 
+const FULL_DAY = /^\d{4}-\d{2}-\d{2}$/
+
 // The audit log (§4.9, §7.8; persona review #14): filter by who, what and
 // when, page through it, and download what matches as CSV. Read-only; the
 // download is itself recorded.
@@ -1074,6 +1087,8 @@ function AuditTab() {
   const [offset, setOffset] = useState(0)
   const [exporting, setExporting] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
+  // What's typed in the date boxes; a filter only once it's a full date.
+  const [dates, setDates] = useState({ from: '', to: '' })
   const q = useQuery(() => backend.auditLog(filter, offset, AUDIT_PAGE_SIZE), [JSON.stringify(filter), offset])
   const usersQ = useQuery(() => backend.listUsers())
   const wait = queryFallback(q)
@@ -1088,6 +1103,13 @@ function AuditTab() {
     setFilter(next)
     setOffset(0)
   }
+  const setDate = (k: 'from' | 'to', v: string) => {
+    setDates({ ...dates, [k]: v })
+    // A browser's date box allows five-digit years; the log can't take them.
+    if (!v || FULL_DAY.test(v)) change({ [k]: v })
+  }
+  const dateError = (k: 'from' | 'to') =>
+    dates[k] && !FULL_DAY.test(dates[k]) ? t('it.auditDateInvalid', 'Enter a full date with a four-digit year.') : undefined
   const goTo = (o: number) => {
     setOffset(o)
     requestAnimationFrame(() => listRef.current?.scrollIntoView({ block: 'start' }))
@@ -1158,32 +1180,48 @@ function AuditTab() {
               ))}
             </select>
           </Field>
-          <Field label={t('it.auditFrom', 'From')}>
-            <input type="date" className={inputClass} value={filter.from ?? ''} max={filter.to} onChange={(e) => change({ from: e.target.value })} />
+          <Field label={t('it.auditFrom', 'From')} error={dateError('from')}>
+            <input type="date" className={inputClass} value={dates.from} max={filter.to} onChange={(e) => setDate('from', e.target.value)} />
           </Field>
-          <Field label={t('it.auditTo', 'To')}>
-            <input type="date" className={inputClass} value={filter.to ?? ''} min={filter.from} onChange={(e) => change({ to: e.target.value })} />
+          <Field label={t('it.auditTo', 'To')} error={dateError('to')}>
+            <input type="date" className={inputClass} value={dates.to} min={filter.from} onChange={(e) => setDate('to', e.target.value)} />
           </Field>
         </form>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-slate-700" aria-live="polite">
-            {countLine}
+            {!q.error && countLine}
           </p>
           <div className="flex flex-wrap gap-2">
             {filtered && (
-              <Button variant="ghost" onClick={() => change({ actor: '', action: '', from: '', to: '' })}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setDates({ from: '', to: '' })
+                  change({ actor: '', action: '', from: '', to: '' })
+                }}
+              >
                 {t('it.auditClear', 'Clear filters')}
               </Button>
             )}
-            <Button variant="secondary" busy={exporting} disabled={total === 0} onClick={download}>
+            <Button variant="secondary" busy={exporting} disabled={total === 0 || !!q.error} onClick={download}>
               {filtered ? t('it.auditDownloadMatching', 'Download these as CSV') : t('it.auditDownload', 'Download CSV')}
             </Button>
           </div>
         </div>
       </Card>
 
-      <div ref={listRef} className="scroll-mt-20">
-        {rows.length === 0 ? (
+      {/* A failed page or filter must not leave the last results looking current. */}
+      <div ref={listRef} className={`scroll-mt-20 transition-opacity ${q.loading ? 'opacity-60' : ''}`} aria-busy={q.loading || undefined}>
+        {q.error ? (
+          <Note tone="error">
+            <p role="alert">
+              {t('it.auditFailed', 'These entries didn’t load: {{reason}}', { reason: q.error })}{' '}
+              <button className="font-medium underline" onClick={q.reload}>
+                {t('ui.retry', 'Try again')}
+              </button>
+            </p>
+          </Note>
+        ) : rows.length === 0 ? (
           <EmptyState>{t('it.auditEmpty', 'No entries match these filters.')}</EmptyState>
         ) : (
           <Card>
@@ -1213,7 +1251,7 @@ function AuditTab() {
         )}
       </div>
 
-      {total > AUDIT_PAGE_SIZE && (
+      {!q.error && total > AUDIT_PAGE_SIZE && (
         <nav aria-label={t('it.auditPages', 'Audit log pages')} className="flex flex-wrap items-center justify-between gap-2">
           <Button variant="secondary" disabled={offset === 0} onClick={() => goTo(Math.max(0, offset - AUDIT_PAGE_SIZE))}>
             {t('it.auditNewer', '← Newer')}

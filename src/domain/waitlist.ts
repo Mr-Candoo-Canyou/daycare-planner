@@ -821,8 +821,9 @@ export function saveTemplate(db: DB, id: string | null, draft: TemplateDraft, ac
     throw new Error('a template with that name already exists')
   }
   if (draft.tiers.length < 1 || draft.tiers.length > MAX_TEMPLATE_TIERS) throw new Error(`a template needs 1 to ${MAX_TEMPLATE_TIERS} tiers`)
+  // Every kind before any label, in the same order as the SQL checks.
+  if (draft.tiers.some((x) => !TIER_KINDS.includes(x.kind))) throw new Error('unknown tier kind')
   const tiers = draft.tiers.map((x) => {
-    if (!TIER_KINDS.includes(x.kind)) throw new Error('unknown tier kind')
     const label = (x.label ?? '').trim()
     if (!label) throw new Error('every tier needs a label')
     const description = (x.description ?? '').trim()
@@ -875,7 +876,9 @@ export const AUDIT_MAX_PAGE = 200
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 
 function filteredAudit(db: DB, f: AuditFilter): AuditEntry[] {
-  for (const d of [f.from, f.to]) if (d && !DAY_RE.test(d)) throw new Error('dates must be YYYY-MM-DD')
+  // A real calendar date, as SQL's ::date cast requires (no 30 February).
+  const realDay = (d: string) => DAY_RE.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d
+  for (const d of [f.from, f.to]) if (d && !realDay(d)) throw new Error('dates must be YYYY-MM-DD')
   return db.audit
     .filter(
       (a) =>

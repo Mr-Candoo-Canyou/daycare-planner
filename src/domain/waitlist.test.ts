@@ -604,6 +604,8 @@ describe('policy template library editing by IT (§4.3, §4.9, persona review #6
     expect(() => saveTemplate(db, null, { ...draft, tiers: Array(7).fill(draft.tiers[0]) }, 'u_it1', nowIso)).toThrow('1 to 6 tiers')
     expect(() => saveTemplate(db, null, { ...draft, tiers: [{ kind: 'vip' as never, label: 'VIP' }] }, 'u_it1', nowIso)).toThrow('unknown tier kind')
     expect(() => saveTemplate(db, null, { ...draft, tiers: [{ kind: 'sibling', label: ' ' }] }, 'u_it1', nowIso)).toThrow('needs a label')
+    // Same precedence as SQL: an unknown kind anywhere wins over an empty label earlier on.
+    expect(() => saveTemplate(db, null, { ...draft, tiers: [{ kind: 'general', label: '' }, { kind: 'bogus' as never, label: 'x' }] }, 'u_it1', nowIso)).toThrow('unknown tier kind')
     expect(() => saveTemplate(db, 'tpl_nope', draft, 'u_it1', nowIso)).toThrow('no such template')
     expect(() => removeTemplate(db, 'tpl_nope', 'u_it1', nowIso)).toThrow('no such template')
   })
@@ -653,6 +655,7 @@ describe('audit log search and export (persona review #14)', () => {
     expect(() => searchAudit(db, {}, -1, 50, 'u_it1')).toThrow('page out of range')
     expect(() => searchAudit(db, {}, 0, 201, 'u_it1')).toThrow('page out of range')
     expect(() => searchAudit(db, { from: '25/12/2026' }, 0, 50, 'u_it1')).toThrow('YYYY-MM-DD')
+    expect(() => searchAudit(db, { to: '2026-02-30' }, 0, 50, 'u_it1')).toThrow('YYYY-MM-DD')
   })
 })
 

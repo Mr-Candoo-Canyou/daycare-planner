@@ -1380,5 +1380,18 @@ await test('a parent flagging or unflagging outreach consent is audited under th
   assert(after - before === 2, `one entry per change of consent, got ${after - before}`)
 })
 
+// --- review fixes (00029) ----------------------------------------------------
+await test('daycare and template text is tidied like the engine; a missing capacity is refused', async () => {
+  const id = (await as(U.will, `select public.save_daycare(null, $1::jsonb) as id`, [JSON.stringify({ name: ' Kiv Daycare\t', description: 'Line one\n\n', address: '\u00a02 Road ', languages: ['Inuktitut\n', ' '], capacity: { infant: 0, toddler: 2, preschool: 2 } })])).rows[0].id
+  const d = (await pg.query(`select name, description, address, languages from public.daycares where id = '${id}'`)).rows[0]
+  assert(d.name === 'Kiv Daycare' && d.description === 'Line one' && d.address === '2 Road' && d.languages.join() === 'Inuktitut', JSON.stringify(d))
+  await expectError(as(U.will, `select public.save_daycare(null, $1::jsonb)`, [JSON.stringify({ name: 'No Capacity' })]), 'capacity')
+  await expectError(as(U.will, `select public.save_daycare(null, $1::jsonb)`, [JSON.stringify({ name: 'Part Capacity', capacity: { infant: 1, toddler: 1 } })]), 'capacity')
+  await as(U.will, `select public.save_template(null, $1::jsonb)`, [JSON.stringify({ name: 'Tidy Template\n', description: ' x \n', tiers: [{ kind: 'general', label: 'Everyone\t', description: '\n' }] })])
+  const t = (await pg.query(`select name, description, tiers from public.policy_templates where name like 'Tidy%'`)).rows[0]
+  assert(t.name === 'Tidy Template' && t.description === 'x' && JSON.stringify(t.tiers) === '[{"kind":"general","label":"Everyone"}]', JSON.stringify(t))
+  await expectError(as(U.will, `select public.save_template(null, $1::jsonb)`, [JSON.stringify({ name: 'tidy template\t', tiers: [{ kind: 'general', label: 'E' }] })]), 'already exists')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
