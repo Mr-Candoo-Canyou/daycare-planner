@@ -1819,5 +1819,16 @@ await test('mark_ineligible locks the open offer before the place, as accepting 
   assert(grant > 0 && grant < offerLock && offerLock < placeLock, 'grant check, then the offer, then the place')
 })
 
+// --- lock order: release_entry too (00040) ----------------------------------
+await test('release_entry locks the place’s open offer before the place, like every other path', async () => {
+  // The two races it closes were reproduced on PostgreSQL 16 (NIGHTLY.md).
+  const def = (await pg.query(`select pg_get_functiondef('app.release_entry(uuid)'::regprocedure) d`)).rows[0].d
+  const offerLock = def.indexOf("from public.offers where waitlist_entry_id = p_entry and status = 'open' for update")
+  const placeUpdate = def.indexOf('update public.waitlist_entries')
+  assert(offerLock > 0 && offerLock < placeUpdate, 'offer, then place')
+  // Still closed to clients (00024).
+  await expectError(as(PAUL, `select app.release_entry('${eva.entry[UKIUQ]}')`), 'permission denied')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

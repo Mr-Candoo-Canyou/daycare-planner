@@ -307,7 +307,9 @@ function AccountMenu({
                           toast.error(t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
                           return
                         }
-                        navigate(landingFor(g))
+                        // Replace: the page has already moved there on its own once
+                        // the grant switched, so a push would leave a dead Back step.
+                        navigate(landingFor(g), { replace: true })
                         toast.info(t('session.switched', 'You’re now using the app as {{role}}.', { role: grantLabel(t, g) }))
                       }}
                     >

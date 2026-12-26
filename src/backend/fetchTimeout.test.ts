@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createClient } from '@supabase/supabase-js'
 import { fetchWithTimeout } from './fetchTimeout'
 
 // A fetch that never answers on its own, but rejects when its signal aborts.
@@ -32,5 +33,24 @@ describe('request time limit (SPEC §7.3)', () => {
     const p = fetchWithTimeout(hanging, 30_000)('https://example.test/', { signal: own.signal })
     own.abort(new Error('cancelled by caller'))
     await expect(p).rejects.toThrow('cancelled by caller')
+  })
+
+  it('makes supabase-js give up at the limit, without its read retries', async () => {
+    // supabase-js retries a failed read three more times (1, 2 and 4 s
+    // apart) unless the failure is an AbortError: 30 s became about 127 s.
+    let attempts = 0
+    const counting: typeof fetch = (input, init) => {
+      attempts++
+      return hanging(input, init)
+    }
+    const sb = createClient('https://example.test', 'anon-key', {
+      global: { fetch: fetchWithTimeout(counting, 50) },
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+    const t0 = Date.now()
+    const { error } = await sb.from('notifications').select('*')
+    expect(error?.message).toMatch(/No answer after 0\.05 s/)
+    expect(attempts).toBe(1)
+    expect(Date.now() - t0).toBeLessThan(900)
   })
 })

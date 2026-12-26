@@ -21,7 +21,9 @@ export function fetchWithTimeout(
       if (outer.aborted) forward()
       else outer.addEventListener('abort', forward, { once: true })
     }
-    const timer = setTimeout(() => controller.abort(new Error(`No answer after ${ms / 1000} s`)), ms)
+    // An AbortError: supabase-js retries any other failed read three more
+    // times (with 1, 2 and 4 s pauses), which made "30 s" about 2 minutes.
+    const timer = setTimeout(() => controller.abort(new DOMException(`No answer after ${ms / 1000} s`, 'AbortError')), ms)
     return base(input, { ...init, signal: controller.signal }).finally(() => {
       clearTimeout(timer)
       outer?.removeEventListener('abort', forward)

@@ -36,6 +36,7 @@
   "apply.mustFill": "Fill this in.",
   "apply.mustTick": "Tick this box to apply.",
   "apply.needsGroup": "On the start date you chose, {{child}} will need a spot in the {{group}} group. It’s outlined on each daycare below.",
+  "apply.noAnswer": "The server didn’t answer in time, so it isn’t clear whether this went through. Check My family before sending it again.",
   "apply.noDaycares": "Add at least one daycare to your ranked list.",
   "apply.notForChild": "Not available for {{child}}: {{daycares}}, which marked their place inactive.",
   "apply.notOfferedWarn": "{{daycare}} doesn’t take children in the {{group}} group, so it can’t offer {{child}} a spot for that start date.",

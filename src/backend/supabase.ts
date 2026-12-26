@@ -54,9 +54,20 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
   // receives; events are used purely as refresh triggers. These are the
   // tables in the supabase_realtime publication (00038); waitlist_entries
   // isn't (see there), so positions come from live views' refresh.
+  // Inserts and updates only: Realtime sends deletes to every subscriber
+  // without RLS (just the row's id), and the app never deletes these rows.
+  // Coalesced: one change on the server touches several rows (accepting an
+  // offer: the offer, an enrolment, notifications), each its own event, and
+  // each refresh re-reads the page.
+  let soon: ReturnType<typeof setTimeout> | undefined
+  const bumpSoon = () => {
+    clearTimeout(soon)
+    soon = setTimeout(bump, 300)
+  }
   for (const table of ['offers', 'notifications', 'enrolments']) {
     sb.channel(`idn-${table}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table }, () => bump())
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table }, bumpSoon)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table }, bumpSoon)
       .subscribe()
   }
 

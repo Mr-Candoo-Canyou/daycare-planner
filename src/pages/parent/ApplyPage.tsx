@@ -182,7 +182,14 @@ export function ApplyPage() {
     } catch (e) {
       inFlight.current = false
       setSubmitting(false)
-      setFailed((e as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+      const message = (e as Error).message
+      // No answer in time (src/backend/fetchTimeout.ts): the server may
+      // still have saved it, and sending it again would apply twice.
+      if (/AbortError|No answer after/.test(message ?? ''))
+        setFailed(
+          t('apply.noAnswer', 'The server didn’t answer in time, so it isn’t clear whether this went through. Check My family before sending it again.')
+        )
+      else setFailed(message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
     }
   }
 
