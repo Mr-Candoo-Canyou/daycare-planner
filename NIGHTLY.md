@@ -121,7 +121,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Will, 2026-12-21: **daycares must be told when a family declines their offer, and when a second unanswered offer takes the child off their list.** Both ways: a line on the waitlist page (e.g. "Maata's family declined your offer on Tue 22 Dec") and a notification to the daycare admin. Only these two exits are named; acceptance elsewhere, withdrawal and fee lapse still look like the list advancing. Will chose to keep this here in the queue rather than do it first.
   - The data is there: a decline leaves the offer `declined`, a second miss leaves it `expired` with the place released. On phones the waitlist is cards (2026-12-22); the line fits where the `RowStatus` badges go, or above the tier groups. Update the waitlist page's privacy note ("when a family leaves the list, no reason is attached") to match, and keep names out of notification bodies as for parents. SPEC §4.2.3, §5 and §8 already say this.
 - [x] Persona review #8 (done 2026-12-25; see the log): flag waitlisted children who have aged out of what a daycare serves.
-  - Not done: telling the family when it happens (a notification the day a child crosses into a group the daycare doesn't take). It needs a daily job on the server, like the offer-expiry sweep; the flag shows whenever they look.
+  - Telling the family when it happens: done 2026-12-25 (`00034`; see the log), on the hourly sweep.
 - [x] Persona review #9 (done 2026-12-25, `00017`; see the log): band public waitlist sizes on the directory and detail pages (the SQL side is `directory_waitlist_sizes()`), and put "Apply" near the top of the daycare page on phones (UX-5). Per-age-group availability is done (2026-12-12).
 - [x] **Funder dashboard clarity** (UX-11). Done 2026-12-25 (`00018`; see the log).
   - Add a headline count of unique children waiting.
@@ -150,6 +150,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Offer deadline reminders (SPEC §4.2.3: an expiring acceptance window is a critical event; found 2026-12-25). Done 2026-12-25 (`00032`; see the log).
 - [x] **Holding-fee renewal and grace** (SPEC §4.2.4, found 2026-12-25). Done 2026-12-25 (`00033`; see the log).
 - [x] **Offline and freshness** (SPEC §7.1, §7.3; found 2026-12-25): the service worker cached API answers, and nothing marked out-of-date data. Done 2026-12-25 (see the log).
+- [x] Persona review #8's leftover: tell the family when a child moves into an age group one of their daycares doesn't take. Done 2026-12-25 (`00034`; see the log).
 
 ## Later
 
@@ -184,6 +185,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-25, Age-out notices** (persona review #8's leftover, SPEC §4.2.7) (end-of-week).
+  - Since earlier today My family keeps and flags a place at a daycare that doesn't take the child's age group; a family who rarely opens the app wouldn't see it. Now the hourly sweep tells them the first time: "Your child has moved into an age group that a daycare on their list does not take. They keep their place on its waitlist, but it cannot offer them a spot at this age. Sign in for details, or to leave that list." (one notice per child per run; "…that 2 daycares on their list do not take…" for several). The card is titled "Age group not offered" and opens My family, where the flag says which daycare.
+  - **Rule (decided):** an active place whose daycare doesn't take the group the child needs now but did take the group they needed when the place was added; once per place. A place at a daycare that already didn't take that group was the family's own choice ("Not offered" on that daycare's card), so it gets no notice. A daycare later dropping an age group altogether isn't covered (rare; the flag still shows).
+  - **Engine** `notifyAgeOuts()` (run on load after the other sweeps), `WaitlistEntry.ageOutNoticeAt`. **SQL `00034`:** `waitlist_entries.age_out_notice_at` (not in 00010's parent column grants, so clients can't read it) and `public.notify_age_outs()` (service role), called by the hourly `expire-offers` Edge Function.
+  - **Checks:** `npm run test:db` 98 passed (3 new: closed to users; once, exact wording, place kept, parents can't read the marker; one notice for two daycares, none for a group never taken, none for a place left), 96 unit tests (3 new, the same cases), `npm run test:parity` 0 mismatches, `npm ci`, build, i18n extract (714 strings). Mutation-checked: dropping the "taken when the place was added" condition fails a test in each backend. Walk at 390 px and 1280 px: 103 steps, none overflow, console errors 0, tap targets unchanged. A throwaway Playwright check (not committed) aged Maata to 20 months with her Aakuluk place added at 12 and Aakuluk taking no toddlers: 12 checks at both widths (the flag on My family, one "Age group not offered" card with the text, it opens My family, still one after reloading, no page errors).
+  - Next: an independent review of tonight's work (`00032`–`00034`, the freshness rule).
 
 - **2026-12-25, Offline and freshness** (found tonight: SPEC §7.1, §7.3) (end-of-week).
   - **What was wrong (production build only; the demo keeps its data in the browser):** (1) the service worker cached **every GET**, Supabase's REST and auth answers included, so families' data (children, places, offers, notifications) stayed in the browser's Cache Storage after sign-out, and offline it served those old answers as if they were current. (2) Nothing followed §7.3's freshness rule: when a refresh failed, pages kept old positions on screen with no sign. (3) The adapter read a dropped connection during its sign-in check as "signed out", so offline My family loaded an **empty list** ("No children on file yet.").

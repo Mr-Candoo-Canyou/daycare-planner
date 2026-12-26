@@ -32,6 +32,8 @@ import {
   reapply,
   recentExits,
   rerankApplication,
+  notifyAgeOuts,
+  AGE_OUT_NOTICE,
   renewHoldingFee,
   sweepHoldingFees,
   feeRenewable,
@@ -455,6 +457,53 @@ describe('holding fee year, renewal and grace (§4.2.4, 00033)', () => {
     expect(fee()).toMatchObject({ status: 'paid', termStart: at(END + 2 * DAY), termEnd: at(END + 367 * DAY), retainedEntryIds: ['we_maata_aa'] })
     expect(sweepHoldingFees(db, at(END + 8 * DAY))).toBe(0)
     expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull()
+  })
+})
+
+describe('age-out notices (§4.2.7, 00034)', () => {
+  // NOW is 13 Jul 2026. Maata's Aakuluk place was added 90 days earlier
+  // (14 Apr), when, born 1 Jan 2025, she was an infant; now she's a toddler.
+  const leahGot = () => db.notifications.filter((n) => n.userId === 'u_leah' && n.event === 'age_out')
+  const place = (id: string) => db.entries.find((e) => e.id === id)!
+  beforeEach(() => {
+    Object.assign(db.children.find((c) => c.id === 'c_maata')!, { dob: '2025-01-01', desiredStartDate: '2025-06-01' })
+  })
+
+  it('tells the family once when the child moves into a group a daycare on their list doesn’t take', () => {
+    expect(ageGroupNeeded(db.children.find((c) => c.id === 'c_maata')!, place('we_maata_aa').dateAdded)).toBe('infant')
+    expect(ageGroupNeeded(db.children.find((c) => c.id === 'c_maata')!, nowIso)).toBe('toddler')
+    notifyAgeOuts(db, nowIso)
+    expect(leahGot()).toHaveLength(0) // every daycare on her list takes toddlers
+    db.daycares.find((d) => d.id === 'dc_aakuluk')!.capacity.toddler = 0
+    notifyAgeOuts(db, nowIso)
+    expect(leahGot().map((n) => n.body)).toEqual([AGE_OUT_NOTICE.one])
+    expect(leahGot()[0].body).not.toMatch(/Maata|Aakuluk/)
+    expect(place('we_maata_aa').ageOutNoticeAt).toBe(nowIso)
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull() // the place is kept
+    notifyAgeOuts(db, new Date(NOW + 86400000).toISOString())
+    expect(leahGot()).toHaveLength(1)
+  })
+
+  it('sends one notice for several daycares at once', () => {
+    db.daycares.find((d) => d.id === 'dc_aakuluk')!.capacity.toddler = 0
+    db.daycares.find((d) => d.id === 'dc_tundra')!.capacity.toddler = 0
+    notifyAgeOuts(db, nowIso)
+    expect(leahGot().map((n) => n.body)).toEqual([AGE_OUT_NOTICE.several(2)])
+  })
+
+  it('stays quiet for a daycare that already didn’t take the child’s group when the place was added, or a place left', () => {
+    // Born 1 Sep 2024: already a toddler on 14 Apr 2026.
+    db.children.find((c) => c.id === 'c_maata')!.dob = '2024-09-01'
+    db.daycares.find((d) => d.id === 'dc_aakuluk')!.capacity.toddler = 0
+    notifyAgeOuts(db, nowIso)
+    expect(leahGot()).toHaveLength(0)
+
+    db = buildSeed(NOW)
+    Object.assign(db.children.find((c) => c.id === 'c_maata')!, { dob: '2025-01-01', desiredStartDate: '2025-06-01' })
+    db.daycares.find((d) => d.id === 'dc_aakuluk')!.capacity.toddler = 0
+    withdraw(db, 'app_maata', ['dc_aakuluk'], 'u_leah', nowIso)
+    notifyAgeOuts(db, nowIso)
+    expect(leahGot()).toHaveLength(0)
   })
 })
 

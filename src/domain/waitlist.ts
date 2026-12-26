@@ -609,6 +609,36 @@ export function remindExpiringOffers(db: DB, nowIso: string): number {
   return n
 }
 
+// Age-out notice (§4.2.7, persona review #8). When a waitlisted child moves
+// into an age group one of their daycares doesn't take, the place is kept
+// and flagged on My family; this tells the family the first time, so they
+// needn't open the app to find out. Only for a change of age group: a
+// place at a daycare that already didn't take the group the child needed
+// when it was added was the family's own choice ("Not offered" on that
+// daycare's card). Once per place; one notice per child per run, no names.
+// Run on load after the other sweeps. SQL twin: notify_age_outs() (00034).
+export const AGE_OUT_NOTICE = {
+  one: 'Your child has moved into an age group that a daycare on their list does not take. They keep their place on its waitlist, but it cannot offer them a spot at this age. Sign in for details, or to leave that list.',
+  several: (n: number) =>
+    `Your child has moved into an age group that ${n} daycares on their list do not take. They keep their places on those waitlists, but those daycares cannot offer them a spot at this age. Sign in for details, or to leave those lists.`,
+} as const
+
+export function notifyAgeOuts(db: DB, nowIso: string): number {
+  const crossed = new Map<string, number>()
+  for (const e of db.entries) {
+    if (e.status !== 'active' || e.ageOutNoticeAt) continue
+    const child = childById(db, e.childId)
+    const { capacity } = daycareById(db, e.daycareId)
+    if (capacity[ageGroupNeeded(child, nowIso)] > 0 || capacity[ageGroupNeeded(child, e.dateAdded)] === 0) continue
+    e.ageOutNoticeAt = nowIso
+    crossed.set(e.childId, (crossed.get(e.childId) ?? 0) + 1)
+  }
+  for (const [childId, n] of crossed) {
+    notifyParentOfChild(db, childId, 'age_out', n === 1 ? AGE_OUT_NOTICE.one : AGE_OUT_NOTICE.several(n), nowIso)
+  }
+  return crossed.size
+}
+
 // ------------------------------------------------------------ withdrawal
 
 // Withdraw from specific daycares, or everywhere when daycareIds is null (§4.2.6).

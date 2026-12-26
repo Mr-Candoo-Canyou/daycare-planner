@@ -77,7 +77,7 @@ Secrets (`supabase secrets set`): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
 Schedule with pg_cron (bundled in Supabase Postgres):
 
 ```sql
-select cron.schedule('expire-offers', '0 * * * *',   -- hourly: expiry, deadline reminders, holding fees
+select cron.schedule('expire-offers', '0 * * * *',   -- hourly: expiry, deadline reminders, holding fees, age-outs
   $$select net.http_post('https://<host>/functions/v1/expire-offers',
     headers := '{"Authorization": "Bearer <SERVICE_ROLE_KEY>"}'::jsonb)$$);
 select cron.schedule('notify', '* * * * *',          -- every minute

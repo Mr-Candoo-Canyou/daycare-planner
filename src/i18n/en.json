@@ -458,6 +458,7 @@
   "notFound.directory": "See all daycares",
   "notFound.home": "Go to my page",
   "notFound.title": "We couldn’t find that page",
+  "notifications.ageOutTitle": "Age group not offered",
   "notifications.applicationTitle": "Application received",
   "notifications.broadcastTitle": "Message about starting a daycare",
   "notifications.channelPlain": "Offers and deadline reminders are also sent by text message (if your mobile number is on file), app notification and email.",

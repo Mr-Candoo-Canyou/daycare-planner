@@ -2,8 +2,10 @@
 // noticing a clock: offers lapse (§4.2.3), then deadline reminders go out
 // (00032: one per offer once less than a day is left), then holding fees
 // move through their year (00033, §4.2.4: renewal reminder, grace period,
-// lapse). Schedule hourly (see docs/DEPLOYMENT.md). Runs with the service
-// role: all three functions are EXECUTE-revoked for end users.
+// lapse), then families hear when a child has moved into an age group one
+// of their daycares doesn't take (00034, §4.2.7). Schedule hourly (see
+// docs/DEPLOYMENT.md). Runs with the service role: every function here is
+// EXECUTE-revoked for end users.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -20,5 +22,7 @@ Deno.serve(async () => {
   if (reminded.error) return new Response(reminded.error.message, { status: 500 })
   const fees = await supabase.rpc('sweep_holding_fees')
   if (fees.error) return new Response(fees.error.message, { status: 500 })
-  return Response.json({ expired: expired.data, reminded: reminded.data, fees: fees.data })
+  const ageOuts = await supabase.rpc('notify_age_outs')
+  if (ageOuts.error) return new Response(ageOuts.error.message, { status: 500 })
+  return Response.json({ expired: expired.data, reminded: reminded.data, fees: fees.data, ageOuts: ageOuts.data })
 })

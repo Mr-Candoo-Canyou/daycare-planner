@@ -28,6 +28,9 @@ function about(event: string, t: TFunction): { title: string; to?: string; actio
       return { title: t('notifications.feeDueTitle', 'Holding fee year ended'), to: '/family', action: t('notifications.feeAction', 'Renew on My family') }
     case 'fee_lapsed':
       return { title: t('notifications.feeLapsedTitle', 'Holding fee not renewed'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
+    // A daycare on the list doesn't take the child's new age group (§4.2.7, 00034).
+    case 'age_out':
+      return { title: t('notifications.ageOutTitle', 'Age group not offered'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
     case 'enrolment':
       return { title: t('notifications.enrolmentTitle', 'Spot accepted'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
     case 'application':

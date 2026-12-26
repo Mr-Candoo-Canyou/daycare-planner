@@ -1680,5 +1680,67 @@ await test('accepting in the grace period reuses the fee record: a new paid year
   assert((await status('waitlist_entries', jo.entry[AAKULUK])) === 'released', 'its place released')
 })
 
+// --- age-out notices (00034) ---------------------------------------------------
+const NATSIQ = '10000000-0000-4000-8000-0000000000c1'
+const AMAROQ = '10000000-0000-4000-8000-0000000000c2'
+await pg.exec(`
+  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values
+    ('${NATSIQ}', 'Natsiq Infants', 4, 0, 4), ('${AMAROQ}', 'Amaroq Infants', 4, 0, 4);
+  insert into public.daycare_tiers (daycare_id, kind, label, sort_order) values
+    ('${NATSIQ}', 'general', 'General', 0), ('${AMAROQ}', 'general', 'General', 0);`)
+async function ageOutSweep() {
+  await pg.exec('set role service_role')
+  try {
+    return (await pg.query('select public.notify_age_outs() as n')).rows[0].n
+  } finally {
+    await pg.exec('reset role')
+  }
+}
+// Paul's child, born dobMonths ago, whose places were added addedMonths ago
+// with a start date before that.
+async function childAt(name, ranked, dobMonths, addedMonths) {
+  const r = await as(PAUL, `select public.submit_application(
+    '${name}', (app.today() - interval '${dobMonths} months')::date, (app.today() - interval '${addedMonths + 1} months')::date,
+    '{}', '{}', array[${ranked.map((d) => `'${d}'`).join(',')}]::uuid[]) as id`)
+  await pg.exec(`update public.waitlist_entries set date_added = now() - interval '${addedMonths} months' where application_id = '${r.rows[0].id}'`)
+  return r.rows[0].id
+}
+const paulsAgeOuts = async () => (await as(PAUL, `select body from notifications where event = 'age_out' order by created_at, id`)).rows.map((r) => r.body)
+const ONE_AGE_OUT = 'Your child has moved into an age group that a daycare on their list does not take. They keep their place on its waitlist, but it cannot offer them a spot at this age. Sign in for details, or to leave that list.'
+
+await test('age-out notices are for the scheduled job only', async () => {
+  await expectError(as(PAUL, 'select public.notify_age_outs()'), 'permission denied')
+})
+
+await test('an age-out notice goes once, when the child moves into a group a daycare on their list doesn’t take', async () => {
+  await ageOutSweep() // anything earlier tests left behind
+  const before = (await paulsAgeOuts()).length
+  // 20 months old now (toddler); 14 months when the place was added (infant).
+  const mia = await childAt('Mia Akavak', [NATSIQ], 20, 6)
+  assert((await ageOutSweep()) === 1, 'one family told')
+  const sent = (await paulsAgeOuts()).slice(before)
+  assert(sent.length === 1 && sent[0] === ONE_AGE_OUT, `wording: ${sent[0]}`)
+  const place = (await pg.query(`select status, age_out_notice_at from public.waitlist_entries where application_id = '${mia}'`)).rows[0]
+  assert(place.status === 'active' && place.age_out_notice_at !== null, `place kept and marked: ${JSON.stringify(place)}`)
+  assert((await ageOutSweep()) === 0 && (await paulsAgeOuts()).length === before + 1, 'not again')
+  // Parents can't read the marker (00010's column grants).
+  await expectError(as(PAUL, `select age_out_notice_at from waitlist_entries where application_id = '${mia}'`), 'permission denied')
+})
+
+await test('one age-out notice for several daycares; none for a group the daycare already didn’t take, or a place left', async () => {
+  const before = (await paulsAgeOuts()).length
+  await childAt('Nell Akavak', [NATSIQ, AMAROQ], 20, 6)
+  await ageOutSweep()
+  const sent = (await paulsAgeOuts()).slice(before)
+  assert(sent.length === 1 && /that 2 daycares on their list do not take/.test(sent[0]), `one notice for two: ${JSON.stringify(sent)}`)
+  // A toddler both then and now: Natsiq never took her group.
+  await childAt('Oki Akavak', [NATSIQ], 26, 2)
+  // Crossed, but left the list first.
+  const pia = await childAt('Pia Akavak', [NATSIQ, UKIUQ], 20, 6)
+  await as(PAUL, `select public.withdraw_application('${pia}', array['${NATSIQ}']::uuid[])`)
+  assert((await ageOutSweep()) === 0, 'nobody else told')
+  assert((await paulsAgeOuts()).length === before + 1, 'still one')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

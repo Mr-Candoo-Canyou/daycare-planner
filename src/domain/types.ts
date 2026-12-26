@@ -66,6 +66,9 @@ export interface WaitlistEntry {
   // the daycare's next offer passes over this child, then it clears (Will,
   // 2026-12-17). The count of unanswered offers is derived from the offers.
   skipNextOffer?: boolean
+  // When the family was told the child has moved into an age group this
+  // daycare doesn't take (SQL: waitlist_entries.age_out_notice_at, 00034).
+  ageOutNoticeAt?: string
 }
 
 export type TierKind = 'sibling' | 'indigenous' | 'staff_child' | 'neighbourhood' | 'general'

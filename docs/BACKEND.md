@@ -50,6 +50,7 @@ staging deploy (docs/DEPLOYMENT.md) before inviting users.
 | `moveEntry` | `public.move_entry(entry_id, direction)` | daycare admin; within-tier only |
 | `expireOffers` (on load; 1st miss passes over, 2nd releases) | `public.expire_offers()` | **service role only** (pg_cron) |
 | `remindExpiringOffers` (on load, after expiry; one deadline reminder per offer once < 24 h are left, if sent ≥ 24 h ago) | `public.remind_expiring_offers()` (00032), called by the `expire-offers` Edge Function after `expire_offers()` | **service role only** (pg_cron); no names in the body |
+| `notifyAgeOuts` (on load, after the fee sweep: once per place, when the daycare doesn't take the child's group now but did when the place was added; one notice per child) | `public.notify_age_outs()` (00034), called by the `expire-offers` Edge Function; marker `waitlist_entries.age_out_notice_at`, not granted to clients | **service role only** (pg_cron); no names |
 | `funderAggregates` (incl. children waiting, each once, and `asOf`, 00018) | `public.funder_overview()` | funder/IT; small cells pre-suppressed |
 | broadcast (FunderPage inline) | `public.send_broadcast(body)` | funder; recipients snapshotted |
 | `notify` (simulated channels) | `notify` Edge Function drains `public.notifications` | service role |
