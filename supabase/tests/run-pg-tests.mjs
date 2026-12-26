@@ -1444,5 +1444,17 @@ await test('an IT administrator can’t grant themselves a role', async () => {
   await as(U.meeka, `select public.revoke_role('${U.will}', 'staff', '${AAKULUK}')`)
 })
 
+// --- race fixes (00031) -----------------------------------------------------
+await test('a child can’t end up with two open applications; racing RPCs take locks', async () => {
+  // PGlite has one connection, so real concurrency can't run here: check the
+  // backstop index, and that each function takes its lock.
+  const open = (await pg.query(`select child_id from public.applications where status = 'pending' limit 1`)).rows[0].child_id
+  await expectError(pg.query(`insert into public.applications (child_id) values ('${open}')`), 'applications_one_open_per_child')
+  const def = async (sig) => (await pg.query(`select pg_get_functiondef($1::regprocedure) d`, [sig])).rows[0].d
+  assert(/from public\.children where id = p_child for update/.test(await def('public.reapply(uuid, date, jsonb, jsonb, uuid[])')), 'reapply locks the child')
+  assert(/from public\.applications where id = v_entry\.application_id for update/.test(await def('public.accept_offer(uuid, uuid[])')), 'accept_offer locks the application')
+  assert(/where role = 'it_admin' for update/.test(await def('public.revoke_role(uuid, app.role, uuid)')), 'revoke_role locks the IT rows')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

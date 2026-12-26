@@ -146,6 +146,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Parity for the offer deadline's wording across DST. Done 2026-12-25 (see the log).
 - [x] Fix what an independent review of tonight's IT and database work found. Done 2026-12-25 (`00029`; see the log).
 - [x] Fix the privacy findings of a second review (earlier tonight's work, `00011`–`00019`). Done 2026-12-25 (`00030`; see the log).
+- [x] Fix the race findings of the same review. Done 2026-12-25 (`00031`; see the log).
 
 ## Later
 
@@ -157,6 +158,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Check the phone flows on real iOS Safari and Android. The audit used headless Chromium only.
 - Route-level code splitting. One chunk (157 KB gzipped in the demo build, 205 KB with Supabase) serves every role today. It would trim the directory's first load by an estimated 25–30 KB, but chunks for pages not yet visited wouldn't be in the service worker's cache, so offline use would need prefetching too. Only worth doing if the §7.8 budget gets tight.
 - Replacing simulated pieces with real ones: server-side offer-expiry schedule, SMS/push/email delivery, holding-fee payments.
+- On staging, also try the three races `00031` closes, with two real connections: re-applying twice at once for one child, re-ranking while accepting, and two IT administrators each removing a third at the same moment. PGlite has one connection, so the DB test only checks the locks and the backstop index exist.
 - On the first live Supabase instance (staging), check that Realtime still delivers `waitlist_entries` changes to parents under the `00010` column grant, and that the payloads leave out `flagged`, `ineligible_reason` and `manual_order`. PGlite has no Realtime, so this is untested.
 - v2 operations modules (SPEC §7.7): enrolled-child management, attendance, staff scheduling, subsidy tracking.
 
@@ -176,6 +178,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Race fixes from the second review** (end-of-week).
+  - The demo engine runs one call at a time; production doesn't. Three races in tonight's SQL, all fixed in migration `00031` (each function otherwise unchanged):
+  - **Re-applying twice at once** (a double tap, or a retry on a slow connection) could pass "no open application" twice and create two applications, putting the child twice on the same lists. `reapply` now locks the child's row first, so the second call waits and is refused with the usual message; a unique index (`applications_one_open_per_child`: at most one application per child that isn't withdrawn) backs it up.
+  - **Re-ranking while accepting:** a re-rank adding a daycare could commit after `accept_offer` had read the other places, leaving the child on the new list after enrolling elsewhere. `accept_offer` now also locks the application (after the offer, the same order everywhere), which `rerank_application` already locks, so the two take turns.
+  - **Two IT administrators removing a different third at the same moment** could both count three and leave one. `revoke_role` now counts with the IT rows locked.
+  - **Checks:** `npm run test:db` 85 passed (1 new: the index refuses a second open application, and each function takes its lock; PGlite has one connection, so true concurrency waits for staging, added to *Later*), `npm run test:parity` 0 mismatches, `npm ci`, 78 unit tests, build. No app change.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Privacy fixes from a second independent review** (end-of-week).
   - A second agent reviewed earlier tonight's work (`a3eaf3c..c24e4df`: migrations `00011`–`00019`, the engine, both adapters) and confirmed its findings against the schema in PGlite. Three were privacy problems, all mine from tonight; fixed here, in both backends where both apply:
   - **Funder "<5" could be worked back (introduced by `00018`).** Each waiting child is in exactly one age group, so the new "children waiting" total minus the visible age groups gave a suppressed group's exact count (infant 6, toddler 5, preschool "<5", total 13 → preschool is 2). Now the total is shown only when every suppressed group could still be anything from 1 to 4 (k suppressed groups summing to S: k + 3 ≤ S ≤ 4k − 3), otherwise "—" with "Not shown today: with the age groups below, it would give away a count under 5." The demo's 7 (all three groups under 5) still shows. Engine `childrenWaitingShown()`, SQL `app.waiting_total_shown()`; unit and DB tests share eight cases, and a DB test checks the live `funder_overview()` can't be differenced.
