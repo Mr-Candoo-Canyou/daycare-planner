@@ -137,13 +137,14 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] From *Later*: "age group now" on Iqaluit's date in both backends. Done 2026-12-25 (`00025`; see the log).
 - [x] From *Later*: accessibility pass, automated part (axe-core on every page and key dialogs, plus keyboard checks). Done 2026-12-25 (see the log).
 - [x] From *Later*: the IT panel's page title names the open tab. Done 2026-12-25 (see the log).
+- [x] From *Later*: funder report as PDF (SPEC §4.8), by print. Done 2026-12-25 (see the log).
 
 ## Later
 
 - Narrow staff's direct read of `public.children` once Will answers the retention question. `children_select` lets staff read whole rows (every criterion, `form_data`, `parent_user_id`) for any child ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Since 2026-12-25 the page reads applicants only through `daycare_applicant()` (`00013`, active places only), and the adapter has no daycare-side `from('children')`, so dropping `app.daycare_knows_child(id)` from the policy (or limiting it to active places, or to a retention window) breaks nothing on the page. `npm run test:db` must pass.
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
 - Accessibility, what's left after 2026-12-25's automated pass: try the main flows with a real screen reader (VoiceOver on iOS, TalkBack on Android, NVDA on Windows), and check the waitlist table's reading order at desktop width with one.
-- Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
+- Funder waitlist by neighbourhood (SPEC §4.8). Waits on Will: there is no neighbourhood on file (the form only asks "Resident of the daycare's neighbourhood?"), so it needs a new form question and a list of neighbourhoods (see *Questions for Will*).
 - Real daycare photos in place of emoji (SPEC §4.1). This needs content from the daycares.
 - Check the phone flows on real iOS Safari and Android. The audit used headless Chromium only.
 - Route-level code splitting. One 115 KB chunk serves every role today; only worth doing if the §7.8 budget gets tight.
@@ -153,6 +154,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Questions for Will
 
+- SPEC §4.8 asks for the funder's waitlist "by age group and neighbourhood". Nothing records a family's neighbourhood: the form's only question is a yes/no "Resident of the daycare's neighbourhood (e.g. Apex)", which is about one daycare's catchment. To do it, the application form needs a neighbourhood question with a fixed list (Apex, Downtown/Core, Happy Valley, Lower Base, Plateau, Tundra Valley, Road to Nowhere, …?). Which neighbourhoods, and should it be required? Each bucket would be "<5"-suppressed like the rest. (Asked 2026-12-25.)
 - SPEC §4.9 puts "SMS provider credentials, push provider credentials" and an "archive-after-inactivity period" in the IT administrator's system settings. Neither is there: the provider keys are server secrets set at deploy time (`docs/DEPLOYMENT.md`), and nothing archives inactive records yet. Keeping keys out of the database and the browser is the safer design, so I'd change the SPEC to match rather than build a form for them; the archive period goes with the retention question below. OK to treat both that way? (The settings tab now says the keys are kept as server secrets; it used to say, wrongly, that production had them there.) (Asked 2026-12-25.)
 - How should a daycare leave the network (closing, or leaving the platform)? IT can now add and edit daycares (2026-12-25) but not remove them: deleting one would take its waitlists, offers and enrolment records with it, and SPEC doesn't say what families should see or whether the records must be kept. Options: no removal (today), a "closed" flag that hides it from the directory and closes its waitlists with a notice to families, or deletion after a retention period. (Asked 2026-12-25.)
 - When a daycare marks a child ineligible, should that stop the family adding that daycare back later, on a new application or by re-ranking? SPEC §4.3 says "ineligible for their centre", so I made it stick (2026-12-25): the apply page and the ranking dialog don't offer that daycare and say why. The daycare has no way to undo it, though, so a child marked ineligible as a baby could never apply there as a preschooler. Keep it, let families apply again there, or let daycares lift it? (Asked 2026-12-25.)
@@ -164,6 +166,14 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Funder report as PDF, by print** (from *Later*) (end-of-week).
+  - SPEC §4.8: "export to CSV or PDF for grant reporting". The funder page has a **"Print or save as PDF"** button next to Refresh; it opens the browser's print dialog, where every current browser offers "Save as PDF". No PDF library or service was added.
+  - **Print layout:** the app header, navigation, demo banner, footer, toasts and every button are hidden; the network's name heads the page; cards lose their shadows and don't split across pages; the two tables stack. The **outreach section (flagged parents' names and contact details, and the broadcast form) never prints**, so a grant report carries aggregates only; a printed note says so and repeats the "<5" rule. The demo's report fits on one Letter page.
+  - **Phone table:** the capacity table's numbers are now right-aligned with a gap; at 390 px "CapacityEnrolledWaitlist" ran together.
+  - **Decided:** print-to-PDF rather than generating a file: no dependency, the same suppressed figures as the screen, and the user can pick paper size. If funders need a file with a fixed design, that's a later choice.
+  - Neighbourhood figures stay in *Later*, waiting on a question for Will (no neighbourhood is recorded).
+  - **Checks:** `npm ci`, 76 unit tests, build, i18n extract (684 strings). Walk at 390 px and 1280 px: every step passes, none overflows, console errors 0. A throwaway Playwright script (not committed) ran 10 checks: the button calls `window.print()`; under print media no header, banner, buttons, names or contacts, and the network name and privacy note show; a PDF rendered by Chromium is one page with the figures and no `@`, phone number or parent name (checked with `pdftotext`).
+  - Next: from *Later*, nothing else is free of open questions or outside help except the performance check; see the end-of-session summary.
 - **2026-12-25, IT panel: the browser tab names the open tab** (from *Later*) (end-of-week).
   - "Audit log · Platform administration · Iqaluit Daycare Network" instead of the same title for all six tabs, so a tab strip or the history list says which one is open. Reuses the tab labels; no new text.
   - **Checks:** `npm ci`, 76 unit tests, build. A throwaway Playwright check clicked all six tabs at 390 px and 1280 px: 12 of 12 titles right. Nothing on the page changed, so no walk.

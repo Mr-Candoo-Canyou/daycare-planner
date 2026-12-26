@@ -76,13 +76,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen flex-col">
       <a
         href="#main"
-        className="sr-only rounded-lg bg-white px-4 py-2 font-medium text-arctic-800 shadow focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[70]"
+        className="sr-only rounded-lg bg-white px-4 py-2 font-medium text-arctic-800 shadow focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[70] print:hidden"
       >
         {t('nav.skip', 'Skip to content')}
       </a>
 
       {backend.mode === 'local' && (
-        <aside aria-label={t('demo.label', 'Demo notice')} className="bg-amber-100 text-amber-950">
+        <aside aria-label={t('demo.label', 'Demo notice')} className="bg-amber-100 text-amber-950 print:hidden">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 text-sm">
             <p className="py-1.5">{t('demo.bannerShort', 'Demo — all data here is made up.')}</p>
             <button
@@ -95,7 +95,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </aside>
       )}
 
-      <header className="sticky top-0 z-30 bg-arctic-700 text-white shadow-sm">
+      <header className="sticky top-0 z-30 bg-arctic-700 text-white shadow-sm print:hidden">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-1 px-4 md:gap-4">
           <Link
             to="/"
@@ -152,7 +152,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 outline-none sm:py-6">
         {children}
       </main>
-      <footer className="mx-auto max-w-6xl px-4 pb-8 pt-4 text-center text-xs text-slate-500">
+      <footer className="mx-auto max-w-6xl px-4 pb-8 pt-4 text-center text-xs text-slate-500 print:hidden">
         {t('app.footer', 'Iqaluit Daycare Network — community childcare enrollment for Iqaluit, Nunavut.')}
       </footer>
 

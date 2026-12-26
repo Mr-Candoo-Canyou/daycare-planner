@@ -210,6 +210,8 @@
   "funder.outreachTitle": "Unplaced family outreach",
   "funder.perDaycare": "Capacity vs. enrolment by daycare",
   "funder.perDaycareNote": "A child waiting at several daycares counts once on each of their rows, so the waitlist column adds up to more than the children waiting above.",
+  "funder.print": "Print or save as PDF",
+  "funder.printNote": "Aggregate figures only, with no names. Counts under 5 are shown as “<5” to protect privacy in a small community.",
   "funder.refresh": "Refresh",
   "funder.suppressionHint": "Counts under 5 are shown as “<5” to protect privacy in a small community.",
   "funder.title": "System-wide overview",

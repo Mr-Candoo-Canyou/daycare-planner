@@ -32,7 +32,7 @@ const controlHeight = 'min-h-9 pointer-coarse:min-h-11'
 // ------------------------------------------------------------ layout + type
 
 export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm ${className}`}>{children}</div>
+  return <div className={`rounded-xl border border-slate-200 bg-white p-4 shadow-sm print:break-inside-avoid print:shadow-none ${className}`}>{children}</div>
 }
 
 export function PageTitle({ children, className = '' }: { children: ReactNode; className?: string }) {
@@ -581,7 +581,7 @@ function ToastRegion({ items, onDismiss }: { items: ToastItem[]; onDismiss: (id:
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-end"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-end print:hidden"
     >
       {items.map((item) => {
         const tone = toastTones[item.tone]
