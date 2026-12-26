@@ -47,6 +47,8 @@ supabase db push --db-url "postgresql://postgres:<password>@<host>:5432/postgres
 # or apply supabase/migrations/*.sql in order with psql.
 ```
 
+Migration `00038` adds `offers`, `notifications` and `enrolments` to the `supabase_realtime` publication (Realtime sends changes only for tables in it, filtered by each subscriber's RLS); nothing else needs setting up for live updates.
+
 The migrations are self-contained and idempotence-safe to apply once in
 order: schema → functions → RLS → baseline data → push tokens. They are
 tested end-to-end by `npm run test:db` (runs against an in-process

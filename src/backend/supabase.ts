@@ -50,9 +50,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     if (changed) bump()
   })
 
-  // Realtime invalidation (§4.2.2 live positions): RLS scopes what each
-  // client actually receives; events are used purely as refresh triggers.
-  for (const table of ['offers', 'waitlist_entries', 'notifications', 'enrolments']) {
+  // Realtime invalidation (§4.2.2): RLS scopes what each client actually
+  // receives; events are used purely as refresh triggers. These are the
+  // tables in the supabase_realtime publication (00038); waitlist_entries
+  // isn't (see there), so positions come from live views' refresh.
+  for (const table of ['offers', 'notifications', 'enrolments']) {
     sb.channel(`idn-${table}`)
       .on('postgres_changes', { event: '*', schema: 'public', table }, () => bump())
       .subscribe()

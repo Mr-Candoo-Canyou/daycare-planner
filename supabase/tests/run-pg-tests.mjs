@@ -30,6 +30,8 @@ await pg.exec(`
   -- Supabase grants these to its API roles; mirror that.
   grant usage on schema auth to anon, authenticated, service_role;
   grant execute on function auth.uid() to anon, authenticated, service_role;
+  -- Every Supabase instance has this (empty) publication for Realtime.
+  create publication supabase_realtime;
 `)
 
 // --- apply migrations -----------------------------------------------------
@@ -1792,6 +1794,19 @@ await test('the fee sweep re-checks its window per fee, and takes kept places’
   const before = (await paulsFeeNotes('fee_renewal')).length
   await feeSweep()
   assert((await feeRow(rita.fee)).reminded_at === null && (await paulsFeeNotes('fee_renewal')).length === before, 'a just-renewed year gets no reminder')
+})
+
+// --- realtime publication (00038) -------------------------------------------
+await test('Realtime publishes exactly the tables the app subscribes to, never waitlist_entries or children', async () => {
+  const rows = (await pg.query(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' order by 1`)).rows
+  assert(JSON.stringify(rows.map((r) => r.tablename)) === '["enrolments","notifications","offers"]', `published: ${JSON.stringify(rows)}`)
+  // The adapter subscribes to the same list.
+  const src = readFileSync(join(here, '..', '..', 'src', 'backend', 'supabase.ts'), 'utf8')
+  const m = src.match(/for \(const table of \[([^\]]*)\]\)/)
+  assert(m && JSON.stringify(m[1].match(/'([a-z_]+)'/g).map((x) => x.slice(1, -1)).sort()) === '["enrolments","notifications","offers"]', `adapter subscribes to: ${m && m[1]}`)
+  // Running the migration again changes nothing.
+  await pg.exec(readFileSync(join(here, '..', 'migrations', '00038_realtime_publication.sql'), 'utf8'))
+  assert((await pg.query(`select count(*)::int n from pg_publication_tables where pubname = 'supabase_realtime'`)).rows[0].n === 3, 'idempotent')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
