@@ -1742,5 +1742,26 @@ await test('one age-out notice for several daycares; none for a group the daycar
   assert((await paulsAgeOuts()).length === before + 1, 'still one')
 })
 
+// --- review fixes to the sweeps (00035) ---------------------------------------
+await test('the sweeps never make a family wait, and accept_offer takes the fee before any place', async () => {
+  // PGlite has one connection, so the races themselves were reproduced on
+  // PostgreSQL 16 (see NIGHTLY.md); here, check each fix is in place.
+  const def = async (sig) => (await pg.query(`select pg_get_functiondef($1::regprocedure) d`, [sig])).rows[0].d
+  const acc = await def('public.accept_offer(uuid, uuid[])')
+  const feeLock = acc.search(/from public\.holding_fees\s+where child_id = v_offer\.child_id and status in \('paid', 'due'\)\s+order by term_end desc\s+limit 1\s+for update/)
+  const firstPlace = acc.indexOf('update public.waitlist_entries')
+  assert(feeLock > 0 && feeLock < firstPlace, 'accept_offer locks the fee before touching a place')
+  assert(acc.includes("interval '8760 hours'") && !acc.includes("'365 days'"), 'a fee year in hours, as the engine counts it')
+  const sweep = await def('public.sweep_holding_fees()')
+  assert(/lock_timeout', '500ms'/.test(sweep) && /for update skip locked/.test(sweep) && /exception when lock_not_available or deadlock_detected/.test(sweep), 'the fee sweep yields, fee by fee')
+  assert(/for update skip locked/.test(await def('public.remind_expiring_offers()')), 'reminders skip an offer being answered')
+  const age = await def('public.notify_age_outs()')
+  assert(/where w\.id = p\.id and w\.status = 'active' and w\.age_out_notice_at is null/.test(age) && /lock_timeout/.test(age), 'age-out marks re-checked after a wait')
+  // The half-second limit ends with the sweep's own transaction.
+  await feeSweep()
+  await ageOutSweep()
+  assert((await pg.query('show lock_timeout')).rows[0].lock_timeout === '0', 'lock_timeout back to the default afterwards')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

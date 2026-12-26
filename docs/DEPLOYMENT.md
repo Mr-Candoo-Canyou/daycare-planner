@@ -74,7 +74,7 @@ Secrets (`supabase secrets set`): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
 `EMAIL_FROM`. Unset credentials degrade gracefully: that channel records
 `skipped` and the next channel is attempted (§4.2.3).
 
-Schedule with pg_cron (bundled in Supabase Postgres):
+Both functions answer only a request carrying the service-role key (anything else gets 403), so only the schedule can run them. Schedule with pg_cron (bundled in Supabase Postgres):
 
 ```sql
 select cron.schedule('expire-offers', '0 * * * *',   -- hourly: expiry, deadline reminders, holding fees, age-outs

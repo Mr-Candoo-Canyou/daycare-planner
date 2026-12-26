@@ -384,9 +384,15 @@ function RenewFeeDialog({ child, onClose }: { child: FamilyChild; onClose: () =>
   const lang = i18n.language
   const toast = useToast()
   const settings = useQuery(() => backend.getSettings())
-  const fee = child.holdingFee!
+  const fee = child.holdingFee
+  // A refresh can take the fee away while this is open (it lapsed, or its
+  // last kept place went): close rather than renew something that's gone.
+  useEffect(() => {
+    if (!fee) onClose()
+  }, [fee, onClose])
   const held = child.positions.filter((p) => p.heldByFee).map((p) => p.daycareName)
   const title = t('family.renewFeeTitle', 'Renew the holding fee?')
+  if (!fee) return null
   // The amount is the decision: don't show a $0 while settings load.
   const wait = queryFallback(settings)
   if (wait)

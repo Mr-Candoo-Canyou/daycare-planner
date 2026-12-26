@@ -14,7 +14,17 @@ const supabase = createClient(
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 )
 
-Deno.serve(async () => {
+// Only the schedule may run this: pg_cron calls it with the service-role
+// key (docs/DEPLOYMENT.md). The platform's own JWT check also lets the
+// public anon key through, which would let anyone run the sweeps at will and
+// read the counts back.
+function fromSchedule(req: Request): boolean {
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  return !!key && req.headers.get('Authorization') === `Bearer ${key}`
+}
+
+Deno.serve(async (req) => {
+  if (!fromSchedule(req)) return new Response('Forbidden', { status: 403 })
   // Expire first, so an overdue offer never gets a reminder.
   const expired = await supabase.rpc('expire_offers')
   if (expired.error) return new Response(expired.error.message, { status: 500 })

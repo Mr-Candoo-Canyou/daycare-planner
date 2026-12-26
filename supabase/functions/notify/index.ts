@@ -69,7 +69,17 @@ async function sendEmail(to: string, body: string): Promise<Outcome['status']> {
   return res.ok ? 'sent' : 'failed'
 }
 
-Deno.serve(async () => {
+// Only the schedule may run this: pg_cron calls it with the service-role
+// key (docs/DEPLOYMENT.md). The platform's own JWT check also lets the
+// public anon key through, which would let anyone run the dispatch at will and
+// read the counts back.
+function fromSchedule(req: Request): boolean {
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+  return !!key && req.headers.get('Authorization') === `Bearer ${key}`
+}
+
+Deno.serve(async (req) => {
+  if (!fromSchedule(req)) return new Response('Forbidden', { status: 403 })
   const { data: pending, error } = await supabase
     .from('notifications')
     .select('id, user_id, body, profiles(mobile, email, notify_sms, notify_push, notify_email)')

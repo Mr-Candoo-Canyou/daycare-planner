@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { useTranslation } from 'react-i18next'
 import { backend, type Query } from '../backend'
 import { formatTime, formatWeekdayDate, iqaluitStamp } from '../i18n/dates'
-import { freshness } from './freshness'
+import { freshness } from './freshnessRule'
 import { Button, Note } from './ui'
 
 // Whether the data on screen is live. Countdowns read it, so a copy that

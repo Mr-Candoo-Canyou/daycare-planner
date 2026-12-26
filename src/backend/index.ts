@@ -1,10 +1,10 @@
 // Backend selection (SPEC §7.2): a Supabase URL + anon key at build time
 // selects the production adapter; otherwise the in-browser demo adapter.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Backend } from './types'
 import { createLocalBackend } from './local'
 import { createSupabaseBackend } from './supabase'
-import { LIVE_REFRESH_MS } from '../components/freshness'
+import { LIVE_REFRESH_MS } from '../components/freshnessRule'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -36,6 +36,9 @@ export function useQuery<T>(fetcher: () => Promise<T>, deps: unknown[] = [], opt
   })
   const [tick, setTick] = useState(0)
   const reload = useCallback(() => setTick((t) => t + 1), [])
+  // A timed refresh waits for the one in flight: on a slow connection,
+  // starting another would discard it, and the data might never land.
+  const inFlight = useRef(false)
 
   useEffect(() => backend.subscribe(reload), [reload])
 
@@ -48,7 +51,7 @@ export function useQuery<T>(fetcher: () => Promise<T>, deps: unknown[] = [], opt
   useEffect(() => {
     if (!live) return
     const ifVisible = () => {
-      if (document.visibilityState === 'visible') reload()
+      if (document.visibilityState === 'visible' && !inFlight.current) reload()
     }
     const timer = window.setInterval(ifVisible, LIVE_REFRESH_MS)
     document.addEventListener('visibilitychange', ifVisible)
@@ -60,9 +63,19 @@ export function useQuery<T>(fetcher: () => Promise<T>, deps: unknown[] = [], opt
 
   useEffect(() => {
     let current = true
+    inFlight.current = true
+    const settle = () => {
+      if (current) inFlight.current = false
+    }
     fetcher().then(
-      (data) => current && setState({ data, error: null, loading: false, syncedAt: Date.now() }),
-      (e: Error) => current && setState((s) => ({ ...s, error: e.message, loading: false }))
+      (data) => {
+        settle()
+        if (current) setState({ data, error: null, loading: false, syncedAt: Date.now() })
+      },
+      (e: Error) => {
+        settle()
+        if (current) setState((s) => ({ ...s, error: e.message, loading: false }))
+      }
     )
     return () => {
       current = false

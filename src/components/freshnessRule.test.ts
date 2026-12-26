@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { freshness, LIVE_REFRESH_MS, STALE_AFTER_MS } from './freshness'
+import { freshness, LIVE_REFRESH_MS, STALE_AFTER_MS } from './freshnessRule'
 
 describe('freshness rule (SPEC §7.3)', () => {
   const now = Date.parse('2026-12-25T23:00:00Z')

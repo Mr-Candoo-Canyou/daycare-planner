@@ -474,10 +474,13 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     },
     async lapseHoldingFee(feeId) {
       await rpc('lapse_holding_fee', { p_fee: feeId })
+      bump()
     },
     async renewHoldingFee(feeId) {
-      return rpc<string>('renew_holding_fee', { p_fee: feeId })
+      const until = await rpc<string>('renew_holding_fee', { p_fee: feeId })
+      // holding_fees isn't a realtime table, so the page refreshes from here.
       bump()
+      return until
     },
     async setWillingFlag(flagged) {
       const me = await uid()
