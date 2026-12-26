@@ -38,7 +38,7 @@ export function ItAdminPage() {
 
   return (
     <div>
-      <SectionTitle>{t('it.title', 'Platform administration')}</SectionTitle>
+      <SectionTitle level={1}>{t('it.title', 'Platform administration')}</SectionTitle>
       <div className="mb-4 flex flex-wrap gap-1">
         {tabs.map((x) => (
           <button

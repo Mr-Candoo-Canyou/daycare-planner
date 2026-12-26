@@ -45,7 +45,7 @@ function NotificationCard({ n }: { n: NotificationRecord }) {
   const body = (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
           {!n.read && (
             <>
               <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-arctic-600" />
@@ -53,8 +53,8 @@ function NotificationCard({ n }: { n: NotificationRecord }) {
             </>
           )}
           {title}
-        </h3>
-        <span className="text-sm text-slate-500">{when}</span>
+        </h2>
+        <span className="text-sm text-slate-600">{when}</span>
       </div>
       <p className="mt-1 text-sm text-slate-700">{n.body}</p>
       {to && (
@@ -111,7 +111,7 @@ export function NotificationsPage() {
   return (
     <div className="mx-auto max-w-2xl">
       <div className="flex items-center justify-between gap-2">
-        <SectionTitle>{t('notifications.title', 'Notifications')}</SectionTitle>
+        <SectionTitle level={1}>{t('notifications.title', 'Notifications')}</SectionTitle>
         {q.data?.some((n) => !n.read) && (
           <Button variant="ghost" className="-mt-3" onClick={markRead}>
             {t('notifications.markRead', 'Mark all read')}

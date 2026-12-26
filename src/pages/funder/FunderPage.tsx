@@ -48,7 +48,7 @@ export function FunderPage() {
 
   return (
     <div>
-      <SectionTitle>{t('funder.title', 'System-wide overview')}</SectionTitle>
+      <SectionTitle level={1}>{t('funder.title', 'System-wide overview')}</SectionTitle>
       {/* For grant reports: when these figures were read (UX-11). */}
       <p className="-mt-2 mb-3 text-sm text-slate-600">
         {t('funder.asOf', 'Figures as of {{when}}, Iqaluit time.', {
@@ -79,7 +79,7 @@ export function FunderPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="font-semibold text-arctic-800">{t('funder.perDaycare', 'Capacity vs. enrolment by daycare')}</h3>
+            <h2 className="font-semibold text-arctic-800">{t('funder.perDaycare', 'Capacity vs. enrolment by daycare')}</h2>
             <Button variant="secondary" onClick={exportCsv}>
               {t('funder.exportCsv', 'Export CSV')}
             </Button>
@@ -110,7 +110,7 @@ export function FunderPage() {
         </Card>
 
         <Card>
-          <h3 className="mb-2 font-semibold text-arctic-800">{t('funder.byAge', 'Waitlisted children by age group')}</h3>
+          <h2 className="mb-2 font-semibold text-arctic-800">{t('funder.byAge', 'Waitlisted children by age group')}</h2>
           <table className="w-full text-sm">
             <tbody>
               <tr className="border-b border-slate-100">

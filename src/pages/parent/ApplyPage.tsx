@@ -210,7 +210,7 @@ export function ApplyPage() {
 
   return (
     <div ref={form} className="mx-auto max-w-3xl">
-      <SectionTitle>{t('apply.title', 'Apply to daycares')}</SectionTitle>
+      <SectionTitle level={1}>{t('apply.title', 'Apply to daycares')}</SectionTitle>
       <p className="mb-4 text-sm text-slate-600">
         {t(
           'apply.intro',
@@ -219,7 +219,7 @@ export function ApplyPage() {
       </p>
 
       <Card>
-        <h3 className="mb-3 font-semibold text-arctic-800">{t('apply.childSection', '1. About your child')}</h3>
+        <h2 className="mb-3 font-semibold text-arctic-800">{t('apply.childSection', '1. About your child')}</h2>
         {eligible.length > 0 && (
           <fieldset className="mb-4">
             <legend className="mb-1 text-sm font-medium text-slate-800">{t('apply.forWho', 'Who is this application for?')}</legend>
@@ -286,7 +286,7 @@ export function ApplyPage() {
       </Card>
 
       <Card className="mt-4">
-        <h3 className="mb-3 font-semibold text-arctic-800">{t('apply.rankSection', '2. Rank your daycares')}</h3>
+        <h2 className="mb-3 font-semibold text-arctic-800">{t('apply.rankSection', '2. Rank your daycares')}</h2>
         {needed && (
           <p className="mb-3 text-sm text-slate-700">
             {t('apply.needsGroup', 'On the start date you chose, {{child}} will need a spot in the {{group}} group. It’s outlined on each daycare below.', {

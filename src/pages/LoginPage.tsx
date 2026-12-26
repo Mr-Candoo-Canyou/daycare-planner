@@ -42,7 +42,7 @@ function DemoLogin({ navigate, t, next }: { navigate: (to: string) => void; t: (
   const users = useQuery(() => backend.listDemoUsers())
   return (
     <div className="mx-auto max-w-2xl">
-      <SectionTitle>{t('login.title', 'Sign in')}</SectionTitle>
+      <SectionTitle level={1}>{t('login.title', 'Sign in')}</SectionTitle>
       <NextNote next={next} />
       <p className="mb-4 text-sm text-slate-600">
         {t(
@@ -118,7 +118,7 @@ function SupabaseLogin({ next }: { next: string | null }) {
 
   return (
     <div className="mx-auto max-w-sm">
-      <SectionTitle>{t('login.title', 'Sign in')}</SectionTitle>
+      <SectionTitle level={1}>{t('login.title', 'Sign in')}</SectionTitle>
       <NextNote next={next} />
       <Card>
         <div className="mb-3 flex gap-1">

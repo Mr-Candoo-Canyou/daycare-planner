@@ -16,6 +16,7 @@ export function NotFoundPage() {
     <div className="mx-auto max-w-3xl">
       <EmptyState
         title={title}
+        titleTag="h1"
         action={
           <div className="flex flex-wrap justify-center gap-2">
             {home !== '/' && (

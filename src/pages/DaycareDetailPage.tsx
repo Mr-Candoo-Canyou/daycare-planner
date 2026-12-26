@@ -24,6 +24,7 @@ export function DaycareDetailPage() {
     return (
       <div className="mx-auto max-w-3xl">
         <EmptyState
+          titleTag="h1"
           title={t('daycare.notFoundTitle', 'We couldn’t find that daycare')}
           action={
             <Link to="/" className={buttonClass('secondary')}>

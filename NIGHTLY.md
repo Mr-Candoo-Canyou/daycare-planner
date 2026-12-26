@@ -135,13 +135,14 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] **Copy pass** (UX-13). Done 2026-12-25 (`00023`; see the log).
 - [x] From *Later*: revoke the `app` schema's definer helpers from client roles. Done 2026-12-25 (`00024`; see the log).
 - [x] From *Later*: "age group now" on Iqaluit's date in both backends. Done 2026-12-25 (`00025`; see the log).
+- [x] From *Later*: accessibility pass, automated part (axe-core on every page and key dialogs, plus keyboard checks). Done 2026-12-25 (see the log).
 
 ## Later
 
 - Narrow staff's direct read of `public.children` once Will answers the retention question. `children_select` lets staff read whole rows (every criterion, `form_data`, `parent_user_id`) for any child ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Since 2026-12-25 the page reads applicants only through `daycare_applicant()` (`00013`, active places only), and the adapter has no daycare-side `from('children')`, so dropping `app.daycare_knows_child(id)` from the policy (or limiting it to active places, or to a retention window) breaks nothing on the page. `npm run test:db` must pass.
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
 - The IT panel's page title could name the open tab ("Audit log · Platform administration"); today every tab shares "Platform administration".
-- Accessibility pass (keyboard, screen reader labels, contrast). Also: modal semantics (`role="dialog"`, focus trap, Escape to close) and one `h1` per page.
+- Accessibility, what's left after 2026-12-25's automated pass: try the main flows with a real screen reader (VoiceOver on iOS, TalkBack on Android, NVDA on Windows), and check the waitlist table's reading order at desktop width with one.
 - Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
 - Real daycare photos in place of emoji (SPEC §4.1). This needs content from the daycares.
 - Check the phone flows on real iOS Safari and Android. The audit used headless Chromium only.
@@ -163,6 +164,14 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Accessibility pass, automated part** (from *Later*) (end-of-week).
+  - **How:** axe-core 4.14 (WCAG 2.0/2.1 A and AA plus best practice), run in headless Chromium at 390 px and 1280 px on 19 screens: directory, daycare page, not-found, sign-in, My family, the offer dialog, apply, notifications, waitlist, the applicant dialog, priority rules, funder, all six IT tabs and the add-daycare dialog. axe-core was installed in the scratchpad only, not added to the project.
+  - **Found and fixed:** (1) no `h1` on 14 of them: each page's own title is now an `h1` (`SectionTitle level={1}`, same look), and so is a not-found title (`EmptyState titleTag="h1"`); (2) the headings under it then skipped a level, so the top-level card headings on My family, apply, notifications, waitlist, priority rules and funder are `h2` (same look), and the waitlist has a visually hidden "Children waiting" `h2` above its tier headings; (3) the demo banner sat outside every landmark: it is an `aside` labelled "Demo notice"; (4) a notification's time was 4.39:1 on the unread tint: now `text-slate-600`. After: **0 violations** on every screen at both widths.
+  - **Keyboard, checked:** on a fresh load the first Tab is "Skip to content" and Enter moves focus to `main`; a dialog takes focus, Tab and Shift+Tab stay inside, Escape closes it and focus returns to the button that opened it; a confirm dialog focuses the safe choice ("Keep it"). These already worked (the Later item's "modal semantics" part was done earlier); nothing to change.
+  - **Walk:** its three waits for an `h3` now wait for `main h2`. Every step passes at both widths, none overflows, console errors 0.
+  - **Checks:** `npm ci`, 76 unit tests, build, i18n extract (682 strings). No backend change.
+  - **Left in Later:** testing with real screen readers on real devices.
+  - Next: from *Later*, the IT panel's page title per tab, then the performance budget check.
 - **2026-12-25, "Age group now" on Iqaluit's date in both backends** (from *Later*) (end-of-week).
   - **SQL:** `app.age_group(dob)` with no date defaulted to `current_date`, the session's date. That default feeds the daycare waitlist's age column (`daycare_waitlist`), the funder's waitlist by age group (`funder_overview`) and enrolled children per group (`00006`). Migration `00025` makes the default `app.today()` (Iqaluit), so none of those functions needed rewriting.
   - **Engine:** `ageGroupFor(dob, at)` now reads a moment as its Iqaluit date (a plain date is used as is), so `enrolledCount`, the funder aggregates and the local adapter's "age group now" agree with SQL on Iqaluit evenings, when UTC is already tomorrow. `ageGroupNeeded` already passed dates, so availability and offers are unchanged (parity: 0 mismatches).

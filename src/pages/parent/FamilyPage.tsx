@@ -767,9 +767,9 @@ function ChildCard({ child, highlighted = false, estimatesNote = false }: { chil
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           {/* scroll-mt clears the sticky header when a new application is brought into view. */}
-          <h3 id={`child-${child.childId}`} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold text-arctic-800 focus:outline-none">
+          <h2 id={`child-${child.childId}`} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold text-arctic-800 focus:outline-none">
             {child.name}
-          </h3>
+          </h2>
           <div className="text-sm text-slate-600">
             {t('family.dobLine', 'Born {{dob}} · desired start {{start}}', { dob: formatDay(child.dob, lang), start: formatDay(child.desiredStartDate, lang) })}
           </div>
@@ -1036,7 +1036,7 @@ export function FamilyPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <SectionTitle>{t('family.title', 'My family')}</SectionTitle>
+      <SectionTitle level={1}>{t('family.title', 'My family')}</SectionTitle>
       {wait}
       {!wait && children.length === 0 && (
         <EmptyState>

@@ -238,7 +238,7 @@ export function WaitlistPage() {
 
   return (
     <div>
-      <SectionTitle>
+      <SectionTitle level={1}>
         {t('waitlist.title', 'Waitlist — {{daycare}}', { daycare: grant.daycareName ?? '' })}
       </SectionTitle>
 
@@ -264,7 +264,7 @@ export function WaitlistPage() {
 
       {isAdmin && (
         <Card className="mb-4">
-          <h3 className="font-semibold text-arctic-800">{t('waitlist.offerCardTitle', 'Offer a spot')}</h3>
+          <h2 className="font-semibold text-arctic-800">{t('waitlist.offerCardTitle', 'Offer a spot')}</h2>
           <p className="mt-1 text-sm text-slate-600">
             {t('waitlist.offerCardHint', 'Each spot goes to the next child who needs that age group, under your priority rules.')}
           </p>
@@ -325,7 +325,7 @@ export function WaitlistPage() {
         // What this daycare's own offers led to (persona review #7; Will,
         // 2026-12-21). Staff see it too: it's about the list they work from.
         <Card className="mb-4">
-          <h3 className="font-semibold text-arctic-800">{t('waitlist.recentTitle', 'Your offers lately')}</h3>
+          <h2 className="font-semibold text-arctic-800">{t('waitlist.recentTitle', 'Your offers lately')}</h2>
           <ul className="mt-2 space-y-1.5 text-sm text-slate-800">
             {data.recentExits.map((x, i) => {
               const date = formatWeekdayDate(x.at, lang)
@@ -348,6 +348,8 @@ export function WaitlistPage() {
         <EmptyState>{t('waitlist.empty', 'The waitlist is empty.')}</EmptyState>
       ) : (
         <>
+          {/* The tier headings below sit under this one. */}
+          <h2 className="sr-only">{t('waitlist.listTitle', 'Children waiting')}</h2>
           {/* Phones and tablets: one card per child, grouped by priority tier.
               The table needs about 900 px, more with touch-sized controls. */}
           <div className="space-y-4 lg:hidden">

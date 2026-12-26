@@ -217,7 +217,7 @@ export function PoliciesPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <SectionTitle>{t('policies.title', 'Priority rules — {{daycare}}', { daycare: grant.daycareName ?? '' })}</SectionTitle>
+      <SectionTitle level={1}>{t('policies.title', 'Priority rules — {{daycare}}', { daycare: grant.daycareName ?? '' })}</SectionTitle>
       <p className="mb-4 text-sm text-slate-600">
         {t(
           'policies.intro',
@@ -226,7 +226,7 @@ export function PoliciesPage() {
       </p>
 
       <Card>
-        <h3 className="mb-2 font-semibold text-arctic-800">{t('policies.currentTiers', 'Your tiers (highest priority first)')}</h3>
+        <h2 className="mb-2 font-semibold text-arctic-800">{t('policies.currentTiers', 'Your tiers (highest priority first)')}</h2>
         <ol className="space-y-2">
           {tiers.map((tier, i) => (
             // Wraps on phones, so the name gets the full width and the buttons go underneath.
@@ -289,7 +289,7 @@ export function PoliciesPage() {
       </Card>
 
       <Card className="mt-4">
-        <h3 className="mb-2 font-semibold text-arctic-800">{t('policies.templates', 'Add from platform templates')}</h3>
+        <h2 className="mb-2 font-semibold text-arctic-800">{t('policies.templates', 'Add from platform templates')}</h2>
         <div className="grid gap-2 sm:grid-cols-2">
           {templates.map((tpl) => (
             <div key={tpl.id} className="rounded-lg border border-slate-200 p-3">
@@ -304,7 +304,7 @@ export function PoliciesPage() {
       </Card>
 
       <Card className="mt-4">
-        <h3 className="mb-2 font-semibold text-arctic-800">{t('policies.custom', 'Create a custom tier')}</h3>
+        <h2 className="mb-2 font-semibold text-arctic-800">{t('policies.custom', 'Create a custom tier')}</h2>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-sm">
             <span className="mb-1 block text-xs font-medium text-slate-500">{t('policies.customLabel', 'Tier label')}</span>

@@ -82,7 +82,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </a>
 
       {backend.mode === 'local' && (
-        <div className="bg-amber-100 text-amber-950">
+        <aside aria-label={t('demo.label', 'Demo notice')} className="bg-amber-100 text-amber-950">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 text-sm">
             <p className="py-1.5">{t('demo.bannerShort', 'Demo — all data here is made up.')}</p>
             <button
@@ -92,7 +92,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
               {t('demo.resetShort', 'Reset')}
             </button>
           </div>
-        </div>
+        </aside>
       )}
 
       <header className="sticky top-0 z-30 bg-arctic-700 text-white shadow-sm">

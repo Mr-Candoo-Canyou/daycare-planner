@@ -39,8 +39,10 @@ export function PageTitle({ children, className = '' }: { children: ReactNode; c
   return <h1 className={`${text.pageTitle} ${className}`}>{children}</h1>
 }
 
-export function SectionTitle({ children }: { children: ReactNode }) {
-  return <h2 className={`mb-3 ${text.sectionTitle}`}>{children}</h2>
+/** A section heading; `level={1}` for the page's own title (one h1 per page), same look. */
+export function SectionTitle({ children, level = 2 }: { children: ReactNode; level?: 1 | 2 }) {
+  const H = level === 1 ? 'h1' : 'h2'
+  return <H className={`mb-3 ${text.sectionTitle}`}>{children}</H>
 }
 
 const noteTones = {
@@ -670,10 +672,21 @@ export function queryFallback(q: { data: unknown; error: string | null; reload: 
   return <Loading label={label} />
 }
 
-export function EmptyState({ title, children, action }: { title?: ReactNode; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({
+  title,
+  titleTag: Title = 'p',
+  children,
+  action,
+}: {
+  title?: ReactNode
+  /** 'h1' when the empty state is the whole page (a not-found page, say). */
+  titleTag?: 'p' | 'h1' | 'h2'
+  children?: ReactNode
+  action?: ReactNode
+}) {
   return (
     <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center">
-      {title && <p className="text-base font-semibold text-slate-800">{title}</p>}
+      {title && <Title className="text-base font-semibold text-slate-800">{title}</Title>}
       {children && <div className={`text-sm text-slate-600 ${title ? 'mt-1' : ''}`}>{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
