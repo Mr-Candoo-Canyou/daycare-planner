@@ -3,16 +3,9 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, queryFallback, SectionTitle, Stat, inputClass, useToast } from '../../components/ui'
+import { downloadCsv } from '../../components/csv'
 import { formatTime, formatWeekdayDate } from '../../i18n/dates'
 
-function downloadCsv(filename: string, rows: (string | number)[][]) {
-  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n')
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(a.href)
-}
 
 // Funder & government dashboard (SPEC §4.8): aggregates only, small cells
 // suppressed on every egress path (screen and CSV); the single

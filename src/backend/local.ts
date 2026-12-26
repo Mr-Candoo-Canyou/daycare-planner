@@ -32,6 +32,8 @@ import {
   grantRole as grantRoleIn,
   saveDaycare as saveDaycareIn,
   saveTemplate as saveTemplateIn,
+  searchAudit as searchAuditIn,
+  exportAudit as exportAuditIn,
   removeTemplate as removeTemplateIn,
   revokeRole as revokeRoleIn,
   lapseHoldingFee,
@@ -609,12 +611,12 @@ export function createLocalBackend(): Backend {
     async revokeRole(userId, role, daycareId) {
       change((db) => revokeRoleIn(db, userId, role, daycareId, requireUser(db).id, nowIso()))
     },
-    async auditLog() {
+    async auditLog(filter, offset, limit) {
       const db = loadDB()
-      return db.audit.slice(0, 200).map((a) => ({
-        ...a,
-        actorName: db.users.find((u) => u.id === a.actor)?.name ?? a.actor,
-      }))
+      return searchAuditIn(db, filter, offset, limit, requireUser(db).id)
+    },
+    async exportAuditLog(filter) {
+      return change((db) => exportAuditIn(db, filter, requireUser(db).id, nowIso()))
     },
   }
 }

@@ -38,6 +38,21 @@ export function formatTime(iso: string, lang: string): string {
   return new Intl.DateTimeFormat(timeLocale(lang), { hour: 'numeric', minute: '2-digit', timeZone: TZ }).format(new Date(iso))
 }
 
+const stamp = new Intl.DateTimeFormat('en-CA', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: TZ,
+})
+/** "2026-12-24 22:49" on Iqaluit's clock, for files people sort and filter (a CSV). */
+export function iqaluitStamp(iso: string): string {
+  const p = Object.fromEntries(stamp.formatToParts(new Date(iso)).map((x) => [x.type, x.value]))
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`
+}
+
 const isoDay = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: TZ })
 /** Days since 1970 of the date on Iqaluit's calendar at that moment. */
 function iqaluitDayNumber(ms: number): number {

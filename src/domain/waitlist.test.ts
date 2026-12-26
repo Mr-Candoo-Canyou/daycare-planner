@@ -13,6 +13,8 @@ import {
   saveDaycare,
   saveTemplate,
   removeTemplate,
+  searchAudit,
+  exportAudit,
   revokeRole,
   globalView,
   groupCounts,
@@ -603,5 +605,52 @@ describe('policy template library editing by IT (§4.3, §4.9, persona review #6
     expect(() => saveTemplate(db, null, { ...draft, tiers: [{ kind: 'sibling', label: ' ' }] }, 'u_it1', nowIso)).toThrow('needs a label')
     expect(() => saveTemplate(db, 'tpl_nope', draft, 'u_it1', nowIso)).toThrow('no such template')
     expect(() => removeTemplate(db, 'tpl_nope', 'u_it1', nowIso)).toThrow('no such template')
+  })
+})
+
+describe('audit log search and export (persona review #14)', () => {
+  beforeEach(() => {
+    db.audit = [
+      // Newest first, as the log is kept. 04:30 UTC on the 25th is still the 24th in Iqaluit.
+      { id: 'a4', actor: 'system', action: 'offer.expired', detail: 'Offer o1 expired unanswered', at: '2026-12-25T15:00:00.000Z' },
+      { id: 'a3', actor: 'u_it1', action: 'role.granted', detail: 'Role staff granted', at: '2026-12-25T05:30:00.000Z' },
+      { id: 'a2', actor: 'u_admin_aakuluk', action: 'offer.created', detail: 'Offer created', at: '2026-12-25T04:30:00.000Z' },
+      { id: 'a1', actor: 'u_gone', action: 'auth.login', detail: 'Signed in', at: '2026-12-20T12:00:00.000Z' },
+    ]
+  })
+
+  it('filters by actor, action and Iqaluit day, pages, and names actors', () => {
+    const all = searchAudit(db, {}, 0, 50, 'u_it1')
+    expect(all.total).toBe(4)
+    expect(all.actions).toEqual(['auth.login', 'offer.created', 'offer.expired', 'role.granted'])
+    expect(all.rows.map((r) => r.actorName)).toEqual(['system', 'Will Thomas', 'Rhoda Nauyuq', 'u_gone'])
+    expect(searchAudit(db, { actor: 'system' }, 0, 50, 'u_it1').rows.map((r) => r.id)).toEqual(['a4'])
+    expect(searchAudit(db, { action: 'offer.created' }, 0, 50, 'u_it1').rows.map((r) => r.id)).toEqual(['a2'])
+    expect(searchAudit(db, { from: '2026-12-25' }, 0, 50, 'u_it1').rows.map((r) => r.id)).toEqual(['a4', 'a3'])
+    expect(searchAudit(db, { from: '2026-12-21', to: '2026-12-24' }, 0, 50, 'u_it1').rows.map((r) => r.id)).toEqual(['a2'])
+    const page2 = searchAudit(db, {}, 2, 2, 'u_it1')
+    expect(page2.rows.map((r) => r.id)).toEqual(['a2', 'a1'])
+    expect(page2.total).toBe(4)
+  })
+
+  it('lists newest first by time, even if entries were stored out of order', () => {
+    db.audit.push({ id: 'a5', actor: 'u_it1', action: 'auth.login', detail: 'Seeded late', at: '2026-12-24T12:00:00.000Z' })
+    expect(searchAudit(db, {}, 0, 50, 'u_it1').rows.map((r) => r.id)).toEqual(['a4', 'a3', 'a2', 'a5', 'a1'])
+  })
+
+  it('exports every match and records the export', () => {
+    const rows = exportAudit(db, { action: 'offer.expired', from: '2026-12-01' }, 'u_it1', nowIso)
+    expect(rows.map((r) => r.id)).toEqual(['a4'])
+    expect(db.audit[0]).toMatchObject({ actor: 'u_it1', action: 'audit.exported', detail: 'Audit log exported: 1 entries; filters: action=offer.expired, from=2026-12-01' })
+    exportAudit(db, {}, 'u_it1', nowIso)
+    expect(db.audit[0].detail).toBe('Audit log exported: 5 entries')
+  })
+
+  it('is for IT administrators only and refuses bad pages and dates', () => {
+    expect(() => searchAudit(db, {}, 0, 50, 'u_admin_aakuluk')).toThrow('IT administrator')
+    expect(() => exportAudit(db, {}, 'u_admin_aakuluk', nowIso)).toThrow('IT administrator')
+    expect(() => searchAudit(db, {}, -1, 50, 'u_it1')).toThrow('page out of range')
+    expect(() => searchAudit(db, {}, 0, 201, 'u_it1')).toThrow('page out of range')
+    expect(() => searchAudit(db, { from: '25/12/2026' }, 0, 50, 'u_it1')).toThrow('YYYY-MM-DD')
   })
 })

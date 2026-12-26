@@ -6,7 +6,9 @@ import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { AgeGroup, FormField, FormFieldType, PolicyTemplate, Role, Settings, Tier, TierKind } from '../../domain/types'
 import { AGE_GROUPS, TIER_KINDS } from '../../domain/types'
-import { MAX_GROUP_CAPACITY, MAX_TEMPLATE_TIERS, type DaycareProfile } from '../../domain/waitlist'
+import { AUDIT_PAGE_SIZE, iqaluitDate, MAX_GROUP_CAPACITY, MAX_TEMPLATE_TIERS, type AuditFilter, type AuditRow, type DaycareProfile } from '../../domain/waitlist'
+import { downloadCsv } from '../../components/csv'
+import { formatDate, formatTime, iqaluitStamp } from '../../i18n/dates'
 import { tierKindLabel, tierKindShort } from '../../components/tierKinds'
 import { groupName } from '../../components/Availability'
 import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
@@ -1060,36 +1062,171 @@ function AddRoleDialog({ user, daycares, onClose }: { user: UserRow; daycares: D
   )
 }
 
+// The audit log (§4.9, §7.8; persona review #14): filter by who, what and
+// when, page through it, and download what matches as CSV. Read-only; the
+// download is itself recorded.
 function AuditTab() {
-  const { t } = useTranslation()
-  const q = useQuery(() => backend.auditLog())
+  const { t, i18n } = useTranslation()
+  const toast = useToast()
+  const [filter, setFilter] = useState<AuditFilter>({})
+  const [offset, setOffset] = useState(0)
+  const [exporting, setExporting] = useState(false)
+  const listRef = useRef<HTMLDivElement>(null)
+  const q = useQuery(() => backend.auditLog(filter, offset, AUDIT_PAGE_SIZE), [JSON.stringify(filter), offset])
+  const usersQ = useQuery(() => backend.listUsers())
   const wait = queryFallback(q)
   if (wait) return wait
+  const { rows, total, actions } = q.data!
+  const filtered = Object.values(filter).some(Boolean)
+  const users = [...(usersQ.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))
+
+  const change = (patch: Partial<AuditFilter>) => {
+    const next = { ...filter, ...patch }
+    for (const k of Object.keys(next) as (keyof AuditFilter)[]) if (!next[k]) delete next[k]
+    setFilter(next)
+    setOffset(0)
+  }
+  const goTo = (o: number) => {
+    setOffset(o)
+    requestAnimationFrame(() => listRef.current?.scrollIntoView({ block: 'start' }))
+  }
+  const who = (r: AuditRow) =>
+    r.actor === 'system' ? t('it.actorSystem', 'System') : r.actor === 'offline_record' ? t('it.actorOffline', 'A family on a paper record') : r.actorName
+
+  const download = async () => {
+    setExporting(true)
+    try {
+      const all = await backend.exportAuditLog(filter)
+      downloadCsv(`idn-audit-log-${iqaluitDate(new Date().toISOString())}${filtered ? '-filtered' : ''}.csv`, [
+        [
+          t('it.csvWhenIqaluit', 'When (Iqaluit time)'),
+          t('it.csvWhenUtc', 'When (UTC)'),
+          t('it.csvWho', 'Who'),
+          t('it.csvWhoId', 'Who (account id)'),
+          t('it.csvAction', 'Action'),
+          t('it.csvDetail', 'Detail'),
+        ],
+        ...all.map((r) => [iqaluitStamp(r.at), new Date(r.at).toISOString(), who(r), r.actor, r.action, r.detail]),
+      ])
+      toast.success(
+        all.length === 1
+          ? t('it.auditExportedOne', 'Downloaded 1 entry. The download is recorded in the log.')
+          : t('it.auditExported', 'Downloaded {{count}} entries. The download is recorded in the log.', { count: all.length })
+      )
+    } catch (e) {
+      toast.error((e as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const countLine =
+    total === 0
+      ? t('it.auditNone', 'No entries match.')
+      : filtered
+        ? total === 1
+          ? t('it.auditMatchOne', '1 entry matches.')
+          : t('it.auditMatch', '{{count}} entries match.', { count: total })
+        : total === 1
+          ? t('it.auditTotalOne', '1 entry.')
+          : t('it.auditTotal', '{{count}} entries.', { count: total })
+
   return (
-    <Card className="max-w-3xl">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
-            <th className="py-1.5">{t('it.colWhen', 'When')}</th>
-            <th>{t('it.colActor', 'Actor')}</th>
-            <th>{t('it.colAction', 'Action')}</th>
-            <th>{t('it.colDetail', 'Detail')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {(q.data ?? []).map((a) => (
-            <tr key={a.id} className="border-b border-slate-100 align-top">
-              <td className="whitespace-nowrap py-1.5 text-xs text-slate-500">{new Date(a.at).toLocaleString('en-CA')}</td>
-              <td className="text-xs">{a.actorName}</td>
-              <td>
-                <Badge>{a.action}</Badge>
-              </td>
-              <td className="text-xs text-slate-600">{a.detail}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="mt-2 text-xs text-slate-500">{t('it.auditNote', 'Append-only; production retention is 7 years (SPEC §7.8).')}</p>
-    </Card>
+    <div className="max-w-4xl space-y-3">
+      <Card>
+        <form role="search" aria-label={t('it.auditFilters', 'Filter the audit log')} className="grid grid-cols-2 gap-3 lg:grid-cols-4" onSubmit={(e) => e.preventDefault()}>
+          <Field label={t('it.auditWho', 'Who')} className="col-span-2 sm:col-span-1">
+            <select className={inputClass} value={filter.actor ?? ''} onChange={(e) => change({ actor: e.target.value })}>
+              <option value="">{t('it.auditAnyone', 'Anyone')}</option>
+              <option value="system">{t('it.auditSystem', 'System (automatic jobs)')}</option>
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label={t('it.auditAction', 'Action')} className="col-span-2 sm:col-span-1">
+            <select className={inputClass} value={filter.action ?? ''} onChange={(e) => change({ action: e.target.value })}>
+              <option value="">{t('it.auditAnyAction', 'Any action')}</option>
+              {actions.map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label={t('it.auditFrom', 'From')}>
+            <input type="date" className={inputClass} value={filter.from ?? ''} max={filter.to} onChange={(e) => change({ from: e.target.value })} />
+          </Field>
+          <Field label={t('it.auditTo', 'To')}>
+            <input type="date" className={inputClass} value={filter.to ?? ''} min={filter.from} onChange={(e) => change({ to: e.target.value })} />
+          </Field>
+        </form>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-slate-700" aria-live="polite">
+            {countLine}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {filtered && (
+              <Button variant="ghost" onClick={() => change({ actor: '', action: '', from: '', to: '' })}>
+                {t('it.auditClear', 'Clear filters')}
+              </Button>
+            )}
+            <Button variant="secondary" busy={exporting} disabled={total === 0} onClick={download}>
+              {filtered ? t('it.auditDownloadMatching', 'Download these as CSV') : t('it.auditDownload', 'Download CSV')}
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      <div ref={listRef} className="scroll-mt-20">
+        {rows.length === 0 ? (
+          <EmptyState>{t('it.auditEmpty', 'No entries match these filters.')}</EmptyState>
+        ) : (
+          <Card>
+            <div aria-hidden="true" className="hidden gap-3 border-b border-slate-200 pb-1.5 text-xs font-medium text-slate-500 sm:grid sm:grid-cols-[11.5rem_9rem_11rem_1fr]">
+              <span>{t('it.colWhen', 'When')}</span>
+              <span>{t('it.colActor', 'Who')}</span>
+              <span>{t('it.colAction', 'Action')}</span>
+              <span>{t('it.colDetail', 'Detail')}</span>
+            </div>
+            <ol className="divide-y divide-slate-100">
+              {rows.map((r) => (
+                <li key={r.id} className="py-2 sm:grid sm:grid-cols-[11.5rem_9rem_11rem_1fr] sm:gap-3">
+                  <div className="flex flex-wrap gap-x-2 text-sm sm:contents">
+                    <time dateTime={r.at} className="text-slate-500">
+                      {formatDate(r.at, i18n.language)}, {formatTime(r.at, i18n.language)}
+                    </time>
+                    <span className="font-medium text-slate-800 [overflow-wrap:anywhere]">{who(r)}</span>
+                  </div>
+                  <div className="mt-1 sm:mt-0">
+                    <Badge>{r.action}</Badge>
+                  </div>
+                  <p className="mt-1 text-sm text-slate-600 [overflow-wrap:anywhere] sm:mt-0">{r.detail}</p>
+                </li>
+              ))}
+            </ol>
+          </Card>
+        )}
+      </div>
+
+      {total > AUDIT_PAGE_SIZE && (
+        <nav aria-label={t('it.auditPages', 'Audit log pages')} className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="secondary" disabled={offset === 0} onClick={() => goTo(Math.max(0, offset - AUDIT_PAGE_SIZE))}>
+            {t('it.auditNewer', '← Newer')}
+          </Button>
+          <span className="text-sm text-slate-600">
+            {t('it.auditRange', '{{first}}–{{last}} of {{total}}', { first: offset + 1, last: Math.min(offset + AUDIT_PAGE_SIZE, total), total })}
+          </span>
+          <Button variant="secondary" disabled={offset + AUDIT_PAGE_SIZE >= total} onClick={() => goTo(offset + AUDIT_PAGE_SIZE)}>
+            {t('it.auditOlder', 'Older →')}
+          </Button>
+        </nav>
+      )}
+      <Note>
+        {t('it.auditNotePlain', 'Times are Iqaluit time. Entries can’t be changed or deleted, and are kept for 7 years. Downloading a CSV is recorded here too.')}
+      </Note>
+    </div>
   )
 }

@@ -131,8 +131,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Persona review #6: IT panel (§4.9). Done 2026-12-25 in four pieces (see the log): **Users & roles** (`00019`), the **form editor**, **daycare onboarding** (`00020`) and **template library editing** (`00021`).
 - [x] Persona review #15: a seeded admin account for each daycare. Done 2026-12-25 (see the log).
 - [x] Persona review #13: wait-time explainer. Done 2026-12-25 (see the log).
-- [ ] Persona review #14: audit log filters (actor, action, date), pagination and CSV export.
-  - The audit log's phone overflow (+76 px since #15 replaced raw IDs with names) goes with it.
+- [x] Persona review #14: audit log filters, pagination and CSV export. Done 2026-12-25 (`00022`; see the log).
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
   - Friendly dates ("Tue 15 Dec") instead of ISO. Use `src/i18n/dates.ts`; the daycare waitlist, the offer banner and dialog, and notifications already do. Note that ICU's en-GB writes September as "Sept". Still ISO: the offer notification's body ("Sign in to respond by 2026-12-30"), which is the SMS text built in both backends (engine `makeOffer`, SQL `make_offer`'s `to_char`): change both and the DB tests that read the body. For a date-only value such as a desired start date, format it at noon UTC (see `formatDay` in `FamilyPage.tsx`), or Iqaluit's clock shows the day before.
@@ -167,6 +166,16 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Persona review #14: audit log filters, pages and CSV export** (end-of-week).
+  - **Filters:** Who (anyone, "System (automatic jobs)", or any account by name), Action (every action in the log), From and To (days on Iqaluit's calendar, both included). Changing one goes back to the first page; "Clear filters" appears once any is set. A live count says "134 entries." or "20 entries match."
+  - **Pages of 50**, newest first, with "← Newer" / "Older →" and "51–100 of 134"; the old view stopped at 200 (local) / 100 (as the review found) with no way past.
+  - **CSV download** of every match (not just the page): Iqaluit time and UTC, name and account id, action, detail; dated file name, "-filtered" when filters are on. The download is recorded in the log ("Audit log exported: 7 entries; filters: action=offer.expired"), after the rows are read so it isn't in the file.
+  - **Shared CSV helper** (`src/components/csv.ts`, also used by the funder report now): a UTF-8 byte-order mark so Excel reads names and syllabics correctly, and any text cell starting with `=`, `+`, `-`, `@`, tab or CR gets a leading apostrophe, so text typed into the platform (an ineligible reason, a label) can't run as a formula when the file is opened. Numbers are left alone.
+  - **Readable on a phone:** the table became a list that is a 4-column grid from 640 px; times use the Iqaluit-time helpers ("25 Dec 2026, 7:19 p.m.", was the device's clock); the paper-record actor reads "A family on a paper record", not `offline_record`. The audit page's phone overflow is gone (+76 px → 0), so **no walk step overflows any more**. The note drops "(SPEC §7.8)".
+  - **Rules, both backends** (engine `searchAudit`/`exportAudit`; SQL `audit_search()`/`audit_export()` over the internal `app.audit_filtered()`, migration `00022`): IT administrators only (the local adapter didn't check before); page size 1–200; dates must be `YYYY-MM-DD`; day bounds are midnight in Iqaluit as instants, so the `created_at` index applies. The local log is now sorted by time like the SQL (the demo seed's entries weren't in order).
+  - **Checks:** `npm ci`, 73 unit tests (4 engine, 2 CSV, 1 date helper new), `npm run test:db` 72 passed (3 new; mutation-checked: Iqaluit day bounds computed in UTC fail them), build, i18n extract (674 strings, no conflicts). Walk at 390 px and 1280 px: every step passes, none overflows, console errors 0. A throwaway Playwright script (not committed) seeded 127 extra entries and ran 45 checks at both widths: count, 50 rows, pages, each filter (the date range by Iqaluit day), clear, the downloaded file (BOM, header, every entry, Iqaluit stamps, a `=HYPERLINK(...)` detail defused), the toast and the recorded export, the filtered file name, 44 px buttons. The funder check still passes with the shared helper.
+  - JS is +2.1 KB gzipped (155.6 KB).
+  - Next: **Copy pass** (UX-13).
 - **2026-12-25, Persona review #13: say why there's no wait-time estimate** (end-of-week).
   - My family's numbers box (places ahead, open spots) now ends with: "No wait-time estimates yet: they’ll appear here once each daycare has a full year of history on the platform." That is SPEC §4.2.2's threshold ("at least one full year of turnover history per daycare") and §9's "projections placeholder", worded as a plain expectation, not a promise of a date.
   - **Once per page:** only the first child with an open application shows it, so a family with three children doesn't read it three times (it first went on every card; Leah's page had it twice).

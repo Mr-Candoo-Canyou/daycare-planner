@@ -6,6 +6,7 @@
 import { AGE_GROUPS, TIER_KINDS } from './types'
 import type {
   AgeGroup,
+  AuditEntry,
   Channel,
   Child,
   DB,
@@ -824,6 +825,74 @@ export function removeTemplate(db: DB, id: string, actor: string, nowIso: string
   if (!tpl) throw new Error('no such template')
   db.templates = db.templates.filter((x) => x.id !== id)
   audit(db, actor, 'template.removed', `Template ${id} (${tpl.name}) removed`, nowIso)
+}
+
+// ------------------------------------------------------------ audit log
+
+// Filters for the IT audit log (persona review #14). `actor` is a user id
+// or 'system' (jobs such as offer expiry); `from` and `to` are days on
+// Iqaluit's calendar, both included.
+export interface AuditFilter {
+  actor?: string
+  action?: string
+  from?: string
+  to?: string
+}
+export interface AuditRow extends AuditEntry {
+  actorName: string
+}
+export interface AuditPage {
+  rows: AuditRow[]
+  total: number
+  // Every action in the log, for the filter menu.
+  actions: string[]
+}
+export const AUDIT_PAGE_SIZE = 50
+export const AUDIT_MAX_PAGE = 200
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+function filteredAudit(db: DB, f: AuditFilter): AuditEntry[] {
+  for (const d of [f.from, f.to]) if (d && !DAY_RE.test(d)) throw new Error('dates must be YYYY-MM-DD')
+  return db.audit
+    .filter(
+      (a) =>
+        (!f.actor || a.actor === f.actor) &&
+        (!f.action || a.action === f.action) &&
+        (!f.from || iqaluitDate(a.at) >= f.from) &&
+        (!f.to || iqaluitDate(a.at) <= f.to)
+    )
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)) // newest first, like the SQL
+}
+
+const withActorName = (db: DB, a: AuditEntry): AuditRow => ({ ...a, actorName: db.users.find((u) => u.id === a.actor)?.name ?? a.actor })
+
+// One page of the log, newest first. IT administrators only. SQL twin:
+// public.audit_search() (00022).
+export function searchAudit(db: DB, f: AuditFilter, offset: number, limit: number, actor: string): AuditPage {
+  requireItAdmin(db, actor)
+  if (offset < 0 || limit < 1 || limit > AUDIT_MAX_PAGE) throw new Error('page out of range')
+  const all = filteredAudit(db, f)
+  return {
+    rows: all.slice(offset, offset + limit).map((a) => withActorName(db, a)),
+    total: all.length,
+    actions: [...new Set(db.audit.map((a) => a.action))].sort(),
+  }
+}
+
+export function auditFilterText(f: AuditFilter): string {
+  const parts = (['actor', 'action', 'from', 'to'] as const).filter((k) => f[k]).map((k) => `${k}=${f[k]}`)
+  return parts.length ? `; filters: ${parts.join(', ')}` : ''
+}
+
+// Every matching entry, newest first, for a CSV download. The export is
+// itself audited (after the rows are read, so it isn't in the file). SQL
+// twin: public.audit_export() (00022).
+export function exportAudit(db: DB, f: AuditFilter, actor: string, nowIso: string): AuditRow[] {
+  requireItAdmin(db, actor)
+  const rows = filteredAudit(db, f).map((a) => withActorName(db, a))
+  audit(db, actor, 'audit.exported', `Audit log exported: ${rows.length} entries${auditFilterText(f)}`, nowIso)
+  return rows
 }
 
 // ------------------------------------------------------------ admin ops

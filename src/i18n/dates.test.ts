@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatDate, formatDay, formatTime, formatWeekdayDate, timeLeft } from './dates'
+import { formatDate, formatDay, formatTime, formatWeekdayDate, iqaluitStamp, timeLeft } from './dates'
 
 // Tue 22 Dec 2026, 10:49 p.m. in Iqaluit (UTC−5): already Wednesday in UTC.
 const NOW = Date.parse('2026-12-23T03:49:00Z')
@@ -9,6 +9,10 @@ describe('friendly dates on Iqaluit time', () => {
     expect(formatWeekdayDate('2026-12-23T03:49:00Z', 'en')).toBe('Tue 22 Dec')
     expect(formatDate('2026-12-23T03:49:00Z', 'en')).toBe('22 Dec 2026')
     expect(formatTime('2026-12-23T03:49:00Z', 'en')).toBe('10:49 p.m.')
+  })
+  it('stamps a CSV row in Iqaluit time, 24-hour', () => {
+    expect(iqaluitStamp('2026-12-23T03:49:00Z')).toBe('2026-12-22 22:49')
+    expect(iqaluitStamp('2026-07-01T04:05:00Z')).toBe('2026-07-01 00:05')
   })
   it('shows a date-only value (a birthday) as that day, not the day before', () => {
     // As an instant, 2025-10-25 is midnight UTC: still the 24th in Iqaluit.

@@ -1104,5 +1104,72 @@ await test('template editing refuses non-IT callers, missing names, duplicates a
   }
 })
 
+// --- audit log search and export (00022; persona review #14) ----------------
+await test('IT searches the audit log by actor, action and Iqaluit day, a page at a time', async () => {
+  const stranger = '10000000-0000-4000-8000-0000000000aa'
+  await pg.exec(`
+    insert into public.audit_log (actor, action, detail, created_at) values
+      ('${U.will}', 'test.boundary', 'late on the 14th in Iqaluit', '2026-01-15 04:30:00+00'),
+      ('${U.will}', 'test.boundary', 'early on the 15th in Iqaluit', '2026-01-15 05:30:00+00'),
+      (null, 'test.system', 'a job', '2026-01-16 12:00:00+00'),
+      ('${stranger}', 'test.page', 'p1', '2026-01-17 12:00:00+00'),
+      ('${U.will}', 'test.page', 'p2', '2026-01-17 12:01:00+00'),
+      ('${U.will}', 'test.page', 'p3', '2026-01-17 12:02:00+00'),
+      ('${U.will}', 'test.page', 'p4', '2026-01-17 12:03:00+00'),
+      ('${U.will}', 'test.page', 'p5', '2026-01-17 12:04:00+00');
+  `)
+  const search = async (filter, offset = 0, limit = 50) =>
+    (await as(U.will, `select public.audit_search($1::jsonb, $2, $3) as r`, [JSON.stringify(filter), offset, limit])).rows[0].r
+  const from15 = await search({ action: 'test.boundary', from: '2026-01-15' })
+  assert(from15.total === 1 && from15.rows[0].detail === 'early on the 15th in Iqaluit', JSON.stringify(from15))
+  const to14 = await search({ action: 'test.boundary', to: '2026-01-14' })
+  assert(to14.total === 1 && to14.rows[0].detail === 'late on the 14th in Iqaluit', JSON.stringify(to14))
+  const sys = await search({ actor: 'system', action: 'test.system' })
+  assert(sys.total === 1 && sys.rows[0].actor === 'system' && sys.rows[0].actorName === 'system', JSON.stringify(sys))
+  const mine = await search({ actor: U.will, action: 'test.page' })
+  assert(mine.total === 4 && mine.rows.every((r) => r.actorName === 'Will Thomas'), JSON.stringify(mine))
+  const page = await search({ action: 'test.page' }, 2, 2)
+  assert(page.total === 5 && page.rows.map((r) => r.detail).join() === 'p3,p2', JSON.stringify(page.rows))
+  const last = await search({ action: 'test.page' }, 4, 2)
+  assert(last.rows.length === 1 && last.rows[0].actorName === stranger, 'unknown actors show their id')
+  assert(page.actions.includes('test.page') && page.actions.includes('test.system'), 'every action listed')
+  assert(JSON.stringify(page.actions) === JSON.stringify([...page.actions].sort()), 'actions sorted')
+  const everything = await search({})
+  const n = Number((await pg.query('select count(*) from public.audit_log')).rows[0].count)
+  assert(everything.total === n && everything.rows.length === Math.min(50, n), 'no filter: everything, one page')
+})
+
+await test('IT exports matching audit entries, and the export is itself audited', async () => {
+  const rows = (await as(U.will, `select public.audit_export($1::jsonb) as r`, [JSON.stringify({ action: 'test.page', from: '2026-01-01' })])).rows[0].r
+  assert(rows.length === 5 && rows[0].detail === 'p5' && rows[4].detail === 'p1', JSON.stringify(rows.map((r) => r.detail)))
+  const logged = (await pg.query(`select actor, detail from public.audit_log where action = 'audit.exported' order by id desc limit 1`)).rows[0]
+  assert(logged.actor === U.will && logged.detail === 'Audit log exported: 5 entries; filters: action=test.page, from=2026-01-01', JSON.stringify(logged))
+  await as(U.will, `select public.audit_export('{}'::jsonb)`)
+  const plain = (await pg.query(`select detail from public.audit_log where action = 'audit.exported' order by id desc limit 1`)).rows[0]
+  assert(/^Audit log exported: \d+ entries$/.test(plain.detail), plain.detail)
+})
+
+await test('audit search and export are for IT only and refuse bad pages and dates', async () => {
+  await expectError(as(U.rhoda, `select public.audit_search('{}'::jsonb)`), 'IT administrator')
+  await expectError(as(U.josh, `select public.audit_export('{}'::jsonb)`), 'IT administrator')
+  await expectError(as(U.will, `select public.audit_search('{}'::jsonb, -1, 50)`), 'page out of range')
+  await expectError(as(U.will, `select public.audit_search('{}'::jsonb, 0, 0)`), 'page out of range')
+  await expectError(as(U.will, `select public.audit_search('{}'::jsonb, 0, 201)`), 'page out of range')
+  await expectError(as(U.will, `select public.audit_search('{"from": "2026-1-5"}'::jsonb)`), 'YYYY-MM-DD')
+  await expectError(as(U.will, `select public.audit_search('{"to": "2026-02-30"}'::jsonb)`), 'YYYY-MM-DD')
+  await expectError(as(U.will, `select * from app.audit_filtered('{}'::jsonb)`), 'permission denied')
+  const before = Number((await pg.query(`select count(*) from public.audit_log where action = 'audit.exported'`)).rows[0].count)
+  await expectError(as(U.rhoda, `select public.audit_export('{}'::jsonb)`), 'IT administrator')
+  const after = Number((await pg.query(`select count(*) from public.audit_log where action = 'audit.exported'`)).rows[0].count)
+  assert(before === after, 'a refused export leaves no entry')
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select public.audit_search('{}'::jsonb)`), 'permission denied')
+    await expectError(pg.query(`select public.audit_export('{}'::jsonb)`), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

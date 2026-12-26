@@ -25,7 +25,7 @@ import type {
 import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, Tier } from '../domain/types'
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded } from '../domain/waitlist'
-import type { WaitlistBand } from '../domain/waitlist'
+import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
 
@@ -746,22 +746,13 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       await rpc('revoke_role', { p_user: userId, p_role: role, p_daycare: daycareId })
       bump()
     },
-    async auditLog() {
-      const [rows, users] = await Promise.all([
-        select<{ id: number; actor: string | null; action: string; detail: string; created_at: string }[]>(
-          sb.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200)
-        ),
-        this.listUsers(),
-      ])
-      const byId = new Map(users.map((u) => [u.id, u.name]))
-      return rows.map((r) => ({
-        id: String(r.id),
-        actor: r.actor ?? 'system',
-        action: r.action,
-        detail: r.detail,
-        at: r.created_at,
-        actorName: (r.actor && byId.get(r.actor)) || r.actor || 'system',
-      }))
+    async auditLog(filter, offset, limit) {
+      return rpc<AuditPage>('audit_search', { p_filter: filter, p_offset: offset, p_limit: limit })
+    },
+    async exportAuditLog(filter) {
+      const rows = await rpc<AuditRow[]>('audit_export', { p_filter: filter })
+      bump()
+      return rows
     },
   }
 }

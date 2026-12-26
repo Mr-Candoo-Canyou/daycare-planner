@@ -4,10 +4,9 @@
 //   supabase.ts — production adapter over supabase-js (RLS + RPCs)
 // Selection happens in index.ts from VITE_SUPABASE_URL/_ANON_KEY.
 
-import type { DaycareProfile, TemplateDraft, WaitlistBand } from '../domain/waitlist'
+import type { AuditFilter, AuditPage, AuditRow, DaycareProfile, TemplateDraft, WaitlistBand } from '../domain/waitlist'
 import type {
   AgeGroup,
-  AuditEntry,
   FormField,
   FormSchema,
   GroupStatus,
@@ -344,5 +343,8 @@ export interface Backend {
   // Add (id null) or edit a policy template; resolves to its id (SQL 00021).
   saveTemplate(id: string | null, draft: TemplateDraft): Promise<string>
   removeTemplate(id: string): Promise<void>
-  auditLog(): Promise<(AuditEntry & { actorName: string })[]>
+  // One page of the audit log, newest first (SQL 00022).
+  auditLog(filter: AuditFilter, offset: number, limit: number): Promise<AuditPage>
+  // Every matching entry, for a CSV download; the export is itself audited.
+  exportAuditLog(filter: AuditFilter): Promise<AuditRow[]>
 }
