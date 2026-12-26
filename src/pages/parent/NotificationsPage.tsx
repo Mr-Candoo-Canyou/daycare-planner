@@ -20,6 +20,13 @@ function about(event: string, t: TFunction): { title: string; to?: string; actio
       return { title: t('notifications.reminderTitle', 'Offer closes soon'), to: '/family', action: t('notifications.offerAction', 'See the offer') }
     case 'offer_expired':
       return { title: t('notifications.expiredTitle', 'Offer not answered'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
+    // Holding fee year, renewal and grace (§4.2.4, 00033).
+    case 'fee_renewal':
+      return { title: t('notifications.feeRenewalTitle', 'Holding fee due for renewal'), to: '/family', action: t('notifications.feeAction', 'Renew on My family') }
+    case 'fee_due':
+      return { title: t('notifications.feeDueTitle', 'Holding fee year ended'), to: '/family', action: t('notifications.feeAction', 'Renew on My family') }
+    case 'fee_lapsed':
+      return { title: t('notifications.feeLapsedTitle', 'Holding fee not renewed'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
     case 'enrolment':
       return { title: t('notifications.enrolmentTitle', 'Spot accepted'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
     case 'application':

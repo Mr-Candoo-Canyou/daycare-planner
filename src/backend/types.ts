@@ -128,7 +128,17 @@ export interface FamilyChild {
   // Active places only, by rank.
   positions: PositionRow[]
   inactivePlaces: InactivePlace[]
-  holdingFee: { id: string; termEnd: string; retainedCount: number } | null
+  // The fee keeping places on higher-ranked lists, while it keeps one.
+  // 'due': the year has ended and the grace period runs until graceEnds.
+  // renewable: in the year's last 30 days or the grace period (§4.2.4).
+  holdingFee: {
+    id: string
+    termEnd: string
+    retainedCount: number
+    status: 'paid' | 'due'
+    graceEnds: string
+    renewable: boolean
+  } | null
   // What the family gave last time, to fill in an application again.
   criteria: PriorityCriteria
   formData: Record<string, string | boolean>
@@ -310,6 +320,8 @@ export interface Backend {
   declineOffer(offerId: string): Promise<void>
   withdraw(applicationId: string, daycareIds: string[] | null): Promise<void>
   lapseHoldingFee(feeId: string): Promise<void>
+  // Resolves to the new end of the fee year.
+  renewHoldingFee(feeId: string): Promise<string>
   setWillingFlag(flagged: boolean): Promise<void>
   listMyNotifications(): Promise<NotificationRecord[]>
   markNotificationsRead(): Promise<void>

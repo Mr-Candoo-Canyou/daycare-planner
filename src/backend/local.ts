@@ -37,6 +37,9 @@ import {
   removeTemplate as removeTemplateIn,
   revokeRole as revokeRoleIn,
   lapseHoldingFee,
+  renewHoldingFee,
+  feeGraceEnds,
+  feeRenewable,
   makeOffer,
   markIneligible,
   missedOffers,
@@ -205,8 +208,11 @@ export function createLocalBackend(): Backend {
           const application =
             db.applications.filter((a) => a.childId === child.id).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))[0] ?? null
           const enrolment = activeEnrolment(db, child.id)
+          // One fee record per child that isn't over (paid, or due in its grace period).
           const holdingFee =
-            db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid') ?? null
+            db.holdingFees
+              .filter((h) => h.childId === child.id && (h.status === 'paid' || h.status === 'due'))
+              .sort((a, b) => b.termEnd.localeCompare(a.termEnd))[0] ?? null
           const keptActive = holdingFee
             ? holdingFee.retainedEntryIds.filter((id) => db.entries.some((e) => e.id === id && e.status === 'active')).length
             : 0
@@ -304,7 +310,14 @@ export function createLocalBackend(): Backend {
             // Only places still on a list count; a kept place can be left,
             // marked inactive or accepted since.
             holdingFee: holdingFee && keptActive > 0
-              ? { id: holdingFee.id, termEnd: holdingFee.termEnd, retainedCount: keptActive }
+              ? {
+                  id: holdingFee.id,
+                  termEnd: holdingFee.termEnd,
+                  retainedCount: keptActive,
+                  status: holdingFee.status === 'due' ? 'due' : 'paid',
+                  graceEnds: feeGraceEnds(holdingFee.termEnd, db.settings.graceDays),
+                  renewable: feeRenewable(holdingFee, db.settings.graceDays, now),
+                }
               : null,
             feePaidUntil:
               db.holdingFees.find((h) => h.childId === child.id && h.status === 'paid' && h.termEnd > now)?.termEnd ?? null,
@@ -393,6 +406,14 @@ export function createLocalBackend(): Backend {
     },
     async lapseHoldingFee(feeId) {
       change((db) => lapseHoldingFee(db, feeId, requireUser(db).id, nowIso()))
+    },
+    async renewHoldingFee(feeId) {
+      return change((db) => {
+        const u = requireUser(db)
+        const rec = db.holdingFees.find((h) => h.id === feeId)
+        if (!rec || !db.children.some((c) => c.id === rec.childId && c.parentUserId === u.id)) throw new Error('not your holding fee')
+        return renewHoldingFee(db, feeId, u.id, nowIso()).termEnd
+      })
     },
     async setWillingFlag(flagged) {
       change((db) => {

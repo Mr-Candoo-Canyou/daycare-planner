@@ -126,9 +126,12 @@ export interface HoldingFeeRecord {
   id: string
   childId: string
   retainedEntryIds: string[]
+  // 'due': the year has ended and the grace period is running (§4.2.4).
   status: 'paid' | 'due' | 'lapsed'
   termStart: string
   termEnd: string
+  // When the renewal reminder went out (SQL: holding_fees.reminded_at, 00033).
+  remindedAt?: string
 }
 
 export type FormFieldType = 'text' | 'date' | 'checkbox' | 'select'

@@ -1535,5 +1535,150 @@ await test('a second offer’s reminder repeats the last-chance warning', async 
   assert(/^Reminder: .* An earlier offer from this daycare went unanswered: if this one does too, your child comes off its waitlist\.$/.test(sent[1]), `warning: ${sent[1]}`)
 })
 
+// --- holding-fee renewal and grace (00033) ------------------------------------
+async function feeSweep() {
+  await pg.exec('set role service_role')
+  try {
+    return (await pg.query('select public.sweep_holding_fees() as n')).rows[0].n
+  } finally {
+    await pg.exec('reset role')
+  }
+}
+// Paul's child accepts a lower-ranked offer, keeping the places above it.
+async function feeFor(name, ranked, accept, keep) {
+  const kid = await paulApplies(name, ranked)
+  const o = await offer(kid.entry[accept])
+  await as(PAUL, `select public.accept_offer('${o}', array[${keep.map((d) => `'${kid.entry[d]}'`).join(',')}]::uuid[])`)
+  const fee = (await as(PAUL, `select h.id from holding_fees h join applications a on a.child_id = h.child_id
+    where a.id = '${kid.app}' and h.status = 'paid'`)).rows[0].id
+  return { ...kid, fee }
+}
+const feeRow = async (id) => (await pg.query(`select status, term_start, term_end, reminded_at from public.holding_fees where id = '${id}'`)).rows[0]
+const setFee = (id, sql) => pg.exec(`update public.holding_fees set ${sql} where id = '${id}'`)
+const paulsFeeNotes = async (event) =>
+  (await as(PAUL, `select body from notifications where event = '${event}' order by created_at, id`)).rows.map((r) => r.body)
+const deadlineText = async (sql) => (await pg.query(`select app.offer_deadline_text(${sql}) d`)).rows[0].d
+
+const hana = await feeFor('Hana Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
+await test('the fee sweep is for the scheduled job; only the family renews', async () => {
+  await expectError(as(PAUL, 'select public.sweep_holding_fees()'), 'permission denied')
+  await expectError(as(U.marc, `select public.renew_holding_fee('${hana.fee}')`), 'not your holding fee')
+})
+
+await test('a fee year: one reminder in the last 30 days, due at the end with the grace deadline', async () => {
+  await setFee(hana.fee, `term_end = now() + interval '721 hours'`)
+  await feeSweep()
+  assert((await feeRow(hana.fee)).reminded_at === null, 'no reminder 30 days and an hour out')
+  await setFee(hana.fee, `term_end = now() + interval '719 hours'`)
+  await feeSweep()
+  assert((await feeRow(hana.fee)).reminded_at !== null, 'reminded inside the last 30 days')
+  const end = await deadlineText(`(select term_end from public.holding_fees where id = '${hana.fee}')`)
+  await feeSweep()
+  const reminders = await paulsFeeNotes('fee_renewal')
+  assert(reminders.length === 1, `one reminder: ${reminders.length}`)
+  assert(reminders[0] === `Your holding fee is due for renewal. Renew it by ${end} to keep your child on the waitlists you chose to keep. Sign in to renew.`, reminders[0])
+  await setFee(hana.fee, `term_end = now() - interval '1 minute'`)
+  await feeSweep()
+  assert((await feeRow(hana.fee)).status === 'due', 'due once the year has ended')
+  const graceEnd = await deadlineText(`(select term_end + interval '7 days' from public.holding_fees where id = '${hana.fee}')`)
+  const due = await paulsFeeNotes('fee_due')
+  assert(due.length === 1 && due[0] === `Your holding fee year has ended. Renew it by ${graceEnd} or your child comes off the waitlists you chose to keep. Their daycare spot stays as it is.`, due[0])
+  assert((await status('waitlist_entries', hana.entry[SIKU])) === 'active', 'the place is kept through the grace period')
+  for (const b of [...reminders, ...due]) assert(!/Hana|Akavak|Siku|Ukiuq/.test(b), `no names: ${b}`)
+})
+
+await test('once the grace period is over the fee lapses: the kept place is released, the family told', async () => {
+  await setFee(hana.fee, `term_end = now() - interval '167 hours'`)
+  await feeSweep()
+  assert((await feeRow(hana.fee)).status === 'due', 'still in the grace period')
+  await setFee(hana.fee, `term_end = now() - interval '168 hours'`)
+  await feeSweep()
+  assert((await feeRow(hana.fee)).status === 'lapsed', 'lapsed')
+  assert((await status('waitlist_entries', hana.entry[SIKU])) === 'released', 'the kept place is released')
+  assert((await paulsFeeNotes('fee_lapsed')).length === 1, 'the family is told')
+  const a = (await pg.query(`select actor as actor_id, detail from public.audit_log where action = 'holdingFee.lapsed' order by id desc limit 1`)).rows[0]
+  assert(a.actor_id === null && a.detail.includes(hana.fee) && /grace period/.test(a.detail), `audited as the system: ${JSON.stringify(a)}`)
+  await expectError(as(PAUL, `select public.renew_holding_fee('${hana.fee}')`), 'has ended')
+})
+
+await test('fee boundaries match the engine: exactly 30 days left reminds, exactly the grace period lapses', async () => {
+  const kim = await feeFor('Kim Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
+  // One transaction, so now() is the same moment on both sides.
+  const inTx = async (sql, check) => {
+    await pg.exec('begin')
+    try {
+      await pg.exec(sql)
+      await pg.exec('set local role service_role; select public.sweep_holding_fees();')
+      await pg.exec('reset role')
+      await check()
+    } finally {
+      await pg.exec('rollback')
+    }
+  }
+  await inTx(`update public.holding_fees set term_end = now() + interval '720 hours' where id = '${kim.fee}'`, async () =>
+    assert((await feeRow(kim.fee)).reminded_at !== null, 'reminded at exactly 30 days left'))
+  await inTx(`update public.holding_fees set term_end = now() where id = '${kim.fee}'`, async () =>
+    assert((await feeRow(kim.fee)).status === 'due', 'due at exactly the end'))
+  await inTx(`update public.holding_fees set status = 'due', term_end = now() - interval '168 hours' where id = '${kim.fee}'`, async () =>
+    assert((await feeRow(kim.fee)).status === 'lapsed', 'lapsed at exactly 7 days after'))
+  await inTx(`update public.holding_fees set status = 'due', term_end = now() - interval '168 hours' + interval '1 second' where id = '${kim.fee}'`, async () =>
+    assert((await feeRow(kim.fee)).status === 'due', 'still due a second before'))
+})
+
+await test('renewing adds a year to the old end; too early, too late, or keeping nothing is refused', async () => {
+  const ivy = await feeFor('Ivy Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
+  await expectError(as(PAUL, `select public.renew_holding_fee('${ivy.fee}')`), 'too early')
+  await setFee(ivy.fee, `term_end = now() + interval '10 days', reminded_at = now()`)
+  const before = (await feeRow(ivy.fee)).term_end
+  const until = (await as(PAUL, `select public.renew_holding_fee('${ivy.fee}') as t`)).rows[0].t
+  const after = await feeRow(ivy.fee)
+  assert(after.status === 'paid' && after.reminded_at === null, `renewed: ${JSON.stringify(after)}`)
+  assert(after.term_start.getTime() === before.getTime(), 'the new year starts at the old end')
+  assert(after.term_end.getTime() - before.getTime() === 365 * 86400000 && until.getTime() === after.term_end.getTime(), 'a year later, returned')
+  const a = (await pg.query(`select actor as actor_id from public.audit_log where action = 'holdingFee.renewed' order by id desc limit 1`)).rows[0]
+  assert(a.actor_id === PAUL, 'audited under the parent')
+  // In the grace period: still from the old end.
+  await setFee(ivy.fee, `status = 'due', term_end = now() - interval '3 days'`)
+  const late = (await feeRow(ivy.fee)).term_end
+  await as(PAUL, `select public.renew_holding_fee('${ivy.fee}')`)
+  const r = await feeRow(ivy.fee)
+  assert(r.status === 'paid' && r.term_end.getTime() - late.getTime() === 365 * 86400000, 'renewed late, from the old end')
+  await setFee(ivy.fee, `status = 'due', term_end = now() - interval '8 days'`)
+  await expectError(as(PAUL, `select public.renew_holding_fee('${ivy.fee}')`), 'grace period')
+  // Leaving the kept list: nothing left to renew for.
+  await setFee(ivy.fee, `status = 'paid', term_end = now() + interval '10 days'`)
+  await as(PAUL, `select public.withdraw_application('${ivy.app}', array['${SIKU}']::uuid[])`)
+  await expectError(as(PAUL, `select public.renew_holding_fee('${ivy.fee}')`), 'keeps no waitlist')
+  // ...and its reminder, due notice and lapse stay quiet.
+  const notes = async () => (await as(PAUL, `select count(*)::int n from notifications where event like 'fee_%'`)).rows[0].n
+  const n0 = await notes()
+  await feeSweep()
+  await setFee(ivy.fee, `term_end = now() - interval '1 minute'`)
+  await feeSweep()
+  await setFee(ivy.fee, `term_end = now() - interval '8 days'`)
+  await feeSweep()
+  assert((await feeRow(ivy.fee)).status === 'lapsed' && (await notes()) === n0, 'lapsed without a notice')
+})
+
+await test('accepting in the grace period reuses the fee record: a new paid year, and no lapse of the kept place', async () => {
+  const jo = await feeFor('Jo Akavak', [AAKULUK, SIKU, UKIUQ], UKIUQ, [AAKULUK, SIKU])
+  await setFee(jo.fee, `term_end = now() - interval '2 days'`)
+  await feeSweep()
+  assert((await feeRow(jo.fee)).status === 'due', 'in its grace period')
+  const o = await offer(jo.entry[SIKU])
+  await as(PAUL, `select public.accept_offer('${o}', array['${jo.entry[AAKULUK]}']::uuid[])`)
+  const fees = (await pg.query(`select id, status, term_end > now() + interval '364 days' as new_year from public.holding_fees
+    where child_id = (select child_id from public.applications where id = '${jo.app}') and status <> 'lapsed'`)).rows
+  assert(fees.length === 1 && fees[0].id === jo.fee && fees[0].status === 'paid' && fees[0].new_year, `one record, a new year: ${JSON.stringify(fees)}`)
+  await setFee(jo.fee, `term_end = now() + interval '300 days'`) // as if the old year's grace had run out
+  await feeSweep()
+  assert((await status('waitlist_entries', jo.entry[AAKULUK])) === 'active', 'the place kept at this acceptance stays')
+  // Stopping the fee works while it's due, too.
+  await setFee(jo.fee, `status = 'due', term_end = now() - interval '1 day'`)
+  await as(PAUL, `select public.lapse_holding_fee('${jo.fee}')`)
+  assert((await feeRow(jo.fee)).status === 'lapsed', 'stopped while due')
+  assert((await status('waitlist_entries', jo.entry[AAKULUK])) === 'released', 'its place released')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

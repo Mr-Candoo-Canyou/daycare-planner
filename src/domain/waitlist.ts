@@ -12,6 +12,7 @@ import type {
   DB,
   Daycare,
   GroupStatus,
+  HoldingFeeRecord,
   Offer,
   PriorityCriteria,
   Role,
@@ -479,15 +480,25 @@ export function acceptOffer(
     }
   }
 
-  // Holding fee covers all retained higher-ranked lists, per child per year (§4.2.4).
+  // Holding fee covers all retained higher-ranked lists, per child per year
+  // (§4.2.4). One record per child: a year still running is reused at no
+  // charge; one that has ended (in its grace period, or not yet swept)
+  // starts a new paid year from now in place, so the sweep can't later lapse
+  // it and release the places kept here. SQL twin: accept_offer (00033).
   let holdingFeeCharged = false
   const retained = siblings.filter((e) => e.rank < accepted.rank && retainedEntryIds.includes(e.id))
-  const existing = db.holdingFees.find(
-    (h) => h.childId === accepted.childId && h.status === 'paid' && new Date(h.termEnd) > new Date(nowIso)
-  )
+  const existing = currentFeeRecord(db, accepted.childId)
+  const running = !!existing && existing.status === 'paid' && new Date(existing.termEnd) > new Date(nowIso)
   if (retained.length > 0) {
-    if (existing) {
+    if (existing && running) {
       existing.retainedEntryIds = retained.map((e) => e.id)
+    } else if (existing) {
+      existing.status = 'paid'
+      existing.termStart = nowIso
+      existing.termEnd = new Date(new Date(nowIso).getTime() + FEE_YEAR_MS).toISOString()
+      existing.remindedAt = undefined
+      existing.retainedEntryIds = retained.map((e) => e.id)
+      holdingFeeCharged = true
     } else {
       db.holdingFees.push({
         id: newId('hf'),
@@ -495,7 +506,7 @@ export function acceptOffer(
         retainedEntryIds: retained.map((e) => e.id),
         status: 'paid',
         termStart: nowIso,
-        termEnd: new Date(new Date(nowIso).getTime() + 365 * DAY_MS).toISOString(),
+        termEnd: new Date(new Date(nowIso).getTime() + FEE_YEAR_MS).toISOString(),
       })
       holdingFeeCharged = true
     }
@@ -712,6 +723,100 @@ export function reapply(db: DB, childId: string, input: ReapplyInput, actor: str
 }
 
 // ----------------------------------------------------------- holding fee
+
+// The year, renewal and grace (§4.2.4). A fee covers a year from
+// acceptance. In its last 30 days the family is reminded and can renew; at
+// the end of the year it is 'due', and the family has the grace period
+// (settings.graceDays, 7 by default) to renew. After that it lapses and the
+// places it kept are released. Renewing adds a year to the old end, so
+// renewing early loses nothing and renewing late gains nothing. Payment is
+// simulated, as at acceptance. SQL twins (00033): renew_holding_fee() and
+// sweep_holding_fees(), run hourly by the expire-offers Edge Function.
+export const FEE_RENEWAL_WINDOW_DAYS = 30
+const FEE_YEAR_MS = 365 * DAY_MS
+
+// The child's fee record that isn't over (one per child; the latest if an
+// older database has two).
+function currentFeeRecord(db: DB, childId: string): HoldingFeeRecord | undefined {
+  return db.holdingFees
+    .filter((h) => h.childId === childId && (h.status === 'paid' || h.status === 'due'))
+    .sort((a, b) => b.termEnd.localeCompare(a.termEnd))[0]
+}
+
+/** When the grace period after a fee year ends. */
+export function feeGraceEnds(termEnd: string, graceDays: number): string {
+  return new Date(new Date(termEnd).getTime() + graceDays * DAY_MS).toISOString()
+}
+
+/** In the last 30 days of the year, or the grace period after it. */
+export function feeRenewable(fee: Pick<HoldingFeeRecord, 'status' | 'termEnd'>, graceDays: number, nowIso: string): boolean {
+  if (fee.status !== 'paid' && fee.status !== 'due') return false
+  const now = new Date(nowIso).getTime()
+  const end = new Date(fee.termEnd).getTime()
+  return now >= end - FEE_RENEWAL_WINDOW_DAYS * DAY_MS && now < end + graceDays * DAY_MS
+}
+
+function keptActive(db: DB, fee: HoldingFeeRecord): WaitlistEntry[] {
+  return db.entries.filter((e) => fee.retainedEntryIds.includes(e.id) && e.status === 'active')
+}
+
+// Notification copy, no names (persona review #3); SQL twins in 00033.
+// Deadlines read as in offers ("Wed 30 Dec at 7:08 p.m.").
+export const FEE_NOTICE = {
+  renewal: (termEnd: string) =>
+    `Your holding fee is due for renewal. Renew it by ${offerDeadlineText(termEnd)} to keep your child on the waitlists you chose to keep. Sign in to renew.`,
+  due: (graceEnds: string) =>
+    `Your holding fee year has ended. Renew it by ${offerDeadlineText(graceEnds)} or your child comes off the waitlists you chose to keep. Their daycare spot stays as it is.`,
+  lapsed: 'Your holding fee was not renewed, so your child is off the waitlists it kept. Their daycare spot stays as it is.',
+} as const
+
+export function renewHoldingFee(db: DB, recordId: string, actor: string, nowIso: string): HoldingFeeRecord {
+  const rec = db.holdingFees.find((h) => h.id === recordId)
+  if (!rec) throw new Error('missing record')
+  if (rec.status !== 'paid' && rec.status !== 'due') throw new Error('this holding fee has ended')
+  if (!feeRenewable(rec, db.settings.graceDays, nowIso)) {
+    throw new Error(new Date(nowIso) < new Date(rec.termEnd) ? 'too early to renew this holding fee' : 'the grace period for this holding fee is over')
+  }
+  if (keptActive(db, rec).length === 0) throw new Error('this holding fee keeps no waitlist')
+  rec.termStart = rec.termEnd
+  rec.termEnd = new Date(new Date(rec.termEnd).getTime() + FEE_YEAR_MS).toISOString()
+  rec.status = 'paid'
+  rec.remindedAt = undefined
+  audit(db, actor, 'holdingFee.renewed', `Holding fee ${rec.id} renewed for another year`, nowIso)
+  return rec
+}
+
+// The scheduled fee sweep; the local adapter runs it on every load, after
+// the offer sweeps. Per fee, at most one step a run: lapse after the grace
+// period (releasing the places still kept), else 'due' at the end of the
+// year, else the renewal reminder in the last 30 days. Notices go only to
+// a family whose fee still keeps a place.
+export function sweepHoldingFees(db: DB, nowIso: string): number {
+  const now = new Date(nowIso).getTime()
+  const graceMs = db.settings.graceDays * DAY_MS
+  let n = 0
+  for (const fee of db.holdingFees) {
+    if (fee.status !== 'paid' && fee.status !== 'due') continue
+    const end = new Date(fee.termEnd).getTime()
+    const kept = keptActive(db, fee)
+    if (now >= end + graceMs) {
+      fee.status = 'lapsed'
+      for (const e of kept) releaseEntry(db, e)
+      audit(db, 'system', 'holdingFee.lapsed', `Holding fee ${fee.id} lapsed after its grace period; retained entries released`, nowIso)
+      if (kept.length > 0) notifyParentOfChild(db, fee.childId, 'fee_lapsed', FEE_NOTICE.lapsed, nowIso)
+    } else if (fee.status === 'paid' && now >= end) {
+      fee.status = 'due'
+      if (kept.length > 0) notifyParentOfChild(db, fee.childId, 'fee_due', FEE_NOTICE.due(feeGraceEnds(fee.termEnd, db.settings.graceDays)), nowIso)
+    } else if (fee.status === 'paid' && !fee.remindedAt && now >= end - FEE_RENEWAL_WINDOW_DAYS * DAY_MS && kept.length > 0) {
+      fee.remindedAt = nowIso
+      notifyParentOfChild(db, fee.childId, 'fee_renewal', FEE_NOTICE.renewal(fee.termEnd), nowIso)
+    } else {
+      continue
+    }
+    n += 1
+  }
+  return n
+}
 
 export function lapseHoldingFee(db: DB, recordId: string, actor: string, nowIso: string): void {
   const rec = db.holdingFees.find((h) => h.id === recordId)

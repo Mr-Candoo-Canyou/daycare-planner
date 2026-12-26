@@ -38,7 +38,9 @@ staging deploy (docs/DEPLOYMENT.md) before inviting users.
 | `withdraw` | `public.withdraw_application(application_id, daycares[]?)` | parent |
 | `rerankApplication` (keeps every date added; may add daycares never on this application) | `public.rerank_application(application_id, daycares[])` (00015) | parent; open applications only |
 | `reapply` (new application on the same child; places start now) | `public.reapply(child_id, start, criteria, form_data, daycares[])` (00015) | parent; no open application or spot; not at a daycare that marked the child ineligible |
-| `lapseHoldingFee` | `public.lapse_holding_fee(fee_id)` | parent (or system) |
+| `lapseHoldingFee` ("Stop the holding fee"; paid or due) | `public.lapse_holding_fee(fee_id)` (00033) | parent (or system) |
+| `renewHoldingFee` (another year from the old end; last 30 days of the year or the grace period; keeps at least one place) | `public.renew_holding_fee(fee_id)` (00033), returns the new end | parent of the child; audited; payment simulated, as at acceptance |
+| `sweepHoldingFees` (on load, after the offer sweeps: renewal reminder 30 days out, `due` at the end of the year, lapse after `grace_days`, releasing kept places) | `public.sweep_holding_fees()` (00033), called by the `expire-offers` Edge Function | **service role only** (pg_cron); notices only while a place is kept; no names |
 | applicant view (`getApplicant`: date of birth, start date, age groups, declared criteria, form answers, date added) | `public.daycare_applicant(entry_id)` (00013) | staff/admin of that daycare, **active place only**; no rank, other daycares or parent identity |
 | role grants from the IT panel (`grantRole` / `revokeRole`) | `public.grant_role(user, role, daycare?)` / `public.revoke_role(...)` (00019) | IT admin; not `parent`; two IT admins remain; not your own IT role; audited |
 | template library editing from the IT panel (`saveTemplate` / `removeTemplate`) | `public.save_template(id?, template jsonb)` / `public.remove_template(id)` (00021) | IT admin; unique name (ignoring case); 1–6 tiers, each a known kind with a label; daycares' own tiers are copies, so never touched; audited |

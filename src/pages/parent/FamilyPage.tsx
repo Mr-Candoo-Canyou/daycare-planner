@@ -249,6 +249,7 @@ type Pending =
   | { kind: 'leave'; position: PositionRow }
   | { kind: 'withdraw' }
   | { kind: 'stopFee' }
+  | { kind: 'renewFee' }
 
 function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending: Pending; onClose: () => void }) {
   const { t, i18n } = useTranslation()
@@ -258,6 +259,8 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
   switch (pending.kind) {
     case 'rerank':
       return <RerankDialog child={child} onClose={onClose} />
+    case 'renewFee':
+      return <RenewFeeDialog child={child} onClose={onClose} />
     case 'decline': {
       // Declining takes the child off that daycare's list, like leaving it
       // (Will, 2026-12-17). Other lists are untouched.
@@ -370,6 +373,99 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
       )
     }
   }
+}
+
+// Renewing the holding fee (SPEC §4.2.4): another year from the end of the
+// current one, so renewing early loses nothing and renewing late gains
+// nothing (both backends). Payment is simulated, as at acceptance.
+function RenewFeeDialog({ child, onClose }: { child: FamilyChild; onClose: () => void }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language
+  const toast = useToast()
+  const settings = useQuery(() => backend.getSettings())
+  const fee = child.holdingFee!
+  const held = child.positions.filter((p) => p.heldByFee).map((p) => p.daycareName)
+  const title = t('family.renewFeeTitle', 'Renew the holding fee?')
+  // The amount is the decision: don't show a $0 while settings load.
+  const wait = queryFallback(settings)
+  if (wait)
+    return (
+      <Modal title={title} onClose={onClose}>
+        {wait}
+      </Modal>
+    )
+  const amount = settings.data!.holdingFeeAnnual
+  const newEnd = new Date(new Date(fee.termEnd).getTime() + 365 * DAY_MS).toISOString()
+  return (
+    <ConfirmDialog
+      title={title}
+      confirmLabel={t('family.renewFeeConfirm', 'Renew for ${{fee}}', { fee: amount })}
+      cancelLabel={t('family.renewFeeCancel', 'Not now')}
+      onConfirm={async () => {
+        const until = await backend.renewHoldingFee(fee.id)
+        toast.success(t('family.renewFeeToast', 'Holding fee renewed until {{date}}.', { date: formatDate(until, lang) }))
+      }}
+      onClose={onClose}
+    >
+      <p>
+        {t('family.renewFeeBody', '${{fee}} for another year, until {{date}}. It keeps {{child}} on the waitlist at {{daycares}}.', {
+          fee: amount,
+          date: formatDate(newEnd, lang),
+          child: child.name,
+          daycares: listOf(lang, held),
+        })}
+      </p>
+      {fee.status === 'paid' && (
+        <p>{t('family.renewFeeEarly', 'The new year starts when the current one ends, so renewing now loses nothing.')}</p>
+      )}
+    </ConfirmDialog>
+  )
+}
+
+// What the holding fee keeps, and what's needed to keep it (§4.2.4): a
+// plain line while the year runs; an offer to renew in its last 30 days;
+// a warning with the deadline once the year has ended and the grace period
+// runs.
+function FeeNote({ child, held, onRenew }: { child: FamilyChild; held: string[]; onRenew: () => void }) {
+  const { t, i18n } = useTranslation()
+  const lang = i18n.language
+  const deadlineWhen = useDeadlineWhen()
+  const fee = child.holdingFee!
+  const daycares = listOf(lang, held)
+  const renew = fee.renewable && (
+    <div className="mt-2">
+      <Button variant={fee.status === 'due' ? 'primary' : 'secondary'} aria-haspopup="dialog" onClick={onRenew}>
+        {t('family.renewFee', 'Renew the holding fee…')}
+      </Button>
+    </div>
+  )
+  if (fee.status === 'due')
+    return (
+      <Note tone="warning" className="mt-3">
+        <p>
+          {t('family.feeDue', 'The holding fee year ended on {{date}}. Renew it by {{deadline}}, or {{child}} comes off the waitlist at {{daycares}}.', {
+            date: formatDate(fee.termEnd, lang),
+            deadline: deadlineWhen(fee.graceEnds),
+            child: child.name,
+            daycares,
+          })}
+        </p>
+        {renew}
+      </Note>
+    )
+  return (
+    <Note className="mt-3">
+      <p>
+        {t('family.feeLine', 'Holding fee paid until {{date}}. It keeps {{child}} on the waitlist at {{daycares}}.', {
+          date: formatDate(fee.termEnd, lang),
+          child: child.name,
+          daycares,
+        })}
+        {fee.renewable && <> {t('family.feeRenewNow', 'You can renew it now for another year.')}</>}
+      </p>
+      {renew}
+    </Note>
+  )
 }
 
 // A daycare marked the child ineligible (SPEC §4.3). The family sees the
@@ -742,6 +838,11 @@ function ManageSheet({ child, onPick, onClose }: { child: FamilyChild; onPick: (
         )}
         {child.holdingFee && (
           <div className="pt-1">
+            {child.holdingFee.renewable && (
+              <SheetAction hint={t('family.renewFeeHint', 'Another year, from the end of this one')} onClick={() => onPick({ kind: 'renewFee' })}>
+                {t('family.renewFee', 'Renew the holding fee…')}
+              </SheetAction>
+            )}
             <SheetAction tone="danger" hint={t('family.stopFeeHint', 'Releases the places it keeps')} onClick={() => onPick({ kind: 'stopFee' })}>
               {t('family.stopFeeShort', 'Stop the holding fee…')}
             </SheetAction>
@@ -873,15 +974,7 @@ function ChildCard({ child, highlighted = false, estimatesNote = false }: { chil
         </div>
       )}
 
-      {child.holdingFee && held.length > 0 && (
-        <Note className="mt-3">
-          {t('family.feeLine', 'Holding fee paid until {{date}}. It keeps {{child}} on the waitlist at {{daycares}}.', {
-            date: formatDate(child.holdingFee.termEnd, lang),
-            child: child.name,
-            daycares: listOf(lang, held),
-          })}
-        </Note>
-      )}
+      {child.holdingFee && held.length > 0 && <FeeNote child={child} held={held} onRenew={() => setPending({ kind: 'renewFee' })} />}
 
       {child.applicationStatus === 'withdrawn' && !child.enrolledDaycareName && (
         <div className="mt-3">

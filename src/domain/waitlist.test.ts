@@ -32,6 +32,10 @@ import {
   reapply,
   recentExits,
   rerankApplication,
+  renewHoldingFee,
+  sweepHoldingFees,
+  feeRenewable,
+  FEE_NOTICE,
   remindExpiringOffers,
   DAYCARE_NOTICE,
   suppressSmall,
@@ -351,6 +355,106 @@ describe('holding fee lapse (§4.2.4)', () => {
     lapseHoldingFee(db, rec.id, 'system', nowIso)
     expect(positionOf(db, 'dc_aakuluk', 'c_maata')).toBeNull()
     expect(rec.status).toBe('lapsed')
+  })
+})
+
+describe('holding fee year, renewal and grace (§4.2.4, 00033)', () => {
+  // Maata: Aakuluk (1), Sikusiilaq (2, offered), Tundra (3). Accepting
+  // Sikusiilaq and keeping Aakuluk starts a fee year (grace 7 days).
+  let END = 0
+  const at = (ms: number) => new Date(ms).toISOString()
+  const fee = () => db.holdingFees[0]
+  const leahGot = (event: string) => db.notifications.filter((n) => n.userId === 'u_leah' && n.event === event)
+  beforeEach(() => {
+    acceptOffer(db, 'off_maata_sk', ['we_maata_aa'], 'u_leah', nowIso)
+    END = new Date(fee().termEnd).getTime()
+  })
+
+  it('can be renewed in the last 30 days and the grace period, not before or after', () => {
+    const f = fee()
+    expect(feeRenewable(f, 7, at(END - 30 * DAY - 1))).toBe(false)
+    expect(feeRenewable(f, 7, at(END - 30 * DAY))).toBe(true)
+    expect(feeRenewable({ ...f, status: 'due' }, 7, at(END + 7 * DAY - 1))).toBe(true)
+    expect(feeRenewable({ ...f, status: 'due' }, 7, at(END + 7 * DAY))).toBe(false)
+    expect(feeRenewable({ ...f, status: 'lapsed' }, 7, at(END))).toBe(false)
+  })
+
+  it('reminds once in the last 30 days, then is due at the end of the year, with the deadline', () => {
+    expect(sweepHoldingFees(db, at(END - 30 * DAY - 1))).toBe(0)
+    expect(sweepHoldingFees(db, at(END - 30 * DAY))).toBe(1)
+    expect(leahGot('fee_renewal').map((n) => n.body)).toEqual([FEE_NOTICE.renewal(fee().termEnd)])
+    expect(leahGot('fee_renewal')[0].body).toMatch(/^Your holding fee is due for renewal\. Renew it by \w{3} \d{1,2} \w{3} at \d{1,2}:\d{2} [ap]\.m\. to keep/)
+    expect(sweepHoldingFees(db, at(END - 10 * DAY))).toBe(0)
+    expect(sweepHoldingFees(db, at(END))).toBe(1)
+    expect(fee().status).toBe('due')
+    expect(leahGot('fee_due').map((n) => n.body)).toEqual([FEE_NOTICE.due(at(END + 7 * DAY))])
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull()
+    expect(sweepHoldingFees(db, at(END + 3 * DAY))).toBe(0)
+    for (const n of db.notifications.filter((n) => n.event.startsWith('fee_'))) expect(n.body).not.toMatch(/Maata|Aakuluk|Sikusiilaq/)
+  })
+
+  it('lapses once the grace period is over: the kept place is released and the family told, the daycare not', () => {
+    sweepHoldingFees(db, at(END))
+    expect(sweepHoldingFees(db, at(END + 7 * DAY - 1))).toBe(0)
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull()
+    const adminBefore = db.notifications.filter((n) => n.userId === 'u_admin_aakuluk').length
+    expect(sweepHoldingFees(db, at(END + 7 * DAY))).toBe(1)
+    expect(fee().status).toBe('lapsed')
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).toBeNull()
+    expect(leahGot('fee_lapsed').map((n) => n.body)).toEqual([FEE_NOTICE.lapsed])
+    expect(db.audit[0]).toMatchObject({ actor: 'system', action: 'holdingFee.lapsed' })
+    expect(db.notifications.filter((n) => n.userId === 'u_admin_aakuluk')).toHaveLength(adminBefore)
+  })
+
+  it('renewing adds a year to the old end, early or late, and resets the reminder', () => {
+    expect(() => renewHoldingFee(db, fee().id, 'u_leah', at(END - 31 * DAY))).toThrow(/too early/)
+    sweepHoldingFees(db, at(END - 20 * DAY))
+    expect(fee().remindedAt).toBeDefined()
+    renewHoldingFee(db, fee().id, 'u_leah', at(END - 10 * DAY))
+    expect(fee()).toMatchObject({ status: 'paid', termStart: at(END), termEnd: at(END + 365 * DAY), remindedAt: undefined })
+    expect(db.audit[0]).toMatchObject({ actor: 'u_leah', action: 'holdingFee.renewed' })
+
+    db = buildSeed(NOW)
+    acceptOffer(db, 'off_maata_sk', ['we_maata_aa'], 'u_leah', nowIso)
+    sweepHoldingFees(db, at(END)) // due
+    renewHoldingFee(db, fee().id, 'u_leah', at(END + 5 * DAY))
+    expect(fee()).toMatchObject({ status: 'paid', termEnd: at(END + 365 * DAY) })
+    expect(sweepHoldingFees(db, at(END + 8 * DAY))).toBe(0)
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull()
+  })
+
+  it('can’t be renewed once the grace period is over, even before the sweep', () => {
+    expect(() => renewHoldingFee(db, fee().id, 'u_leah', at(END + 7 * DAY))).toThrow(/grace period/)
+    sweepHoldingFees(db, at(END + 7 * DAY))
+    expect(() => renewHoldingFee(db, fee().id, 'u_leah', at(END + 7 * DAY))).toThrow(/has ended/)
+  })
+
+  it('a fee that keeps no place isn’t renewed or announced, and lapses quietly', () => {
+    withdraw(db, 'app_maata', ['dc_aakuluk'], 'u_leah', nowIso)
+    expect(sweepHoldingFees(db, at(END - 30 * DAY))).toBe(0)
+    expect(() => renewHoldingFee(db, fee().id, 'u_leah', at(END - 10 * DAY))).toThrow(/keeps no waitlist/)
+    sweepHoldingFees(db, at(END))
+    sweepHoldingFees(db, at(END + 7 * DAY))
+    expect(fee().status).toBe('lapsed')
+    expect(db.notifications.filter((n) => n.event.startsWith('fee_'))).toHaveLength(0)
+  })
+
+  it('accepting another offer in the grace period starts a new paid year on the same record', () => {
+    // Start instead from Tundra (3rd choice), keeping Aakuluk and Sikusiilaq,
+    // so a Sikusiilaq offer can come in during the grace period.
+    db = buildSeed(NOW)
+    const tundra = makeOffer(db, 'we_maata_tb', 'u_admin_tundra', nowIso)
+    acceptOffer(db, tundra.id, ['we_maata_aa', 'we_maata_sk'], 'u_leah', nowIso)
+    expireOffers(db, at(NOW + 6 * DAY)) // the seed's Sikusiilaq offer goes unanswered
+    END = new Date(fee().termEnd).getTime()
+    sweepHoldingFees(db, at(END)) // due
+    const sk = makeOffer(db, 'we_maata_sk', 'u_admin_sikusiilaq', at(END + 2 * DAY))
+    const res = acceptOffer(db, sk.id, ['we_maata_aa'], 'u_leah', at(END + 2 * DAY))
+    expect(res.holdingFeeCharged).toBe(true)
+    expect(db.holdingFees).toHaveLength(1)
+    expect(fee()).toMatchObject({ status: 'paid', termStart: at(END + 2 * DAY), termEnd: at(END + 367 * DAY), retainedEntryIds: ['we_maata_aa'] })
+    expect(sweepHoldingFees(db, at(END + 8 * DAY))).toBe(0)
+    expect(positionOf(db, 'dc_aakuluk', 'c_maata')).not.toBeNull()
   })
 })
 

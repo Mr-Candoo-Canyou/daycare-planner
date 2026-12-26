@@ -24,7 +24,7 @@ import type {
 } from './types'
 import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, Tier } from '../domain/types'
 // Pure helper, the twin of SQL app.age_group_needed().
-import { ageGroupNeeded } from '../domain/waitlist'
+import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
 import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
@@ -229,7 +229,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async getFamily(): Promise<FamilyChild[]> {
       const me = await uid()
       if (!me) return []
-      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names, capacities] =
+      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names, capacities, settings] =
         await Promise.all([
           select<
             {
@@ -259,8 +259,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
               .select('id, application_id, child_id, daycare_id, rank, status, skip_next_offer')
               .in('status', ['active', 'ineligible', 'released'])
           ),
-          select<{ id: string; child_id: string; status: string; term_end: string }[]>(
-            sb.from('holding_fees').select('*').eq('status', 'paid')
+          // Paid, or due in its grace period (00033); one per child.
+          select<{ id: string; child_id: string; status: 'paid' | 'due'; term_end: string }[]>(
+            sb.from('holding_fees').select('*').in('status', ['paid', 'due']).order('term_end', { ascending: false })
           ),
           select<{ holding_fee_id: string; entry_id: string }[]>(
             sb.from('holding_fee_entries').select('*')
@@ -273,8 +274,12 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           select<{ id: string; capacity_infant: number; capacity_toddler: number; capacity_preschool: number }[]>(
             sb.from('daycares').select('id, capacity_infant, capacity_toddler, capacity_preschool')
           ),
+          // The grace period, for when a due fee must be renewed by.
+          select<{ grace_days: number }[]>(sb.from('settings').select('grace_days')),
         ])
 
+      const graceDays = settings[0]?.grace_days ?? 7
+      const nowIso = new Date().toISOString()
       const offers = offerRows.filter((o) => o.status === 'open')
       const takes = (daycareId: string, g: AgeGroup) => {
         const d = capacities.find((c) => c.id === daycareId)
@@ -380,10 +385,21 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
                   rank: e.rank,
                 }))
             : [],
-          holdingFee: fee && feeCount > 0 ? { id: fee.id, termEnd: fee.term_end, retainedCount: feeCount } : null,
-          // Same test accept_offer() uses to reuse a fee: paid, term not over.
+          holdingFee:
+            fee && feeCount > 0
+              ? {
+                  id: fee.id,
+                  termEnd: fee.term_end,
+                  retainedCount: feeCount,
+                  status: fee.status,
+                  graceEnds: feeGraceEnds(fee.term_end, graceDays),
+                  renewable: feeRenewable({ status: fee.status, termEnd: fee.term_end }, graceDays, nowIso),
+                }
+              : null,
+          // Same test accept_offer() uses to reuse a fee at no charge: paid, year not over.
           feePaidUntil:
-            holdingFees.find((h) => h.child_id === child.id && new Date(h.term_end).getTime() > Date.now())?.term_end ?? null,
+            holdingFees.find((h) => h.child_id === child.id && h.status === 'paid' && new Date(h.term_end).getTime() > Date.now())
+              ?.term_end ?? null,
           criteria: {
             sibling: child.criteria_sibling,
             indigenous: child.criteria_indigenous,
@@ -452,6 +468,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     },
     async lapseHoldingFee(feeId) {
       await rpc('lapse_holding_fee', { p_fee: feeId })
+    },
+    async renewHoldingFee(feeId) {
+      return rpc<string>('renew_holding_fee', { p_fee: feeId })
       bump()
     },
     async setWillingFlag(flagged) {
