@@ -1980,5 +1980,15 @@ await test('after 00042 the same calls still refuse strangers first, and the exp
   assert((await pg.query('show lock_timeout')).rows[0].lock_timeout === '0', 'lock_timeout back to the default')
 })
 
+await test('the expiry sweep takes each offer’s daycare before its application; request keys are indexed (00043)', async () => {
+  const d = (await pg.query(`select pg_get_functiondef('public.expire_offers()'::regprocedure) d`)).rows[0].d
+  const daycare = d.search(/from public\.daycares d\s+where d\.id = \(select o\.daycare_id from public\.offers o where o\.id = v_id\)\s+for no key update/)
+  const application = d.search(/from public\.applications a\s+where a\.id = /)
+  const begin = d.indexOf('   begin')
+  assert(begin > 0 && daycare > begin && daycare < application, `daycare ${daycare}, application ${application}, step ${begin}`)
+  const idx = (await pg.query(`select indexdef from pg_indexes where schemaname = 'app' and tablename = 'application_requests' and indexname = 'application_requests_application'`)).rows
+  assert(idx.length === 1 && /\(application_id\)/.test(idx[0].indexdef), JSON.stringify(idx))
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

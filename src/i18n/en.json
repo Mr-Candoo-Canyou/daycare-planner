@@ -48,6 +48,7 @@
   "apply.submit": "Submit application — free",
   "apply.submitNoteManage": "Afterwards you can change your ranking, leave individual waitlists, or withdraw, from My family.",
   "apply.submitted": "Application sent. {{child}} is on the waitlists you ranked, free of charge.",
+  "apply.submittedRetry": "Application sent. If you changed anything after the first try, check {{child}}’s waitlists on My family.",
   "apply.title": "Apply to daycares",
   "apply.yourChild": "your child",
   "availability.notOffered": "Not offered",

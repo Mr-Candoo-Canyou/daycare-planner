@@ -104,7 +104,8 @@ enforced per-grant by RLS regardless of the selected context.
   place). Each reads what it needs to find those rows without locking,
   checks the caller may act, then locks and re-checks the state it acts on.
   Calls that rewrite several of one daycare's places (`make_offer`, which
-  clears pass-over flags, and `move_entry`) take the daycare row first,
+  clears pass-over flags, and `move_entry`), and each step of the expiry
+  sweep (00043), take the daycare row first,
   `for no key update`, which doesn't block the key-share locks that adding
   a place, an offer or an enrolment takes on it. Scheduled sweeps never make
   a family wait: they lock with `skip locked` or `nowait`, wait at most
@@ -114,7 +115,7 @@ enforced per-grant by RLS regardless of the selected context.
   `test:db` checks the order in each definition, but PGlite can't run races
   (one connection), so check them on a real PostgreSQL:
   `supabase/tests/lock-races/` (`setup.sh`, then `races.sh`) runs the
-  thirteen reproduced so far, with two connections each.
+  fourteen reproduced so far, with two connections each.
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);
   the sweep runs under the service role.
 - API answers are never cached by the service worker (`public/sw.js` caches

@@ -2,8 +2,8 @@
 # Lock-order races, with two real connections (PGlite has one). Each
 # scenario has a "gate" (a superuser transaction) hold one lock for 1.5 s
 # so two calls reach the interleaving that used to deadlock, then let go.
-# Expect "=> no deadlock" everywhere since 00042; on a database set up to
-# 00041, D1-D8 deadlock. Set deadlock_timeout low (e.g. 200ms) on the server
+# Expect "=> no deadlock" everywhere since 00043; on a database set up to
+# 00041, D1-D8 and R6 deadlock, and up to 00042, R6. Set deadlock_timeout low (e.g. 200ms) on the server
 # so a deadlock shows before the gate lets go. Usage, after setup.sh:
 #   supabase/tests/lock-races/races.sh idn_races
 DB=$1
@@ -128,4 +128,17 @@ run t1 $PAR "select public.accept_offer('$O2', '{}')"; sleep 0.2
 run t2 super "set role service_role; select public.expire_offers();"; wait
 show t1 "accept D2"; show t2 "expire_offers"; verdict
 echo "   D1 offer afterwards: $($P -c "select status from offers where id = '$O1'")"
+
+echo "R6 (00043). the hourly expiry while an admin reorders the same daycare (deadlock_timeout 1 s, the default)"
+# Four children on D3 with overdue offers; two families are busy on their
+# applications, so the sweep spends about 1 s skipping them while holding
+# the first child's place; the reorder starts 0.25 s after the sweep.
+read AZ EZ _ _ <<< "$(fam "'$D3'")"; read AV1 EV1 _ _ <<< "$(fam "'$D3'")"; read AV2 EV2 _ _ <<< "$(fam "'$D3'")"; read AW EW _ _ <<< "$(fam "'$D3'")"
+i=4; for E in $EZ $EV1 $EV2 $EW; do
+  O=$($P -c "select t.offer('$E')"); $P -c "update offers set expires_at = now() - interval '$i minutes' where id = '$O'" >/dev/null; i=$((i-1))
+done
+run gate super "begin; select 1 from applications where id in ('$AV1','$AV2') for update; select pg_sleep(3); commit;"; sleep 0.3
+run t1 super "set deadlock_timeout = '1s'; set role service_role; select public.expire_offers();"; sleep 0.25
+run t2 super "set deadlock_timeout = '1s'; set role authenticated; select set_config('test.uid', '$ADM', false); select public.move_entry('$EW', -1);"; wait
+show t1 "expire_offers"; show t2 "admin reorders"; verdict
 rm -rf $OUT

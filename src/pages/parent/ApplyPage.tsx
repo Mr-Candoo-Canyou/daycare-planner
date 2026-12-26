@@ -59,8 +59,11 @@ export function ApplyPage() {
   // One request key per submission (00041), the same for every retry, so a
   // submission sent twice makes one application even if the ranking or
   // answers changed in between. Another child (a different name, date of
-  // birth or record) gets a new key.
-  const request = useRef<{ child: string; key: string } | null>(null)
+  // birth or record) gets a new key. `again` is the child record applied for
+  // again, kept for the retry: once the first try has landed, a refresh
+  // shows that child with an open application, and the form must not turn
+  // into a new child's (a new key, a second record). `tries` counts sends.
+  const request = useRef<{ child: string; key: string; again: FamilyChild | null; tries: number } | null>(null)
   const form = useRef<HTMLDivElement>(null)
   const toast = useToast()
 
@@ -70,7 +73,10 @@ export function ApplyPage() {
   }, [attempt])
 
   // Children who can apply again: their last application closed, no spot.
-  const eligible = (familyQ.data ?? []).filter((c) => c.applicationStatus === 'withdrawn' && !c.enrolledDaycareName)
+  const closed = (familyQ.data ?? []).filter((c) => c.applicationStatus === 'withdrawn' && !c.enrolledDaycareName)
+  // A child whose application to apply again is still unresolved stays a choice.
+  const pending = request.current?.again
+  const eligible = pending && !closed.some((c) => c.childId === pending.childId) ? [...closed, pending] : closed
   const existing = eligible.find((c) => c.childId === forChild) ?? null
   const fillFrom = (c: FamilyChild | null) => {
     setErrors({})
@@ -172,12 +178,20 @@ export function ApplyPage() {
     inFlight.current = true
     setSubmitting(true)
     const child = existing ? `record:${existing.childId}` : `new:${childName.toLowerCase()}|${dob}`
-    if (request.current?.child !== child) request.current = { child, key: newRequestKey() }
+    if (request.current?.child !== child) request.current = { child, key: newRequestKey(), again: existing, tries: 0 }
+    request.current.tries += 1
     const requestKey = request.current.key
+    const retried = request.current.tries > 1
     // Applications on file before this one, to recognise it if the answer is lost.
     const before = new Set((familyQ.data ?? []).map((c) => c.applicationId))
     const sent = (applicationId: string) => {
-      toast.success(t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: childName }))
+      toast.success(
+        retried
+          ? // The server answers a resend with the first application, as it was
+            // sent: changes made between the tries may not be in it.
+            t('apply.submittedRetry', 'Application sent. If you changed anything after the first try, check {{child}}’s waitlists on My family.', { child: childName })
+          : t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: childName })
+      )
       // My family brings the new child into view (and highlights it).
       navigate('/family', { state: { newApplicationId: applicationId } })
     }
