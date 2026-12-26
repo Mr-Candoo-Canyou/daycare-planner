@@ -35,7 +35,18 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
   const listeners = new Set<() => void>()
   const bump = () => listeners.forEach((cb) => cb())
 
-  sb.auth.onAuthStateChange(() => bump())
+  // Refresh the app when the signed-in user changes outside the adapter
+  // (expiry, another tab). Not on the first event of a page load, nor on
+  // token refreshes or a tab regaining focus for the same user: those used
+  // to reload every query for nothing. The adapter's own sign-in and
+  // sign-out call bump() themselves.
+  let knownUser: string | null | undefined
+  sb.auth.onAuthStateChange((event, session) => {
+    const user = session?.user.id ?? null
+    const changed = event !== 'INITIAL_SESSION' && user !== knownUser
+    knownUser = user
+    if (changed) bump()
+  })
 
   // Realtime invalidation (§4.2.2 live positions): RLS scopes what each
   // client actually receives; events are used purely as refresh triggers.
@@ -55,10 +66,14 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     }
   }
 
+  // The signed-in user's id, from the stored session: no round trip to the
+  // auth server (about 2 s on a slow connection) before each read. RLS
+  // checks the token on every query anyway; an expired one is refreshed
+  // here first. getSession() below still asks the server, once per load.
   async function uid(): Promise<string | null> {
-    const { data, error } = await sb.auth.getUser()
+    const { data, error } = await sb.auth.getSession()
     throwUnlessSignedOut(error)
-    return data.user?.id ?? null
+    return data.session?.user.id ?? null
   }
 
   async function rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
@@ -93,21 +108,23 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const user = data.user
       if (!user) return null
 
-      // Ensure the profile row exists (first sign-in).
-      let profile = (
-        await select<{ id: string; name: string; email: string; mobile: string | null; willing_to_start_daycare: string | null }[]>(
+      // Profile and grants together: one round trip, not two.
+      const [profiles, grantRows] = await Promise.all([
+        select<{ id: string; name: string; email: string; mobile: string | null; willing_to_start_daycare: string | null }[]>(
           sb.from('profiles').select('id, name, email, mobile, willing_to_start_daycare').eq('id', user.id)
-        )
-      )[0]
+        ),
+        select<{ role: SessionGrant['role']; daycare_id: string | null }[]>(
+          sb.from('role_grants').select('role, daycare_id').eq('user_id', user.id)
+        ),
+      ])
+      // Ensure the profile row exists (first sign-in).
+      let profile = profiles[0]
       if (!profile) {
         const name = (user.user_metadata?.name as string) ?? user.email ?? 'New parent'
         await sb.from('profiles').insert({ id: user.id, name, email: user.email ?? '' })
         profile = { id: user.id, name, email: user.email ?? '', mobile: null, willing_to_start_daycare: null }
       }
 
-      const grantRows = await select<{ role: SessionGrant['role']; daycare_id: string | null }[]>(
-        sb.from('role_grants').select('role, daycare_id').eq('user_id', user.id)
-      )
       const names = grantRows.some((g) => g.daycare_id) ? await daycareNames() : new Map<string, string>()
       // No grants = parent: parents self-register; other roles are granted
       // by the IT Administrator (§7.5).

@@ -5,6 +5,7 @@ import './i18n'
 import './index.css'
 import App from './App'
 import { ToastProvider } from './components/ui'
+import { SessionProvider } from './auth'
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
@@ -16,7 +17,9 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <ToastProvider>
-        <App />
+        <SessionProvider>
+          <App />
+        </SessionProvider>
       </ToastProvider>
     </BrowserRouter>
   </StrictMode>

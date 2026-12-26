@@ -2,7 +2,8 @@
 // SPEC §7.5). The shape pages consume — user info plus an active role
 // grant — is identical in both modes.
 
-import { backend, useQuery } from './backend'
+import { createContext, createElement, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { backend } from './backend'
 import type { SessionGrant, SessionInfo } from './backend/types'
 
 export interface Session {
@@ -14,11 +15,54 @@ export interface Session {
   reload: () => void
 }
 
-export function useSession(): Session {
-  const q = useQuery(() => backend.getSession())
-  const session = q.data ?? null
+const SessionContext = createContext<Session | null>(null)
+
+// One session lookup for the whole app (2026-12-26). Every component used
+// to run its own, so a page load fetched the profile and grants three
+// times, and a page that keyed its data on the user id fetched that twice,
+// throwing the first away when its own lookup landed: about 18 s for My
+// family on DevTools' Slow 3G instead of 8. Re-runs on backend change
+// events (sign-in, sign-out, mutations) and when the connection returns.
+export function SessionProvider({ children }: { children: ReactNode }) {
+  // `answered`: which lookup the state answers. A newer one is pending as
+  // soon as it's asked for, in the same render (a sign-in asks and
+  // navigates together), not only once an effect has run.
+  const [state, setState] = useState<{ data?: SessionInfo | null; error: string | null; answered: number }>({
+    error: null,
+    answered: -1,
+  })
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((t) => t + 1), [])
+  useEffect(() => backend.subscribe(reload), [reload])
+  useEffect(() => {
+    window.addEventListener('online', reload)
+    return () => window.removeEventListener('online', reload)
+  }, [reload])
+  useEffect(() => {
+    let current = true
+    backend.getSession().then(
+      (data) => current && setState({ data, error: null, answered: tick }),
+      (e: Error) => current && setState((s) => ({ ...s, error: e.message, answered: tick }))
+    )
+    return () => {
+      current = false
+    }
+  }, [tick])
+  const session = state.data ?? null
   const grant = session ? (session.grants[session.grantIndex] ?? session.grants[0] ?? null) : null
-  return { session, grant, loading: q.loading, error: q.error, reload: q.reload }
+  // Still loading before the first answer, and while nobody is signed in
+  // and a lookup is under way (just after signing in, a protected page
+  // mustn't send them back to the sign-in page before it lands).
+  const pending = state.answered !== tick
+  const loading = state.data === undefined ? state.error === null : pending && session === null
+  const value: Session = { session, grant, loading, error: state.error, reload }
+  return createElement(SessionContext.Provider, { value }, children)
+}
+
+export function useSession(): Session {
+  const s = useContext(SessionContext)
+  if (!s) throw new Error('useSession() needs <SessionProvider> above it')
+  return s
 }
 
 // Sign-in keeps the visitor's intent (UX-7): pages send them to
