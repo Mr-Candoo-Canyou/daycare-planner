@@ -1,0 +1,131 @@
+#!/bin/bash
+# Lock-order races, with two real connections (PGlite has one). Each
+# scenario has a "gate" (a superuser transaction) hold one lock for 1.5 s
+# so two calls reach the interleaving that used to deadlock, then let go.
+# Expect "=> no deadlock" everywhere since 00042; on a database set up to
+# 00041, D1-D8 deadlock. Set deadlock_timeout low (e.g. 200ms) on the server
+# so a deadlock shows before the gate lets go. Usage, after setup.sh:
+#   supabase/tests/lock-races/races.sh idn_races
+DB=$1
+[ -n "$DB" ] || { echo "usage: races.sh <database>"; exit 2; }
+P="psql -d $DB -X -A -t -q"
+OUT=$(mktemp -d)
+PAR=00000000-0000-4000-8000-0000000000c1; ADM=00000000-0000-4000-8000-0000000000c2; ADM2=00000000-0000-4000-8000-0000000000c3
+D1=20000000-0000-4000-8000-000000000001; D2=20000000-0000-4000-8000-000000000002; D3=20000000-0000-4000-8000-000000000003
+as() { printf "set role authenticated; select set_config('test.uid', '%s', false) \\\\g /dev/null\n%s\n" "$1" "$2"; }
+run() { # name uid sql   (background)
+  if [ "$2" = super ]; then printf '%s\n' "$3" | $P > $OUT/$1 2>&1 & else as "$2" "$3" | $P > $OUT/$1 2>&1 & fi
+}
+gate() { run gate super "begin; $1; select pg_sleep(1.5); commit;"; sleep 0.4; }
+show() { # name label
+  local r; r=$(grep -E 'ERROR' $OUT/$1 | head -1 | sed 's/^psql:[^E]*//'); [ -z "$r" ] && r="ok"
+  echo "   $2: $r"
+}
+verdict() { if grep -q 'deadlock detected' $OUT/t1 $OUT/t2 2>/dev/null; then echo "   => DEADLOCK"; else echo "   => no deadlock"; fi; }
+fam() { $P -c "select app||' '||coalesce(e1::text,'-')||' '||coalesce(e2::text,'-')||' '||coalesce(e3::text,'-') from t.family(array[$1]::uuid[])"; }
+
+echo "D1. accepting two offers for one child at once (two tabs)"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O1=$($P -c "select t.offer('$E1')"); O2=$($P -c "select t.offer('$E2')")
+gate "select 1 from applications where id = '$A' for update"
+run t1 $PAR "select public.accept_offer('$O1', '{}')"; sleep 0.2
+run t2 $PAR "select public.accept_offer('$O2', '{}')"; wait
+show t1 "accept 1st choice"; show t2 "accept 2nd choice"; verdict
+
+echo "D2. accepting an offer while leaving every list (two tabs)"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O2=$($P -c "select t.offer('$E2')")
+gate "select 1 from applications where id = '$A' for update"
+run t1 $PAR "select public.accept_offer('$O2', '{}')"; sleep 0.2
+run t2 $PAR "select public.withdraw_application('$A', null)"; wait
+show t1 "accept"; show t2 "withdraw"; verdict
+
+echo "D3. leaving every list while re-ranking (two tabs)"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O2=$($P -c "select t.offer('$E2')")
+gate "select 1 from offers where id = '$O2' for update"
+run t1 $PAR "select public.withdraw_application('$A', null)"; sleep 0.2
+run t2 $PAR "select public.rerank_application('$A', array['$D2','$D1']::uuid[])"; wait
+show t1 "withdraw"; show t2 "re-rank"; verdict
+
+echo "D4. stopping the holding fee while accepting an offer at a kept place (two tabs)"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O2=$($P -c "select t.offer('$E2')")
+as $PAR "select public.accept_offer('$O2', array['$E1']::uuid[])" | $P >/dev/null
+F=$($P -c "select id from holding_fees where child_id = (select child_id from applications where id = '$A')")
+O1=$($P -c "select t.offer('$E1')")
+gate "select 1 from applications where id = '$A' for update"
+run t1 $PAR "select public.accept_offer('$O1', '{}')"; sleep 0.2
+run t2 $PAR "select public.lapse_holding_fee('$F')"; wait
+show t1 "accept at kept place"; show t2 "stop the fee"; verdict
+
+echo "D5. a daycare marking the only list ineligible while the family re-ranks"
+read A E1 _ _ <<< "$(fam "'$D1'")"
+gate "select 1 from daycares where id = '$D2' for update"
+run t1 $PAR "select public.rerank_application('$A', array['$D2','$D1']::uuid[])"; sleep 0.2
+run t2 $ADM "select public.mark_ineligible('$E1', 'Outside our area')"; wait
+show t1 "re-rank adding D2"; show t2 "mark ineligible"; verdict
+
+echo "D6. declining the only list's offer while re-ranking (two tabs)"
+read A E1 _ _ <<< "$(fam "'$D1'")"; O1=$($P -c "select t.offer('$E1')")
+gate "select 1 from daycares where id = '$D2' for update"
+run t1 $PAR "select public.rerank_application('$A', array['$D2','$D1']::uuid[])"; sleep 0.2
+run t2 $PAR "select public.decline_offer('$O1')"; wait
+show t1 "re-rank adding D2"; show t2 "decline"; verdict
+
+echo "D7. the hourly expiry (second miss, only list) while the family re-ranks"
+read A E1 _ _ <<< "$(fam "'$D1'")"
+O1=$($P -c "select t.offer('$E1')"); $P -c "update offers set expires_at = now() - interval '1 minute' where id = '$O1'; set role service_role; select public.expire_offers();" >/dev/null
+O1=$($P -c "select t.offer('$E1')"); $P -c "update offers set expires_at = now() - interval '1 minute' where id = '$O1'" >/dev/null
+gate "select 1 from daycares where id = '$D2' for update"
+run t1 $PAR "select public.rerank_application('$A', array['$D2','$D1']::uuid[])"; sleep 0.2
+run t2 super "set role service_role; select public.expire_offers();"; wait
+show t1 "re-rank adding D2"; show t2 "expire_offers"; verdict
+echo "   offer afterwards: $($P -c "select status from offers where id = '$O1'")"
+$P -c "set role service_role; select public.expire_offers();" >/dev/null
+echo "   after the next run: offer $($P -c "select status from offers where id = '$O1'"), place $($P -c "select status from waitlist_entries where id = '$E1'"), application $($P -c "select status from applications where id = '$A'")"
+
+echo "D8. two admins reordering the same tier at once"
+read _ EA _ _ <<< "$(fam "'$D3'")"; read _ EB _ _ <<< "$(fam "'$D3'")"; read _ EC _ _ <<< "$(fam "'$D3'")"
+gate "select 1 from waitlist_entries where id in ('$EA', '$EB') for update"
+run t1 $ADM "select public.move_entry('$EA', 1)"
+run t2 $ADM2 "select public.move_entry('$EB', 1)"; wait
+show t1 "move A down"; show t2 "move B down"; verdict
+
+echo "R1 (00039). a daycare marks a place ineligible while the family answers its offer"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O1=$($P -c "select t.offer('$E1')")
+gate "select 1 from applications where id = '$A' for update"
+run t1 $PAR "select public.accept_offer('$O1', '{}')"; sleep 0.2
+run t2 $ADM "select public.mark_ineligible('$E1', 'x')"; wait
+show t1 "accept"; show t2 "mark ineligible"; verdict
+
+echo "R2 (00040). the family accepts one offer while another daycare marks the child ineligible"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O1=$($P -c "select t.offer('$E1')"); O2=$($P -c "select t.offer('$E2')")
+gate "select 1 from offers where id = '$O2' for update"
+run t1 $PAR "select public.accept_offer('$O1', '{}')"; sleep 0.2
+run t2 $ADM "select public.mark_ineligible('$E2', 'x')"; wait
+show t1 "accept D1 (releases D2)"; show t2 "D2 marks ineligible"; verdict
+
+echo "R3 (00040). the family leaves a list while that daycare marks the child ineligible"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O2=$($P -c "select t.offer('$E2')")
+gate "select 1 from offers where id = '$O2' for update"
+run t1 $PAR "select public.withdraw_application('$A', null)"; sleep 0.2
+run t2 $ADM "select public.mark_ineligible('$E1', 'x')"; wait
+show t1 "withdraw"; show t2 "mark ineligible"; verdict
+
+echo "R4 (00035/00037). the fee sweep lapses a fee while the family accepts an offer at a kept place"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O2=$($P -c "select t.offer('$E2')")
+as $PAR "select public.accept_offer('$O2', array['$E1']::uuid[])" | $P >/dev/null
+F=$($P -c "select id from holding_fees where child_id = (select child_id from applications where id = '$A')")
+O1=$($P -c "select t.offer('$E1')")
+$P -c "update holding_fees set term_end = now() - interval '30 days' where id = '$F'" >/dev/null
+gate "select 1 from applications where id = '$A' for update"
+run t1 $PAR "select public.accept_offer('$O1', '{}')"; sleep 0.2
+run t2 super "set role service_role; select public.sweep_holding_fees();"; wait
+show t1 "accept at kept place"; show t2 "fee sweep"; verdict
+
+echo "R5. the hourly expiry while the family accepts another offer for the same child"
+read A E1 E2 _ <<< "$(fam "'$D1','$D2'")"; O1=$($P -c "select t.offer('$E1')"); O2=$($P -c "select t.offer('$E2')")
+$P -c "update offers set expires_at = now() - interval '1 minute' where id = '$O1'" >/dev/null
+gate "select 1 from applications where id = '$A' for update"
+run t1 $PAR "select public.accept_offer('$O2', '{}')"; sleep 0.2
+run t2 super "set role service_role; select public.expire_offers();"; wait
+show t1 "accept D2"; show t2 "expire_offers"; verdict
+echo "   D1 offer afterwards: $($P -c "select status from offers where id = '$O1'")"
+rm -rf $OUT

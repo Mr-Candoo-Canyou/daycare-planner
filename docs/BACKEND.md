@@ -95,15 +95,26 @@ enforced per-grant by RLS regardless of the selected context.
 - Releases are indistinguishable: acceptance elsewhere, withdrawal, and
   holding-fee lapse all just advance the list (§4.2.3/§8).
 - **Lock order** (reproduced deadlocks fixed in `00035`, `00037`, `00039`,
-  `00040`): a waitlist place's open offer is locked before the place itself,
-  everywhere (`accept_offer`, `decline_offer`, `mark_ineligible`,
-  `app.release_entry`); `accept_offer` locks offer, then application, then
-  the child's fee record, then places. Scheduled sweeps never make a family
-  wait: they lock with `skip locked` or `nowait`, wait at most 500 ms for
-  anything else (`lock_timeout`), handle each row in its own exception block
-  and leave what they can't get to the next hourly run. A new function that
-  touches offers and places should follow the same order; PGlite can't
-  test races (one connection), so check them on a real PostgreSQL.
+  `00040`, `00042`): every function that changes a child's places locks,
+  in this order, **the child's application → the child's holding fee → a
+  place's open offer → the place**, skipping levels it doesn't need but
+  never going back up (`accept_offer`, `decline_offer`,
+  `withdraw_application`, `rerank_application`, `lapse_holding_fee`,
+  `mark_ineligible`, `expire_offers`, and `app.release_entry` for offer then
+  place). Each reads what it needs to find those rows without locking,
+  checks the caller may act, then locks and re-checks the state it acts on.
+  Calls that rewrite several of one daycare's places (`make_offer`, which
+  clears pass-over flags, and `move_entry`) take the daycare row first,
+  `for no key update`, which doesn't block the key-share locks that adding
+  a place, an offer or an enrolment takes on it. Scheduled sweeps never make
+  a family wait: they lock with `skip locked` or `nowait`, wait at most
+  500 ms for anything else (`lock_timeout`), handle each row in its own
+  exception block and leave what they can't get to the next hourly run. A
+  new function that touches these rows should follow the same order;
+  `test:db` checks the order in each definition, but PGlite can't run races
+  (one connection), so check them on a real PostgreSQL:
+  `supabase/tests/lock-races/` (`setup.sh`, then `races.sh`) runs the
+  thirteen reproduced so far, with two connections each.
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);
   the sweep runs under the service role.
 - API answers are never cached by the service worker (`public/sw.js` caches

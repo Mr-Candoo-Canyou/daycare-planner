@@ -1455,7 +1455,7 @@ await test('a child can’t end up with two open applications; racing RPCs take 
   await expectError(pg.query(`insert into public.applications (child_id) values ('${open}')`), 'applications_one_open_per_child')
   const def = async (sig) => (await pg.query(`select pg_get_functiondef($1::regprocedure) d`, [sig])).rows[0].d
   assert(/from public\.children where id = p_child for update/.test(await def('public.reapply(uuid, date, jsonb, jsonb, uuid[], uuid)')), 'reapply locks the child')
-  assert(/from public\.applications where id = v_entry\.application_id for update/.test(await def('public.accept_offer(uuid, uuid[])')), 'accept_offer locks the application')
+  assert(/from public\.applications where id = v_app for update/.test(await def('public.accept_offer(uuid, uuid[])')), 'accept_offer locks the application')
   assert(/where role = 'it_admin' for update/.test(await def('public.revoke_role(uuid, app.role, uuid)')), 'revoke_role locks the IT rows')
 })
 
@@ -1914,6 +1914,70 @@ await test('request keys are out of every client’s reach', async () => {
   const sigs = (await pg.query(`select p.oid::regprocedure::text s from pg_proc p join pg_namespace n on n.oid = p.pronamespace
      where n.nspname = 'public' and p.proname in ('submit_application', 'reapply') order by 1`)).rows.map((r) => r.s)
   assert(JSON.stringify(sigs) === JSON.stringify(['reapply(uuid,date,jsonb,jsonb,uuid[],uuid)', 'submit_application(text,date,date,jsonb,jsonb,uuid[],uuid)']), sigs.join('; '))
+})
+
+// --- one lock order for a child's rows (00042) --------------------------------
+await test('every call that changes a child’s places locks application, fee, offer, place in that order', async () => {
+  // The eight deadlocks this closes were reproduced on PostgreSQL 16
+  // (NIGHTLY.md); PGlite has one connection, so check the order in each
+  // definition. -1 = the function doesn't take that lock.
+  const def = async (sig) => (await pg.query(`select pg_get_functiondef($1::regprocedure) d`, [sig])).rows[0].d
+  const at = (d, re) => d.search(re)
+  const APP = /from public\.applications( a)?\s+where (a\.)?(id|child_id) = [^;]*for update/
+  const FEE = /from public\.holding_fees\s+where [^;]*for update/
+  const OFFER = /from public\.offers( o)?\s+where (o\.)?(id|waitlist_entry_id) = [^;]*for update/
+  const PLACE = /(from public\.waitlist_entries where id = [^;]*for update)|(perform app\.release_entry)|(update public\.waitlist_entries)/
+  const order = {
+    'public.accept_offer(uuid, uuid[])': [APP, FEE, OFFER, PLACE],
+    'public.decline_offer(uuid)': [APP, OFFER, PLACE],
+    'public.withdraw_application(uuid, uuid[])': [APP, PLACE],
+    'public.lapse_holding_fee(uuid)': [APP, FEE, PLACE],
+    'public.mark_ineligible(uuid, text)': [APP, OFFER, PLACE],
+    'public.expire_offers()': [APP, OFFER, PLACE],
+    'public.rerank_application(uuid, uuid[])': [APP, PLACE],
+  }
+  for (const [sig, locks] of Object.entries(order)) {
+    const d = await def(sig)
+    const pos = locks.map((re) => at(d, re))
+    assert(pos.every((p, i) => p > 0 && (i === 0 || p > pos[i - 1])), `${sig}: ${pos.join(' < ')}`)
+  }
+  // The checks that a caller may act come before any lock.
+  for (const sig of ['public.accept_offer(uuid, uuid[])', 'public.decline_offer(uuid)']) {
+    const d = await def(sig)
+    assert(d.indexOf('not your offer') < at(d, APP), `${sig}: parent check first`)
+  }
+  // Calls that rewrite several of a daycare's places take the daycare first,
+  // without blocking the key-share locks of new places, offers and enrolments.
+  for (const sig of ['public.make_offer(uuid)', 'public.move_entry(uuid, integer)']) {
+    const d = await def(sig)
+    const dc = d.indexOf('from public.daycares where id = v_daycare for no key update')
+    assert(dc > 0 && dc < d.indexOf('from public.waitlist_entries where id = p_entry for update') && d.indexOf('has_grant') < dc, `${sig}: grant, daycare, place`)
+  }
+  // The expiry sweep yields to families, offer by offer, like the others.
+  const exp = await def('public.expire_offers()')
+  assert(/lock_timeout', '500ms'/.test(exp) && /exception when lock_not_available or deadlock_detected/.test(exp), 'expire_offers yields')
+})
+
+await test('after 00042 the same calls still refuse strangers first, and the expiry sweep still expires', async () => {
+  // Someone else's offer, open or not: "not your offer", before anything about its state.
+  const anyOffer = (await pg.query(`select id from public.offers where status <> 'open' limit 1`)).rows[0].id
+  await expectError(as(NUKA2, `select public.accept_offer('${anyOffer}', '{}')`), 'not your offer')
+  await expectError(as(NUKA2, `select public.decline_offer('${anyOffer}')`), 'not your offer')
+  await expectError(as(NUKA2, `select public.accept_offer(gen_random_uuid(), '{}')`), 'offer not open')
+  // An overdue offer is expired by the sweep, and the half-second limit ends with it.
+  const fam = (await submitWithKey(NUKA, 'Sweep Kilabuk', '2024-07-01', [SIKU], null)).rows[0].id
+  const entry = (await pg.query(`select id from waitlist_entries where application_id = $1`, [fam])).rows[0].id
+  const off = (await as(U.will, `select public.make_offer('${entry}') as id`)).rows[0].id
+  await pg.exec(`update public.offers set expires_at = now() - interval '1 minute' where id = '${off}'`)
+  await pg.exec('set role service_role')
+  try {
+    assert((await pg.query('select public.expire_offers() as n')).rows[0].n >= 1, 'expired at least this one')
+  } finally {
+    await pg.exec('reset role')
+  }
+  assert((await pg.query(`select status from offers where id = $1`, [off])).rows[0].status === 'expired', 'expired')
+  assert((await pg.query(`select skip_next_offer from waitlist_entries where id = $1`, [entry])).rows[0].skip_next_offer === true, 'passed over, place kept')
+  assert((await pg.query('show lock_timeout')).rows[0].lock_timeout === '0', 'lock_timeout back to the default')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
