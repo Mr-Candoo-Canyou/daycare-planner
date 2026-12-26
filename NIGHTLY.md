@@ -154,6 +154,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Fix what an independent review of tonight's work (`00032`–`00034`, the freshness rule) found. Done 2026-12-26 (`00035`; see the log).
 - [x] From *Later*: fewer round trips for signed-in pages on slow connections (production). Done 2026-12-26 (see the log).
 - [x] My family's positions in one call, alongside its other reads (production). Done 2026-12-26 (`00036`; see the log).
+- [x] Daycare staff's session in one round trip fewer (production). Done 2026-12-26 (see the log).
 
 ## Later
 
@@ -189,6 +190,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-26, Daycare staff's session lookup, one round trip fewer** (production build only) (end-of-week).
+  - For an account with a daycare grant, the session lookup asked for daycare names only after the grants came back. Now the names (a small public table) come with the profile and grants in one round trip, for everyone; a parent's page doesn't wait any longer for it.
+  - **Measured** (every answer delayed 2 s): the daycare waitlist **8.5 s → 6.4 s**; My family and notifications unchanged at 6.4 s.
+  - **Checks:** 97 unit tests, `npm run test:db` 100 passed, demo and Supabase builds; production-adapter harnesses rerun (freshness 22, Renew and Stop 6, sign-in 8). No UI change.
 
 - **2026-12-26, My family's positions in one call** (follows the previous entry; production build only) (end-of-week).
   - After the previous fix, My family still waited for the family's applications and then asked for each child's positions in turn (`application_positions`, one round trip per child). **Migration `00036`:** `public.family_positions()` returns every active place of the caller's children by gathering `application_positions()` rows (its parent check, positions and open-spot counts unchanged); the adapter asks for it alongside its other reads.

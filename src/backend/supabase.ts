@@ -108,14 +108,17 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const user = data.user
       if (!user) return null
 
-      // Profile and grants together: one round trip, not two.
-      const [profiles, grantRows] = await Promise.all([
+      // Profile, grants and daycare names together: one round trip, not
+      // three. The names (a small public table) are only needed for daycare
+      // grants, but asking anyway costs a parent nothing in waiting.
+      const [profiles, grantRows, names] = await Promise.all([
         select<{ id: string; name: string; email: string; mobile: string | null; willing_to_start_daycare: string | null }[]>(
           sb.from('profiles').select('id, name, email, mobile, willing_to_start_daycare').eq('id', user.id)
         ),
         select<{ role: SessionGrant['role']; daycare_id: string | null }[]>(
           sb.from('role_grants').select('role, daycare_id').eq('user_id', user.id)
         ),
+        daycareNames(),
       ])
       // Ensure the profile row exists (first sign-in).
       let profile = profiles[0]
@@ -125,7 +128,6 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         profile = { id: user.id, name, email: user.email ?? '', mobile: null, willing_to_start_daycare: null }
       }
 
-      const names = grantRows.some((g) => g.daycare_id) ? await daycareNames() : new Map<string, string>()
       // No grants = parent: parents self-register; other roles are granted
       // by the IT Administrator (§7.5).
       const grants: SessionGrant[] =
