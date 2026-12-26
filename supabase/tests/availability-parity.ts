@@ -188,6 +188,13 @@ function randomDb(run: number): DB {
   // Every third run, everyone at one daycare was passed over: the spot must
   // go back to the first of them.
   if (run % 3 === 0) for (const e of db.entries) if (e.daycareId === id('d3')) e.skipNextOffer = true
+  // Every fourth run, nobody has applied to one daycare: there's no one to
+  // offer a spot to. (The demo seed had this case at Nanuq until it got a
+  // waiting child for persona review #15.)
+  if (run % 4 === 1) {
+    db.entries = db.entries.filter((e) => e.daycareId !== id('d2'))
+    db.offers = db.offers.filter((o) => o.daycareId !== id('d2'))
+  }
   return db
 }
 

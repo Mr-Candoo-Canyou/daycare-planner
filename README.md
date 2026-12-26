@@ -23,10 +23,12 @@ The app runs in **demo mode**: a local data adapter seeds realistic sample data 
 | **Leah Qanatsiaq** (parent) | Has an open offer from her **2nd-choice** daycare — accept it to walk the holding-fee decision (§4.2.4), or decline it and see Maata leave that daycare's list while her other lists stay put. |
 | **Siula Ipeelie** (parent + staff) | Dual role grant (§7.5) — switch context from the header menu. Also flagged for the funder outreach tool. |
 | **Rhoda Nauyuq** (daycare admin, Aakuluk) | Priority tiers in action, manual reordering, notes/flags/ineligible, and a spot per age group offered to the next child who needs it. Elisapee didn't answer Aakuluk's last infant offer, so the next one passes her over once. Tap a child's name for their applicant details. "Your offers lately" shows Tomasi's family declining Aakuluk's offer, and the bell has the matching notification. |
+| **Lucy Akavak** (daycare admin, Sikusiilaq) | Her infant offer to Maata is waiting on Leah's answer. The open toddler spot goes to Nuka before Sophie, who has waited longer, because Sikusiilaq puts Inuit community members first. |
+| **Sam Nowdlak** (daycare admin, Nanuq) | A full daycare: Joanasie waits for a preschool spot, and offers unlock when one frees up. Nuka, whom Nanuq marked ineligible, is off the list. |
 | **Dora Angutialuk** (parent) | Missed Aakuluk's offer for Elisapee: kept her place, and a second unanswered offer would take her off that list. |
 | **Pitseolak Alainga** (parent) | Nanuq marked Nuka ineligible: My family shows that place as inactive, with no reason, and her other lists carry on (§4.3). |
 | **Meeka Arnaquq** (funder) | Aggregates with small-cell suppression ("<5"), CSV export, flagged-parent list, broadcast messaging. |
-| **Will Thomas** (IT admin) | System settings, the no-code application form editor, policy template library, users, audit log. |
+| **Will Thomas** (IT admin) | System settings, adding and editing daycares, the no-code application form editor, the policy template library, granting and removing roles, and the audit log. |
 
 ## Architecture
 

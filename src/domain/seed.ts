@@ -195,6 +195,22 @@ export function buildSeed(now = Date.now()): DB {
       grants: [{ role: 'daycare_admin', daycareId: 'dc_tundra' }],
       notificationPrefs: { sms: false, push: true, email: true },
     },
+    // Every daycare has an admin, so each one can be run in the demo
+    // (persona review #15). The seeded audit log already names these two.
+    {
+      id: 'u_admin_sikusiilaq',
+      name: 'Lucy Akavak',
+      email: 'lucy@sikusiilaq.example',
+      grants: [{ role: 'daycare_admin', daycareId: 'dc_sikusiilaq' }],
+      notificationPrefs: { sms: false, push: true, email: true },
+    },
+    {
+      id: 'u_admin_nanuq',
+      name: 'Sam Nowdlak',
+      email: 'sam@nanuq.example',
+      grants: [{ role: 'daycare_admin', daycareId: 'dc_nanuq' }],
+      notificationPrefs: { sms: false, push: true, email: true },
+    },
     {
       id: 'u_staff_tundra',
       name: 'Josh Peters',
@@ -328,7 +344,7 @@ export function buildSeed(now = Date.now()): DB {
     daycares,
     applications: [
       { id: 'app_maata', childId: 'c_maata', submittedAt: daysAgo(90, now), status: 'pending', rankedDaycareIds: ['dc_aakuluk', 'dc_sikusiilaq', 'dc_tundra'] },
-      { id: 'app_joanasie', childId: 'c_joanasie', submittedAt: daysAgo(60, now), status: 'pending', rankedDaycareIds: ['dc_tundra', 'dc_aakuluk'] },
+      { id: 'app_joanasie', childId: 'c_joanasie', submittedAt: daysAgo(60, now), status: 'pending', rankedDaycareIds: ['dc_tundra', 'dc_aakuluk', 'dc_nanuq'] },
       { id: 'app_sophie', childId: 'c_sophie', submittedAt: daysAgo(120, now), status: 'pending', rankedDaycareIds: ['dc_sikusiilaq', 'dc_aakuluk'] },
       { id: 'app_aput', childId: 'c_aput', submittedAt: daysAgo(45, now), status: 'pending', rankedDaycareIds: ['dc_aakuluk', 'dc_tundra'] },
       { id: 'app_nuka', childId: 'c_nuka', submittedAt: daysAgo(30, now), status: 'pending', rankedDaycareIds: ['dc_tundra', 'dc_sikusiilaq', 'dc_nanuq'] },
@@ -342,6 +358,9 @@ export function buildSeed(now = Date.now()): DB {
       { id: 'we_maata_tb', applicationId: 'app_maata', childId: 'c_maata', daycareId: 'dc_tundra', rank: 3, dateAdded: daysAgo(90, now), status: 'active', notes: [] },
       { id: 'we_joanasie_tb', applicationId: 'app_joanasie', childId: 'c_joanasie', daycareId: 'dc_tundra', rank: 1, dateAdded: daysAgo(60, now), status: 'active', notes: [] },
       { id: 'we_joanasie_aa', applicationId: 'app_joanasie', childId: 'c_joanasie', daycareId: 'dc_aakuluk', rank: 2, dateAdded: daysAgo(60, now), status: 'active', notes: [] },
+      // Someone waiting at Nanuq, so its admin has a list to run (persona
+      // review #15). Nanuq is full, so no offer can be made yet.
+      { id: 'we_joanasie_nq', applicationId: 'app_joanasie', childId: 'c_joanasie', daycareId: 'dc_nanuq', rank: 3, dateAdded: daysAgo(60, now), status: 'active', notes: [] },
       { id: 'we_sophie_sk', applicationId: 'app_sophie', childId: 'c_sophie', daycareId: 'dc_sikusiilaq', rank: 1, dateAdded: daysAgo(120, now), status: 'active', notes: [] },
       { id: 'we_sophie_aa', applicationId: 'app_sophie', childId: 'c_sophie', daycareId: 'dc_aakuluk', rank: 2, dateAdded: daysAgo(120, now), status: 'active', notes: [] },
       { id: 'we_aput_aa', applicationId: 'app_aput', childId: 'c_aput', daycareId: 'dc_aakuluk', rank: 1, dateAdded: daysAgo(45, now), status: 'active', notes: [] },

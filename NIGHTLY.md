@@ -129,9 +129,9 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
   - Say that per-daycare waitlist counts include children waiting at several daycares.
   - Add recipient counts to the broadcast history.
 - [x] Persona review #6: IT panel (§4.9). Done 2026-12-25 in four pieces (see the log): **Users & roles** (`00019`), the **form editor**, **daycare onboarding** (`00020`) and **template library editing** (`00021`).
-- [ ] Persona review #13, #14, #15: wait-time explainer, audit log filters and export, and a seeded admin account for each daycare.
-  - The audit log's phone overflow (+107 px) goes with #14's filters and export.
-  - The demo audit log already names admins who don't exist (`u_admin_sikusiilaq`, and `u_admin_nanuq` since 2026-12-25), so the IT audit page shows those raw IDs as the actor. Seeding the admins fixes it.
+- [x] Persona review #15: a seeded admin account for each daycare. Done 2026-12-25 (see the log).
+- [ ] Persona review #13, #14: wait-time explainer, and audit log filters, pagination and export.
+  - The audit log's phone overflow (+76 px since #15 replaced raw IDs with names) goes with #14.
 - [ ] **Copy pass** (UX-13).
   - Remove SPEC section numbers and vendor names from user-facing text.
   - Friendly dates ("Tue 15 Dec") instead of ISO. Use `src/i18n/dates.ts`; the daycare waitlist, the offer banner and dialog, and notifications already do. Note that ICU's en-GB writes September as "Sept". Still ISO: the offer notification's body ("Sign in to respond by 2026-12-30"), which is the SMS text built in both backends (engine `makeOffer`, SQL `make_offer`'s `to_char`): change both and the DB tests that read the body. For a date-only value such as a desired start date, format it at noon UTC (see `formatDay` in `FamilyPage.tsx`), or Iqaluit's clock shows the day before.
@@ -166,6 +166,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Persona review #15: an admin for every daycare in the demo** (end-of-week).
+  - **Two new demo accounts:** Lucy Akavak (daycare admin, Sikusiilaq) and Sam Nowdlak (daycare admin, Nanuq), on the sign-in list after Claire Fortin. They use the IDs the seeded audit log already named, so the IT audit page now shows names, not `u_admin_sikusiilaq` / `u_admin_nanuq` (and its phone overflow drops from 107 px to 76 px).
+  - **Something to run at Nanuq:** it was full with nobody waiting, so its admin would have had an empty list. Joanasie (Leah's preschooler) is now on Nanuq's list too, 3rd choice. Nanuq stays full (14/14), so its admin sees him as next for a preschool spot with offers locked until one frees up; every availability status the seed was built to show is unchanged.
+  - **Parity test:** the seed's empty Nanuq list was the only scenario where nobody is next to offer to, so `test:parity` failed its coverage check. Every fourth random scenario now has a daycare nobody applied to (4 such picks per run); 0 mismatches.
+  - **README:** rows for Lucy and Sam in "Demo accounts worth trying", and Will's row lists the IT panel's new duties. Existing browsers keep their saved demo data until *Reset*.
+  - **Checks:** `npm ci`, 66 unit tests, `test:parity` (192 statuses, 64 + 192 picks, 0 mismatches), build. No backend or i18n change. Walk at 390 px and 1280 px: every step passes, console errors 0. A throwaway Playwright script (not committed) ran 12 checks at both widths: both admins on the sign-in list and landing on their own daycare's waitlist, the audit log with names and no raw IDs, and every daycare with an admin on the IT Daycares tab.
+  - Next: **Persona review #13** (wait-time explainer), then **#14** (audit log filters and export).
 - **2026-12-25, Persona review #6, piece 4: template library editing** (end-of-week). #6 is done.
   - **Policy templates tab:** each template is a card with its tiers in order, each saying who it matches ("Siblings of enrolled children — Matches: sibling enrolled"), and Edit / Remove. "Add a template" and Edit open one dialog: name (required, and no two templates share one, ignoring case), a one-line description, and 1–6 tiers, highest priority first, each a "Who it matches" menu plus a label, with ↑/↓/✕. A new tier starts filled in ("Siblings of enrolled children", "General waitlist"); changing what it matches swaps a default label but keeps one you typed. Inline errors focus the first one; toasts for add, save and remove. Remove asks first and says daycares that already added it keep their tiers.
   - **Rules, both backends** (engine `saveTemplate`/`removeTemplate`; SQL `save_template()`/`remove_template()`, migration `00021`): IT administrators only; text trimmed, an empty tier description dropped; a tier kind outside the five is refused (SQL checks shape too: a non-array, a non-object tier, or a missing kind). Daycares copy a template's tiers when they add it, so editing or removing one never touches a daycare's rules (a DB test compares every daycare tier before and after). Audited (`template.created` / `.updated` / `.removed`, id and name). The library stays readable by everyone.
