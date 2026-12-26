@@ -94,6 +94,16 @@ enforced per-grant by RLS regardless of the selected context.
   as inactive at that daycare, with no reason (§4.3).
 - Releases are indistinguishable: acceptance elsewhere, withdrawal, and
   holding-fee lapse all just advance the list (§4.2.3/§8).
+- **Lock order** (reproduced deadlocks fixed in `00035`, `00037`, `00039`,
+  `00040`): a waitlist place's open offer is locked before the place itself,
+  everywhere (`accept_offer`, `decline_offer`, `mark_ineligible`,
+  `app.release_entry`); `accept_offer` locks offer, then application, then
+  the child's fee record, then places. Scheduled sweeps never make a family
+  wait: they lock with `skip locked` or `nowait`, wait at most 500 ms for
+  anything else (`lock_timeout`), handle each row in its own exception block
+  and leave what they can't get to the next hourly run. A new function that
+  touches offers and places should follow the same order; PGlite can't
+  test races (one connection), so check them on a real PostgreSQL.
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);
   the sweep runs under the service role.
 - API answers are never cached by the service worker (`public/sw.js` caches
