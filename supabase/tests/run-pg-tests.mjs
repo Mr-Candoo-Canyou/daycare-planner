@@ -1363,5 +1363,22 @@ await test('settings and form changes are audited; IT tables are written only th
   await as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', (select jsonb_agg(jsonb_build_object('kind', kind, 'label', label) order by sort_order) from public.daycare_tiers where daycare_id = '${AAKULUK}'))`)
 })
 
+// --- outreach consent audited (00028) ----------------------------------------
+await test('a parent flagging or unflagging outreach consent is audited under their name', async () => {
+  const last = async () => (await pg.query(`select actor, action, detail from public.audit_log where action like 'outreach.%' order by id desc limit 1`)).rows[0]
+  await as(U.marc, `update public.profiles set willing_to_start_daycare = null where id = '${U.marc}'`)
+  const before = Number((await pg.query(`select count(*) from public.audit_log where action like 'outreach.%'`)).rows[0].count)
+  await as(U.marc, `update public.profiles set willing_to_start_daycare = now() where id = '${U.marc}'`)
+  let a = await last()
+  assert(a.actor === U.marc && a.action === 'outreach.flagged' && a.detail === 'Parent flagged as willing to start a daycare', JSON.stringify(a))
+  await as(U.marc, `update public.profiles set willing_to_start_daycare = now() where id = '${U.marc}'`)
+  await as(U.marc, `update public.profiles set mobile = '+18670000000' where id = '${U.marc}'`)
+  await as(U.marc, `update public.profiles set willing_to_start_daycare = null where id = '${U.marc}'`)
+  a = await last()
+  assert(a.actor === U.marc && a.action === 'outreach.unflagged', JSON.stringify(a))
+  const after = Number((await pg.query(`select count(*) from public.audit_log where action like 'outreach.%'`)).rows[0].count)
+  assert(after - before === 2, `one entry per change of consent, got ${after - before}`)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

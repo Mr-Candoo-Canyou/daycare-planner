@@ -142,6 +142,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Check tonight's IT panel work through the Supabase adapter, and guard the RPC argument names. Done 2026-12-25 (see the log).
 - [x] Guard every adapter `rpc()` against the SQL, and close sign-in RPCs to signed-out visitors. Done 2026-12-25 (`00026`; see the log).
 - [x] Audit every IT change in production too (settings, form; no direct writes past the audited RPCs). Done 2026-12-25 (`00027`; see the log).
+- [x] Audit outreach consent changes in production too. Done 2026-12-25 (`00028`; see the log).
 
 ## Later
 
@@ -171,6 +172,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Outreach consent audited in production too** (end-of-week).
+  - Compared every action the demo audits with what SQL audits. One real gap was left after `00027`: a parent flagging or unflagging themselves for funder outreach (SPEC §4.8.1, the consent that lets funders see their name and contact details) was audited in the demo ("outreach.flagged" / "outreach.unflagged") but not in production, where the adapter updates `profiles.willing_to_start_daycare` directly.
+  - **Migration `00028`:** a definer trigger on that column writes the same entries, under the parent's own name, only when consent actually changes (re-flagging or editing the phone number adds nothing).
+  - The other difference is intended: the demo logs `auth.login` / `auth.logout`; in production Supabase Auth keeps its own sign-in log. Noted in `docs/BACKEND.md`.
+  - **Checks:** `npm run test:db` 80 passed (1 new: flag, re-flag, unrelated edit, unflag → exactly two entries, right actor and wording), `npm ci`, 76 unit tests, build. No app change.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Every IT change audited in production too** (found while checking the adapter's writes) (end-of-week).
   - **The gap:** the Supabase adapter saves system settings and new application-form versions by writing the tables directly (`settings`, `form_schemas`, allowed by `00003`). The demo adapter audits both ("settings.updated", "form.updated"); in production nothing did, so the audit log the IT page now filters and exports would have had no record of an offer-window or form change.
   - **Migration `00027`:** definer triggers write the audit entry under the caller's name: `Settings: offerWindowDays 7 → 10; graceDays 7 → 5` (only what changed; nothing if nothing did) and `Form schema vN`. The demo adapter now uses the same settings wording (it logged the raw patch as JSON).
