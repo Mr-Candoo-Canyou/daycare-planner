@@ -148,7 +148,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Fix the privacy findings of a second review (earlier tonight's work, `00011`–`00019`). Done 2026-12-25 (`00030`; see the log).
 - [x] Fix the race findings of the same review. Done 2026-12-25 (`00031`; see the log).
 - [x] Offer deadline reminders (SPEC §4.2.3: an expiring acceptance window is a critical event; found 2026-12-25). Done 2026-12-25 (`00032`; see the log).
-- [x] **Holding-fee renewal and grace** (SPEC §4.2.4, found 2026-12-25). Done 2026-12-26 (`00033`; see the log).
+- [x] **Holding-fee renewal and grace** (SPEC §4.2.4, found 2026-12-25). Done 2026-12-25 (`00033`; see the log).
 
 ## Later
 
@@ -180,7 +180,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
-- **2026-12-26, Holding-fee renewal and grace** (found 2026-12-25: SPEC §4.2.4) (end-of-week).
+- **2026-12-25, Holding-fee renewal and grace** (found 2026-12-25: SPEC §4.2.4) (end-of-week).
   - **The gap:** SPEC §4.2.4: the fee is "per child per year", and "a 7-day grace period applies to renewal payments; if the grace period lapses, the retained entries are released." Acceptance gave a fee a year, and then nothing: no renewal, no reminder, no lapse. The `due` status (00001) and the IT setting `graceDays` were never used.
   - **The year now, in both backends:** in its last **30 days** the family gets one reminder ("Your holding fee is due for renewal. Renew it by Wed 30 Dec at 7:08 p.m. to keep your child on the waitlists you chose to keep. Sign in to renew.") and can renew. At the end of the year the fee is **due** and the grace period starts ("…year has ended. Renew it by … or your child comes off the waitlists you chose to keep. Their daycare spot stays as it is."). After `graceDays` it **lapses**: the places it still keeps are released (daycares see the list advance, §5) and the family is told. Notices go only while the fee keeps a place, with no names.
   - **Renewing:** from My family's fee note ("You can renew it now for another year." → "Renew the holding fee…") or Manage. The dialog: "$150 for another year, until 14 Jan 2028. It keeps Maata Qanatsiaq on the waitlist at Aakuluk Daycare." Once due, the note is an amber warning with the deadline and the button is primary.
