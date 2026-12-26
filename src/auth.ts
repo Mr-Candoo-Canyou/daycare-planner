@@ -13,6 +13,11 @@ export interface Session {
   // The session couldn't be looked up (not the same as signed out).
   error: string | null
   reload: () => void
+  // Switch the active role context (§7.5). Takes effect at once: which
+  // grant is active is the device's own choice, so pages never see the
+  // old one while the session is looked up again (which used to bounce a
+  // switch through the old role's home page on a slow connection).
+  switchGrant: (index: number) => Promise<void>
 }
 
 const SessionContext = createContext<Session | null>(null)
@@ -55,7 +60,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // mustn't send them back to the sign-in page before it lands).
   const pending = state.answered !== tick
   const loading = state.data === undefined ? state.error === null : pending && session === null
-  const value: Session = { session, grant, loading, error: state.error, reload }
+  const switchGrant = useCallback(
+    async (index: number) => {
+      setState((s) => (s.data ? { ...s, data: { ...s.data, grantIndex: index } } : s))
+      try {
+        await backend.setActiveGrant(index)
+      } catch (e) {
+        reload()
+        throw e
+      }
+    },
+    [reload]
+  )
+  const value: Session = { session, grant, loading, error: state.error, reload, switchGrant }
   return createElement(SessionContext.Provider, { value }, children)
 }
 

@@ -69,6 +69,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const unread = unreadQ.data ?? 0
   const destinations = destinationsFor(t, grant)
 
+  // Sign-out happens once the directory is on screen (the account menu
+  // navigates there with { signOut: true }). Signing out first would let a
+  // signed-in page see it before the navigation, which React Router runs as
+  // a transition, and send them to the sign-in page instead.
+  const location = useLocation()
+  const navigate = useNavigate()
+  const signingOut = (location.state as { signOut?: boolean } | null)?.signOut === true
+  useEffect(() => {
+    if (!signingOut) return
+    navigate(location.pathname, { replace: true, state: null })
+    backend.signOut().catch(() => {
+      toast.error(t('session.signOutFailed', 'You’re still signed in: that didn’t go through. Check your connection and try again.'))
+    })
+  }, [signingOut, navigate, location.pathname, toast, t])
+
   const navClass = ({ isActive }: { isActive: boolean }) =>
     `${headerControl} px-3 text-sm font-medium ${isActive ? 'bg-arctic-900 text-white' : 'text-arctic-50 hover:bg-arctic-600'}`
 
@@ -197,6 +212,7 @@ function AccountMenu({
   const navigate = useNavigate()
   const location = useLocation()
   const toast = useToast()
+  const { switchGrant } = useSession()
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
 
@@ -286,7 +302,7 @@ function AccountMenu({
                         setOpen(false)
                         if (current) return
                         try {
-                          await backend.setActiveGrant(i)
+                          await switchGrant(i)
                         } catch {
                           toast.error(t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
                           return
@@ -306,15 +322,10 @@ function AccountMenu({
             <div className="border-t border-slate-100 pt-1">
               <button
                 className={`${item} text-slate-800 hover:bg-slate-50`}
-                onClick={async () => {
+                onClick={() => {
                   setOpen(false)
-                  try {
-                    await backend.signOut()
-                  } catch {
-                    toast.error(t('session.signOutFailed', 'You’re still signed in: that didn’t go through. Check your connection and try again.'))
-                    return
-                  }
-                  navigate('/')
+                  // To the directory first; Layout signs out once it's there.
+                  navigate('/', { state: { signOut: true } })
                 }}
               >
                 {t('session.signOut', 'Sign out')}

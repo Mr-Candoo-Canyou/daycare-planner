@@ -1779,5 +1779,20 @@ await test('family_positions() is every child’s application_positions(), and o
   assert((await as(null, `select * from public.family_positions()`)).rows.length === 0, 'no session, no rows')
 })
 
+// --- second review of the fee sweep (00037) -----------------------------------
+await test('the fee sweep re-checks its window per fee, and takes kept places’ offers without waiting', async () => {
+  // Races reproduced and checked on PostgreSQL 16 (see NIGHTLY.md); here,
+  // the fixes are in place and a renewed fee isn't reminded.
+  const sweep = (await pg.query(`select pg_get_functiondef('public.sweep_holding_fees()'::regprocedure) d`)).rows[0].d
+  assert(/where h\.id = v_id and h\.status in \('paid', 'due'\) and h\.term_end - interval '720 hours' <= now\(\)\s+for update skip locked/.test(sweep), 'per-fee select repeats the window')
+  assert(/for update of o nowait/.test(sweep), 'lapsing takes the offers with NOWAIT')
+  const rita = await feeFor('Rita Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
+  await setFee(rita.fee, `term_end = now() + interval '10 days', reminded_at = now()`)
+  await as(PAUL, `select public.renew_holding_fee('${rita.fee}')`)
+  const before = (await paulsFeeNotes('fee_renewal')).length
+  await feeSweep()
+  assert((await feeRow(rita.fee)).reminded_at === null && (await paulsFeeNotes('fee_renewal')).length === before, 'a just-renewed year gets no reminder')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
