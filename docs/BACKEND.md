@@ -119,6 +119,12 @@ enforced per-grant by RLS regardless of the selected context.
   sixteen reproduced so far, with two connections each.
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);
   the sweep runs under the service role.
+- A family's last good My family, notifications and session are kept on the
+  phone (`src/backend/offlineCopy.ts`, production only), used only when
+  loading fails and shown "As of …"; sign-out (here, in another tab, or the
+  server saying nobody is signed in) removes every copy. A pending
+  application's request key is kept the same way until it's confirmed, the
+  child as a fingerprint, not by name.
 - API answers are never cached by the service worker (`public/sw.js` caches
   only the app shell), and a failed connection is never read as "signed
   out" or "no data": the adapter throws, so live views keep the last copy

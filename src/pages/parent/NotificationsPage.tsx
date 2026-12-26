@@ -95,7 +95,11 @@ function NotificationCard({ n }: { n: NotificationRecord }) {
 export function NotificationsPage() {
   const { t } = useTranslation()
   const { session, grant } = useSession()
-  const q = useQuery(() => backend.listMyNotifications(), [session?.userId], { live: true })
+  // Kept on the phone for reading with no connection (SPEC §7.1), shown "As of …".
+  const q = useQuery(() => backend.listMyNotifications(), [session?.userId], {
+    live: true,
+    keep: session ? `notifications:${session.userId}` : undefined,
+  })
   const toast = useToast()
   usePageTitle(t('notifications.title', 'Notifications'))
   if (!session) return null

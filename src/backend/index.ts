@@ -5,6 +5,7 @@ import type { Backend } from './types'
 import { createLocalBackend } from './local'
 import { createSupabaseBackend } from './supabase'
 import { LIVE_REFRESH_MS } from '../components/freshnessRule'
+import { readCopy, writeCopy } from './offlineCopy'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -28,7 +29,17 @@ export interface Query<T> {
 // every LIVE_REFRESH_MS while the tab is visible, and on returning to it,
 // so a working connection never shows them as out of date. Fine at
 // community scale; swap for a query library if the app grows.
-export function useQuery<T>(fetcher: () => Promise<T>, deps: unknown[] = [], options: { live?: boolean } = {}): Query<T> {
+// `keep`: a name to keep the last good answer on the phone under, for when
+// loading fails with no copy on screen (SPEC §7.1: the app opens with no
+// connection; Will, 2026-12-26). The page then shows it, and LiveView marks
+// it "As of …" from when it was fetched. Production only: the demo's data
+// lives in the browser already. Cleared on sign-out (offlineCopy.ts).
+export function useQuery<T>(
+  fetcher: () => Promise<T>,
+  deps: unknown[] = [],
+  options: { live?: boolean; keep?: string } = {}
+): Query<T> {
+  const keep = backend.mode === 'supabase' ? options.keep : undefined
   const [state, setState] = useState<{ data?: T; error: string | null; loading: boolean; syncedAt: number | null }>({
     error: null,
     loading: true,
@@ -70,11 +81,19 @@ export function useQuery<T>(fetcher: () => Promise<T>, deps: unknown[] = [], opt
     fetcher().then(
       (data) => {
         settle()
-        if (current) setState({ data, error: null, loading: false, syncedAt: Date.now() })
+        if (!current) return
+        setState({ data, error: null, loading: false, syncedAt: Date.now() })
+        if (keep) writeCopy(keep, data)
       },
       (e: Error) => {
         settle()
-        if (current) setState((s) => ({ ...s, error: e.message, loading: false }))
+        if (!current) return
+        setState((s) => {
+          const copy = s.data === undefined && keep ? readCopy<T>(keep) : null
+          return copy
+            ? { data: copy.data, error: e.message, loading: false, syncedAt: copy.at }
+            : { ...s, error: e.message, loading: false }
+        })
       }
     )
     return () => {

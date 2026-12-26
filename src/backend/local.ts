@@ -16,6 +16,7 @@ import type {
   WaitlistRow,
 } from './types'
 import { loadDB, mutate, nowIso, resetDemo } from '../domain/store'
+import { clearCopies } from './offlineCopy'
 import { AGE_GROUPS } from '../domain/types'
 import type { DB, Tier, User } from '../domain/types'
 import {
@@ -128,6 +129,8 @@ export function createLocalBackend(): Backend {
       }
     },
     async signOut() {
+      // Nothing of a family's stays on the phone after sign-out (offlineCopy.ts).
+      clearCopies()
       change((db) => {
         if (db.session.userId) audit(db, db.session.userId, 'auth.logout', 'Signed out', nowIso())
         db.session = { userId: null, grantIndex: 0 }

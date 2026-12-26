@@ -26,6 +26,7 @@ import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, T
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
 import { fetchWithTimeout } from './fetchTimeout'
+import { clearCopies, readCopy, writeCopy } from './offlineCopy'
 import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
@@ -44,6 +45,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
   // sign-out call bump() themselves.
   let knownUser: string | null | undefined
   sb.auth.onAuthStateChange((event, session) => {
+    // Signed out anywhere (expiry, another tab): no copy stays on the phone.
+    if (event === 'SIGNED_OUT') clearCopies()
     const user = session?.user.id ?? null
     const changed = event !== 'INITIAL_SESSION' && user !== knownUser
     knownUser = user
@@ -108,6 +111,61 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     return new Map(rows.map((r) => [r.id, r.name]))
   }
 
+  function activeGrantIndex(count: number): number {
+    const stored = Number(localStorage.getItem(GRANT_KEY) ?? '0')
+    return Math.min(Number.isFinite(stored) ? stored : 0, count - 1)
+  }
+
+  // Who's signed in, as the server sees it now (getSession() below adds the
+  // kept copy for when it can't be reached).
+  async function lookUpSession(): Promise<SessionInfo | null> {
+    const { data, error } = await sb.auth.getUser()
+    throwUnlessSignedOut(error)
+    const user = data.user
+    if (!user) return null
+
+    // Profile, grants and daycare names together: one round trip, not
+    // three. The names (a small public table) are only needed for daycare
+    // grants, but asking anyway costs a parent nothing in waiting.
+    const [profiles, grantRows, names] = await Promise.all([
+      select<{ id: string; name: string; email: string; mobile: string | null; willing_to_start_daycare: string | null }[]>(
+        sb.from('profiles').select('id, name, email, mobile, willing_to_start_daycare').eq('id', user.id)
+      ),
+      select<{ role: SessionGrant['role']; daycare_id: string | null }[]>(
+        sb.from('role_grants').select('role, daycare_id').eq('user_id', user.id)
+      ),
+      daycareNames(),
+    ])
+    // Ensure the profile row exists (first sign-in).
+    let profile = profiles[0]
+    if (!profile) {
+      const name = (user.user_metadata?.name as string) ?? user.email ?? 'New parent'
+      await sb.from('profiles').insert({ id: user.id, name, email: user.email ?? '' })
+      profile = { id: user.id, name, email: user.email ?? '', mobile: null, willing_to_start_daycare: null }
+    }
+
+    // No grants = parent: parents self-register; other roles are granted
+    // by the IT Administrator (§7.5).
+    const grants: SessionGrant[] =
+      grantRows.length > 0
+        ? grantRows.map((g) => ({
+            role: g.role,
+            daycareId: g.daycare_id ?? undefined,
+            daycareName: g.daycare_id ? names.get(g.daycare_id) : undefined,
+          }))
+        : [{ role: 'parent' }]
+
+    return {
+      userId: user.id,
+      name: profile.name,
+      email: profile.email,
+      mobile: profile.mobile ?? undefined,
+      willingFlagAt: profile.willing_to_start_daycare,
+      grants,
+      grantIndex: activeGrantIndex(grants.length),
+    }
+  }
+
   return {
     mode: 'supabase',
 
@@ -117,55 +175,26 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     },
 
     // ------------------------------------------------------- session
+    // The session, kept on the phone too (offlineCopy.ts): with no
+    // connection the app opens as the family last signed in, and its pages
+    // show their own kept copies, marked "As of …". A server that says
+    // nobody is signed in clears every copy.
     async getSession(): Promise<SessionInfo | null> {
-      const { data, error } = await sb.auth.getUser()
-      throwUnlessSignedOut(error)
-      const user = data.user
-      if (!user) return null
-
-      // Profile, grants and daycare names together: one round trip, not
-      // three. The names (a small public table) are only needed for daycare
-      // grants, but asking anyway costs a parent nothing in waiting.
-      const [profiles, grantRows, names] = await Promise.all([
-        select<{ id: string; name: string; email: string; mobile: string | null; willing_to_start_daycare: string | null }[]>(
-          sb.from('profiles').select('id, name, email, mobile, willing_to_start_daycare').eq('id', user.id)
-        ),
-        select<{ role: SessionGrant['role']; daycare_id: string | null }[]>(
-          sb.from('role_grants').select('role, daycare_id').eq('user_id', user.id)
-        ),
-        daycareNames(),
-      ])
-      // Ensure the profile row exists (first sign-in).
-      let profile = profiles[0]
-      if (!profile) {
-        const name = (user.user_metadata?.name as string) ?? user.email ?? 'New parent'
-        await sb.from('profiles').insert({ id: user.id, name, email: user.email ?? '' })
-        profile = { id: user.id, name, email: user.email ?? '', mobile: null, willing_to_start_daycare: null }
-      }
-
-      // No grants = parent: parents self-register; other roles are granted
-      // by the IT Administrator (§7.5).
-      const grants: SessionGrant[] =
-        grantRows.length > 0
-          ? grantRows.map((g) => ({
-              role: g.role,
-              daycareId: g.daycare_id ?? undefined,
-              daycareName: g.daycare_id ? names.get(g.daycare_id) : undefined,
-            }))
-          : [{ role: 'parent' }]
-
-      const stored = Number(localStorage.getItem(GRANT_KEY) ?? '0')
-      return {
-        userId: user.id,
-        name: profile.name,
-        email: profile.email,
-        mobile: profile.mobile ?? undefined,
-        willingFlagAt: profile.willing_to_start_daycare,
-        grants,
-        grantIndex: Math.min(Number.isFinite(stored) ? stored : 0, grants.length - 1),
+      try {
+        const session = await lookUpSession()
+        if (session) writeCopy('session', session)
+        else clearCopies()
+        return session
+      } catch (e) {
+        const copy = readCopy<SessionInfo>('session')
+        if (!copy) throw e
+        // The active role is the device's own choice, so it may have changed.
+        return { ...copy.data, grantIndex: activeGrantIndex(copy.data.grants.length) }
       }
     },
     async signOut() {
+      // Copies first, so they're gone even if the sign-out request hangs.
+      clearCopies()
       localStorage.removeItem(GRANT_KEY)
       await sb.auth.signOut()
       bump()

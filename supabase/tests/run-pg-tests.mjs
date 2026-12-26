@@ -1283,7 +1283,9 @@ await test('IT RPCs accept the named arguments src/backend/supabase.ts sends (Po
 await test('every rpc() call in src/backend/supabase.ts names a public function, its arguments, and is callable', async () => {
   const src = readFileSync(join(here, '..', '..', 'src', 'backend', 'supabase.ts'), 'utf8')
   const calls = []
-  const re = /\brpc(?:<[\s\S]*?>)?\(\s*'([a-z_]+)'/g
+  // A type argument never holds parentheses, so a match can't run on from
+  // rpc<T>(fn…) in the helper's own definition to some later <X>('name').
+  const re = /\brpc(?:<[^()]*?>)?\(\s*'([a-z_]+)'/g
   let m
   while ((m = re.exec(src))) {
     let i = re.lastIndex

@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../../backend'
 import { newRequestKey } from '../../backend/requestKey'
+import { fingerprint, readCopy, removeCopy, writeCopy } from '../../backend/offlineCopy'
+import { useSession } from '../../auth'
 import type { FamilyChild } from '../../backend/types'
 import type { AgeGroup, FormField } from '../../domain/types'
 import { ageGroupNeeded } from '../../domain/waitlist'
@@ -65,7 +67,25 @@ export function ApplyPage() {
   // into a new child's (a new key, a second record). `tries` counts sends;
   // `before` is the applications on file before the first try, to recognise
   // the one it made.
-  const request = useRef<{ child: string; key: string; again: FamilyChild | null; tries: number; before: Set<string | null> } | null>(null)
+  //
+  // Kept on the phone until the application is confirmed (Will, 2026-12-26:
+  // a copy on the phone is fine), so a reload, an app restart or leaving and
+  // coming back still resends with the same key. The child is kept as a
+  // fingerprint of the identity, not the name and birthday; `againId` is the
+  // child record applied for again, looked up when My family has loaded.
+  // Removed on sign-out with every other copy (offlineCopy.ts).
+  const { session } = useSession()
+  const keptAs = session ? `pending-request:${session.userId}` : null
+  type Kept = { child: string; key: string; againId: string | null; tries: number; before: (string | null)[] }
+  const request = useRef<{ child: string; key: string; again: FamilyChild | null; againId: string | null; tries: number; before: Set<string | null> } | null>(
+    null
+  )
+  const restored = useRef(false)
+  if (!restored.current && keptAs) {
+    restored.current = true
+    const kept = readCopy<Kept>(keptAs)?.data
+    if (kept?.key) request.current = { child: kept.child, key: kept.key, again: null, againId: kept.againId, tries: kept.tries, before: new Set(kept.before) }
+  }
   const form = useRef<HTMLDivElement>(null)
   const toast = useToast()
 
@@ -77,7 +97,8 @@ export function ApplyPage() {
   // Children who can apply again: their last application closed, no spot.
   const closed = (familyQ.data ?? []).filter((c) => c.applicationStatus === 'withdrawn' && !c.enrolledDaycareName)
   // A child whose application to apply again is still unresolved stays a choice.
-  const pending = request.current?.again
+  const pending =
+    request.current?.again ?? (request.current?.againId ? ((familyQ.data ?? []).find((c) => c.childId === request.current?.againId) ?? null) : null)
   const eligible = pending && !closed.some((c) => c.childId === pending.childId) ? [...closed, pending] : closed
   const existing = eligible.find((c) => c.childId === forChild) ?? null
   const fillFrom = (c: FamilyChild | null) => {
@@ -179,7 +200,7 @@ export function ApplyPage() {
     }
     inFlight.current = true
     setSubmitting(true)
-    const child = existing ? `record:${existing.childId}` : `new:${childName.toLowerCase()}|${dob}`
+    const child = fingerprint(existing ? `record:${existing.childId}` : `new:${childName.toLowerCase()}|${dob}`)
     const same = (c: { name: string; dob: string }) => c.name.trim().toLowerCase() === childName.trim().toLowerCase() && c.dob === dob
     const isThisChild = (c: FamilyChild) => (existing ? c.childId === existing.childId : same(c))
     // The first try landed and its application was withdrawn since (another
@@ -195,16 +216,28 @@ export function ApplyPage() {
         child,
         key: newRequestKey(),
         again: existing,
+        againId: existing?.childId ?? null,
         tries: 0,
         // Applications on file before the first try, to recognise the one it
         // made if an answer is lost (on any try).
         before: new Set((familyQ.data ?? []).map((c) => c.applicationId)),
       }
     request.current.tries += 1
+    if (keptAs)
+      writeCopy<Kept>(keptAs, {
+        child: request.current.child,
+        key: request.current.key,
+        againId: request.current.againId,
+        tries: request.current.tries,
+        before: [...request.current.before],
+      })
     const requestKey = request.current.key
     const retried = request.current.tries > 1
     const before = request.current.before
     const sent = (applicationId: string) => {
+      // Confirmed: the next submission is a new one.
+      if (keptAs) removeCopy(keptAs)
+      request.current = null
       toast.success(
         retried
           ? // The server answers a resend with the first application, as it was

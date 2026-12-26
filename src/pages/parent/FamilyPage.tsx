@@ -1104,7 +1104,11 @@ function OutreachCard({ session }: { session: SessionInfo }) {
 export function FamilyPage() {
   const { t } = useTranslation()
   const { session } = useSession()
-  const family = useQuery(() => backend.getFamily(), [session?.userId], { live: true })
+  // Kept on the phone for opening with no connection (SPEC §7.1), shown "As of …".
+  const family = useQuery(() => backend.getFamily(), [session?.userId], {
+    live: true,
+    keep: session ? `family:${session.userId}` : undefined,
+  })
   usePageTitle(t('family.title', 'My family'))
   const location = useLocation()
   const navigate = useNavigate()
