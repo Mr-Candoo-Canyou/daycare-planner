@@ -166,6 +166,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Fix what an independent review of `00041`–`00042` found. Done 2026-12-26 (`00043`; see the log).
 - [x] From *Later*: the fee sweep against an admin's reorder (reproduced, so fixed). Done 2026-12-26 (`00044`; see the log).
 - [x] From *Later*: duplicate holding-fee records from before `00033`, checked and prevented by a unique index. Done 2026-12-26 (`00045`; see the log).
+- [x] Fix what a second independent review (`00043`–`00045`, the Apply page's kept child) found. Done 2026-12-26 (see the log).
 
 ## Later
 
@@ -202,6 +203,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-26, Fixes from a second independent review** (end-of-week).
+  - A second fresh agent reviewed `6a4178c..fbe7e57` (the Apply page keeping the child of an unresolved submission, `00043`, `00044`, `00045`), with a Playwright harness on the demo and the race script on PostgreSQL 16. **Nothing serious:** no new deadlock or family-facing wait, no behaviour change in the sweeps beyond the daycare lock (only `make_offer`, `move_entry` and IT's `save_daycare` ever wait on it, holding nothing else), no legitimate path that trips `00045`'s index (only `accept_offer` adds a fee record, and two acceptances for one child take turns), all 15 races clear. Two small Apply page problems, both reproduced by the reviewer and fixed here:
+  - **A resend whose answer was lost too said "this application isn't on My family… Try again"** although it was: the page rebuilt its "applications on file before" from the latest refresh, which by then showed the first try's application. It now keeps that set from the first try, so a lost answer on any try finds the application and goes to My family.
+  - **A kept key could answer with an application withdrawn since** (the first try landed, then another tab or device withdrew it; the resend said "Application sent" but the child was on no list). The page now starts a new key when the first try's application shows as withdrawn.
+  - **Checks:** the reviewer's four scenarios on the demo dev server (resend after a lost answer; switching to the sibling; a resend whose answer is lost too, now on My family; withdrawn in between, now a new key and a new open application), console errors 0; the first reviewer's case still one record; retry harness 18; `npm test` 104, `npm run test:db` 113, `npm ci`, demo and Supabase builds, i18n extract (717, no change). Walk at 390 px and 1280 px: 103 steps, none overflow, console errors 0. Not changed (nit): the page reads the kept request during render, which works because every write happens before the same tick's re-render; if the page grows, move it to state.
 
 - **2026-12-26, One current holding fee per child, enforced** (from *Later*) (end-of-week).
   - The *Later* note asked, before any launch from a database that ran pre-`00033` code with real families, to check for children with more than one fee record not lapsed (an old one still "paid" past its year would be lapsed by the sweep and release places the newer one keeps). **Migration `00045`** makes that check automatic and keeps it true: it stops with an explanation if any child has two current (paid or due) records, and otherwise adds a unique index on `holding_fees (child_id) where status in ('paid', 'due')`, a backstop like `00031`'s one-open-application index. Accepting is the only code that adds a record and reuses the current one, and since `00042` two acceptances for one child take turns on the application, so nothing legitimate trips it. Which record a family keeps, if it ever stops, is left to a person (header and `docs/DEPLOYMENT.md` say how); not automated, since it decides real families' places.

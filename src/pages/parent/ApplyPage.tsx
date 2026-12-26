@@ -62,8 +62,10 @@ export function ApplyPage() {
   // birth or record) gets a new key. `again` is the child record applied for
   // again, kept for the retry: once the first try has landed, a refresh
   // shows that child with an open application, and the form must not turn
-  // into a new child's (a new key, a second record). `tries` counts sends.
-  const request = useRef<{ child: string; key: string; again: FamilyChild | null; tries: number } | null>(null)
+  // into a new child's (a new key, a second record). `tries` counts sends;
+  // `before` is the applications on file before the first try, to recognise
+  // the one it made.
+  const request = useRef<{ child: string; key: string; again: FamilyChild | null; tries: number; before: Set<string | null> } | null>(null)
   const form = useRef<HTMLDivElement>(null)
   const toast = useToast()
 
@@ -178,12 +180,30 @@ export function ApplyPage() {
     inFlight.current = true
     setSubmitting(true)
     const child = existing ? `record:${existing.childId}` : `new:${childName.toLowerCase()}|${dob}`
-    if (request.current?.child !== child) request.current = { child, key: newRequestKey(), again: existing, tries: 0 }
+    const same = (c: { name: string; dob: string }) => c.name.trim().toLowerCase() === childName.trim().toLowerCase() && c.dob === dob
+    const isThisChild = (c: FamilyChild) => (existing ? c.childId === existing.childId : same(c))
+    // The first try landed and its application was withdrawn since (another
+    // tab or device): the key would answer with that closed application, so
+    // this is a new submission.
+    const landedThenClosed =
+      request.current?.child === child &&
+      (familyQ.data ?? []).some(
+        (c) => isThisChild(c) && c.applicationId && !request.current!.before.has(c.applicationId) && c.applicationStatus === 'withdrawn'
+      )
+    if (request.current?.child !== child || landedThenClosed)
+      request.current = {
+        child,
+        key: newRequestKey(),
+        again: existing,
+        tries: 0,
+        // Applications on file before the first try, to recognise the one it
+        // made if an answer is lost (on any try).
+        before: new Set((familyQ.data ?? []).map((c) => c.applicationId)),
+      }
     request.current.tries += 1
     const requestKey = request.current.key
     const retried = request.current.tries > 1
-    // Applications on file before this one, to recognise it if the answer is lost.
-    const before = new Set((familyQ.data ?? []).map((c) => c.applicationId))
+    const before = request.current.before
     const sent = (applicationId: string) => {
       toast.success(
         retried
@@ -215,10 +235,7 @@ export function ApplyPage() {
       // request key makes the server answer with the first application.
       if (/AbortError|No answer after/.test(message ?? '')) {
         const family = await backend.getFamily().catch(() => null)
-        const same = (c: { name: string; dob: string }) => c.name.trim().toLowerCase() === childName.trim().toLowerCase() && c.dob === dob
-        const made = family?.find(
-          (c) => c.applicationId && !before.has(c.applicationId) && (existing ? c.childId === existing.childId : same(c))
-        )
+        const made = family?.find((c) => c.applicationId && !before.has(c.applicationId) && isThisChild(c))
         if (made?.applicationId) {
           sent(made.applicationId)
           return
