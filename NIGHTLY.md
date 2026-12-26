@@ -153,6 +153,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Persona review #8's leftover: tell the family when a child moves into an age group one of their daycares doesn't take. Done 2026-12-25 (`00034`; see the log).
 - [x] Fix what an independent review of tonight's work (`00032`–`00034`, the freshness rule) found. Done 2026-12-26 (`00035`; see the log).
 - [x] From *Later*: fewer round trips for signed-in pages on slow connections (production). Done 2026-12-26 (see the log).
+- [x] My family's positions in one call, alongside its other reads (production). Done 2026-12-26 (`00036`; see the log).
 
 ## Later
 
@@ -188,6 +189,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-26, My family's positions in one call** (follows the previous entry; production build only) (end-of-week).
+  - After the previous fix, My family still waited for the family's applications and then asked for each child's positions in turn (`application_positions`, one round trip per child). **Migration `00036`:** `public.family_positions()` returns every active place of the caller's children by gathering `application_positions()` rows (its parent check, positions and open-spot counts unchanged); the adapter asks for it alongside its other reads.
+  - **Measured** (every Supabase answer delayed 2 s): My family with two children **10.5 s → 6.4 s**, with one child 8.5 s → 6.4 s (18.5 s at the start of the night). That's now one round trip for the session check, one for profile and grants, one for the page's data.
+  - **Checks:** `npm run test:db` 100 passed (1 new: the same rows as asking per application, none of them for another parent, nothing without a session; the RPC guard checks the adapter's new call), 97 unit tests, `npm ci`, demo and Supabase builds. Production-adapter harnesses rerun: freshness 22, Renew and Stop 6, sign-in 8. No UI change; the demo is untouched.
+  - Next: see the end-of-session summary.
 
 - **2026-12-26, Fewer round trips for signed-in pages** (from *Later*; production build only) (end-of-week).
   - **Measured first**, with the production build against a fake Supabase that answers every request after 2 s (DevTools' Slow 3G round trip): My family took **18.5 s** to show (35 requests, 6 calls to the auth server), notifications 12.5 s (14 requests). The request log showed why: every component that called `useSession()` ran its own session lookup (the auth server, then the profile, then the grants: three round trips, three times over); My family keyed its data on the user id, which was undefined until the page's own lookup landed, so its first family fetch was thrown away at 12 s and redone; the first auth event of a page load reloaded every query; and every read began with a round trip to the auth server.

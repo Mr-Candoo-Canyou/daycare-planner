@@ -252,7 +252,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async getFamily(): Promise<FamilyChild[]> {
       const me = await uid()
       if (!me) return []
-      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names, capacities, settings] =
+      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names, capacities, settings, familyPositions] =
         await Promise.all([
           select<
             {
@@ -299,6 +299,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           ),
           // The grace period, for when a due fee must be renewed by.
           select<{ grace_days: number }[]>(sb.from('settings').select('grace_days')),
+          // Per-daycare positions come from a definer RPC (§4.2.2): a parent
+          // can't compute them under RLS. All children at once (00036).
+          rpc<
+            { application_id: string; daycare_id: string; rank: number; entry_id: string; list_position: number; total_active: number; open_spots: number }[]
+          >('family_positions'),
         ])
 
       const graceDays = settings[0]?.grace_days ?? 7
@@ -322,13 +327,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         // The most recent application; earlier ones are closed (00015).
         const application =
           applications.filter((a) => a.child_id === child.id).sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))[0] ?? null
-        // Per-daycare positions come from the definer RPC (§4.2.2) — a
-        // parent cannot compute them client-side under RLS.
         let positions: PositionRow[] = []
         if (application) {
-          const rows = await rpc<
-            { daycare_id: string; rank: number; entry_id: string; list_position: number; total_active: number; open_spots: number }[]
-          >('application_positions', { p_application: application.id })
+          const rows = familyPositions.filter((r) => r.application_id === application.id).sort((a, b) => a.rank - b.rank)
           const fee = holdingFees.find((h) => h.child_id === child.id)
           const held = new Set(
             fee ? feeEntries.filter((fe) => fe.holding_fee_id === fee.id).map((fe) => fe.entry_id) : []

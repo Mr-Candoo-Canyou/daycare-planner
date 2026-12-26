@@ -1763,5 +1763,21 @@ await test('the sweeps never make a family wait, and accept_offer takes the fee 
   assert((await pg.query('show lock_timeout')).rows[0].lock_timeout === '0', 'lock_timeout back to the default afterwards')
 })
 
+// --- family positions in one call (00036) ---------------------------------
+await test('family_positions() is every child’s application_positions(), and only the caller’s', async () => {
+  const all = (await as(PAUL, `select * from public.family_positions()`)).rows
+  const apps = (await as(PAUL, `select distinct a.id from applications a join waitlist_entries e on e.application_id = a.id where e.status = 'active'`)).rows
+  assert(apps.length >= 2 && all.length > 0, `Paul has several applications with places (${apps.length})`)
+  const each = []
+  for (const { id } of apps) {
+    for (const r of (await as(PAUL, `select * from public.application_positions('${id}')`)).rows) each.push({ application_id: id, ...r })
+  }
+  const key = (r) => [r.application_id, r.daycare_id, r.rank, r.entry_id, r.list_position, r.total_active, r.open_spots].join('|')
+  assert(JSON.stringify(all.map(key).sort()) === JSON.stringify(each.map(key).sort()), 'the same rows as asking per application')
+  const marcs = (await as(U.marc, `select * from public.family_positions()`)).rows
+  assert(!marcs.some((r) => apps.some((a) => a.id === r.application_id)), 'another parent sees none of them')
+  assert((await as(null, `select * from public.family_positions()`)).rows.length === 0, 'no session, no rows')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

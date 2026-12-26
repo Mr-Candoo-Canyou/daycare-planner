@@ -28,7 +28,7 @@ staging deploy (docs/DEPLOYMENT.md) before inviting users.
 | Frontend (src/domain) | Database (RPC / view) | Access enforced |
 |---|---|---|
 | `submit_application` (ApplyPage inline) | `public.submit_application(name, dob, start, criteria, form_data, ranked[])` | signed-in parent |
-| `globalView` / `positionOf`; open spots in the child's age group (`openSpotsByGroup` at `ageGroupNeeded`, 00012) | `public.application_positions(application_id)` | parent of the application |
+| `globalView` / `positionOf`; open spots in the child's age group (`openSpotsByGroup` at `ageGroupNeeded`, 00012) | `public.application_positions(application_id)`; My family reads every child's at once through `public.family_positions()` (00036), which gathers the same rows | parent of the application (`family_positions`: the caller's own children only) |
 | `orderedWaitlist` + tier labels and tier index (00009) | `public.daycare_waitlist(daycare_id)`; open offers' `expires_at` read from `offers` under `offers_select_daycare` | staff/admin of that daycare; **rank never exposed** |
 | `makeOffer` | `public.make_offer(entry_id)` | daycare admin of the entry's daycare |
 | `acceptOffer` | `public.accept_offer(offer_id, retained[])` | parent of the child |
