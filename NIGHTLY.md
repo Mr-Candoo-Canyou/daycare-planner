@@ -133,13 +133,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Persona review #13: wait-time explainer. Done 2026-12-25 (see the log).
 - [x] Persona review #14: audit log filters, pagination and CSV export. Done 2026-12-25 (`00022`; see the log).
 - [x] **Copy pass** (UX-13). Done 2026-12-25 (`00023`; see the log).
+- [x] From *Later*: revoke the `app` schema's definer helpers from client roles. Done 2026-12-25 (`00024`; see the log).
 
 ## Later
 
 - Narrow staff's direct read of `public.children` once Will answers the retention question. `children_select` lets staff read whole rows (every criterion, `form_data`, `parent_user_id`) for any child ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Since 2026-12-25 the page reads applicants only through `daycare_applicant()` (`00013`, active places only), and the adapter has no daycare-side `from('children')`, so dropping `app.daycare_knows_child(id)` from the policy (or limiting it to active places, or to a retention window) breaks nothing on the page. `npm run test:db` must pass.
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
 - Daycare waitlist rows and the funder's waitlist-by-age-group still take "today" from the server in SQL (`current_date`) and from UTC in the engine, so the two can disagree for a few hours on a child's month-birthday. Switch both to `app.today()` / `iqaluitDate()`, as availability does.
-- The blanket `grant execute on all functions in schema app` in `00003_rls.sql` also covers definer helpers like `app.release_entry()`. Harmless while PostgREST exposes only `public`, but revoke them from client roles for defence in depth (00007 and 00008 already revoke their own helpers). `npm run test:db` must pass.
 - The IT panel's page title could name the open tab ("Audit log · Platform administration"); today every tab shares "Platform administration".
 - Accessibility pass (keyboard, screen reader labels, contrast). Also: modal semantics (`role="dialog"`, focus trap, Escape to close) and one `h1` per page.
 - Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
@@ -163,6 +163,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Close the app schema's definer helpers to clients** (from *Later*) (end-of-week).
+  - *Up next* had only items waiting on Will, so per the end-of-week rules this came from **Later** (no open question behind it).
+  - **What was open:** 00003's `grant execute on all functions in schema app` (and Postgres's default PUBLIC execute on later functions) left six security-definer helpers runnable by `anon` and `authenticated`: `app.audit` (writes an audit entry under the caller's name), `app.notify` (notifies any user), `app.release_entry` (takes any child off any list), and `app.ordered_entries` / `tier_index` / `tier_label` (a daycare's waitlist order and any child's tier, past RLS). PostgREST exposes only `public`, so no client could reach them today; this is defence in depth.
+  - **Migration `00024`** revokes those six from `public`, `anon` and `authenticated` (the owner and the definer RPCs that call them are unaffected; `service_role` keeps its grant). The RLS predicates stay granted, since policies run them as the caller; pure helpers (`age_group`, `today`, `suppress_small`, `offer_deadline_text`, …) stay too.
+  - **Guard test:** a DB test lists every security-definer function in `app` that a client role can run and fails unless it is exactly the seven RLS predicates, so a future migration that forgets its `revoke` is caught. It also checks Leah and Will get "permission denied" from `release_entry`, `audit`, `notify` and `ordered_entries`, and that the entry is untouched.
+  - **Checks:** `npm run test:db` 74 passed (1 new; every RPC test still passes, so nothing relied on the client grant), `npm run test:parity` 0 mismatches, `npm ci`, 75 unit tests, build. No frontend change, so no walk.
+  - Next: from *Later*, the "today" consistency fix (daycare waitlist rows and the funder's per-group counts still use the server's or UTC's date).
 - **2026-12-25, Copy pass** (UX-13) (end-of-week).
   - **Offer deadline in words:** the offer notification (also the SMS text) says "Sign in to respond by Wed 30 Dec at 7:08 p.m." instead of "by 2026-12-30". Both backends build it: engine `offerDeadlineText()` and SQL `app.offer_deadline_text()` (migration `00023`, which redefines `make_offer` from `00014` with only that line changed). Spelled out by hand, so both write "Sep" (ICU's en-GB would say "Sept") and both use Iqaluit's clock; the engine used the device's (`toLocaleDateString`), so a phone set to another zone could have named the wrong day. Unit and DB tests check the same three timestamps (December evening that is already the next day in UTC, a September noon, a July midnight in EDT), and the DB test also runs with the server in Tokyo.
   - **Other dates:** the funder's "flagged" badge uses `formatDate` ("24 Dec 2026", was `2026-12-24` on the device's clock); the offer dialog's "has the start date passed" check uses Iqaluit's today, not UTC's (after 7 p.m. it was already tomorrow).

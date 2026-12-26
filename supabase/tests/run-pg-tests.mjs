@@ -1196,5 +1196,34 @@ await test('offer notifications give the deadline in words, on Iqaluit time, lik
   assert(!/\d{4}-\d{2}-\d{2}/.test(offers[0].body), 'no ISO date')
 })
 
+// --- app helpers closed to clients (00024) -----------------------------------
+await test('clients cannot run the app schema’s definer helpers, only the RLS predicates', async () => {
+  // The only security-definer functions in app that client roles may run:
+  // the predicates RLS policies call as the caller.
+  const PREDICATES = ['daycare_knows_child', 'entry_daycare', 'has_grant', 'is_funder', 'is_it_admin', 'is_parent_of', 'works_at']
+  const open = (await pg.query(`
+    select p.proname, has_function_privilege('anon', p.oid, 'execute') anon_x
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'app' and p.prosecdef
+       and (has_function_privilege('authenticated', p.oid, 'execute') or has_function_privilege('anon', p.oid, 'execute'))
+     order by 1`)).rows.map((r) => r.proname)
+  assert(JSON.stringify(open) === JSON.stringify(PREDICATES), `open definer helpers: ${open.join(', ')}`)
+  const entry = (await pg.query(`select id from public.waitlist_entries where status = 'active' limit 1`)).rows[0].id
+  const daycare = (await pg.query(`select id from public.daycares limit 1`)).rows[0].id
+  for (const sql of [
+    `select app.release_entry('${entry}')`,
+    `select app.audit('forged', 'not me')`,
+    `select app.notify('${U.leah}', 'offer', 'fake offer')`,
+    `select * from app.ordered_entries('${daycare}')`,
+  ]) {
+    await expectError(as(U.leah, sql), 'permission denied')
+    await expectError(as(U.will, sql), 'permission denied')
+  }
+  assert((await pg.query(`select status from public.waitlist_entries where id = '${entry}'`)).rows[0].status === 'active', 'entry untouched')
+  // The RPCs that use them still work (they run as the owner).
+  const pos = await as(U.leah, `select count(*)::int n from public.waitlist_entries`)
+  assert(pos.rows[0].n >= 0, 'RLS predicates still callable')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
