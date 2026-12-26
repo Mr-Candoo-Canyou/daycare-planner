@@ -156,6 +156,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] My family's positions in one call, alongside its other reads (production). Done 2026-12-26 (`00036`; see the log).
 - [x] Daycare staff's session in one round trip fewer (production). Done 2026-12-26 (see the log).
 - [x] Fix what a second independent review found (`00035`–`00036`, the shared session). Done 2026-12-26 (`00037`; see the log).
+- [x] A time limit on Supabase requests, so a hung one can be retried (production). Done 2026-12-26 (see the log).
 
 ## Later
 
@@ -191,6 +192,10 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-26, A time limit on every Supabase request** (from the second review's minor notes; production build only) (end-of-week).
+  - On a flaky mobile connection a request can hang with no answer and no error. A live view then waited for it indefinitely: its timed refresh held back (it waits for the one in flight), and "bringing it up to date…" offered nothing to tap. Now every Supabase request gives up after **30 s** (`src/backend/fetchTimeout.ts`, passed to the client as its fetch; built from AbortController and setTimeout because Android WebView 100, in SPEC §7.8, has neither `AbortSignal.timeout()` nor `any()`), so the page says it couldn't be brought up to date and offers "Try again"; the "bringing it up to date…" note now has "Try again" as well. Realtime's websocket isn't affected.
+  - **Checks:** 99 unit tests (2 new, fake timers: fails at exactly 30 s, not a millisecond before; answers pass through; the caller's own abort still works), `npm run test:db` 101 passed, `npm ci`, demo and Supabase builds, i18n extract (714 strings, no change). Freshness harness 24 (2 new: a request with no answer fails after 30 s with Try again, which brings the page back); sign-in 8, role switch 4, Renew and Stop 6; axe on the offline note: no violations; latency figures unchanged (6.4 s). Walk at 390 px and 1280 px: 103 steps, none overflow, console errors 0.
 
 - **2026-12-26, Fixes from a second independent review** (end-of-week).
   - A second fresh agent reviewed `77ee922..48a3ea8` (`00035`, `00036`, the shared session, the adapter's auth changes) and ran the auth flows against a fake Supabase in Playwright, old and new builds side by side. It found **no security, privacy or auth problems** (password and magic-link sign-in, expiry, offline start, sign-out all fine; `uid()` from the stored session only narrows client-side filters, RLS still checks the token), and two real problems in my `00035`, both reproduced on PostgreSQL 16:

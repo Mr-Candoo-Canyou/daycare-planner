@@ -70,13 +70,12 @@ export function LiveView({ q, changed, children }: { q: Query<unknown>; changed:
         <p>
           <span className="font-medium">{t('fresh.asOf', 'As of {{when}}', { when })}</span> — {why} {changed}
         </p>
-        {state !== 'old' && (
-          <div className="mt-2">
-            <Button variant="secondary" onClick={q.reload}>
-              {t('fresh.retry', 'Try again')}
-            </Button>
-          </div>
-        )}
+        {/* Also while it's being brought up to date: a stuck request can be retried. */}
+        <div className="mt-2">
+          <Button variant="secondary" onClick={q.reload}>
+            {t('fresh.retry', 'Try again')}
+          </Button>
+        </div>
       </Note>
     )
   }

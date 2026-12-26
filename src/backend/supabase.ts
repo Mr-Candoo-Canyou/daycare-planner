@@ -25,12 +25,14 @@ import type {
 import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, Tier } from '../domain/types'
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
+import { fetchWithTimeout } from './fetchTimeout'
 import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
 
 export function createSupabaseBackend(url: string, anonKey: string): Backend {
-  const sb: SupabaseClient = createClient(url, anonKey)
+  // Every request gets a time limit, so a hung one fails and can be retried.
+  const sb: SupabaseClient = createClient(url, anonKey, { global: { fetch: fetchWithTimeout() } })
 
   const listeners = new Set<() => void>()
   const bump = () => listeners.forEach((cb) => cb())
