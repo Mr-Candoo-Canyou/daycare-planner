@@ -1249,5 +1249,21 @@ await test('a child’s age group now follows Iqaluit’s date, not the server�
   assert(distinguished, 'no time zone put the server on a different date from Iqaluit')
 })
 
+// --- the IT panel's RPCs answer to the names the adapter sends ---------------
+await test('IT RPCs accept the named arguments src/backend/supabase.ts sends (PostgREST calls by name)', async () => {
+  // Same names and shapes as the adapter's rpc() calls, so renaming a
+  // parameter in SQL breaks this test, not production.
+  const id = (await as(U.will, `select public.save_daycare(p_id => null, p_profile => $1::jsonb) as id`, [JSON.stringify({ name: 'Named Args Daycare', capacity: { infant: 0, toddler: 1, preschool: 1 } })])).rows[0].id
+  await as(U.will, `select public.save_daycare(p_id => $1::uuid, p_profile => $2::jsonb)`, [id, JSON.stringify({ name: 'Named Args Daycare', capacity: { infant: 1, toddler: 1, preschool: 1 } })])
+  const tpl = (await as(U.will, `select public.save_template(p_id => null, p_template => $1::jsonb) as id`, [JSON.stringify({ name: 'Named Args Template', description: '', tiers: [{ kind: 'general', label: 'Everyone' }] })])).rows[0].id
+  await as(U.will, `select public.remove_template(p_id => $1::uuid)`, [tpl])
+  const page = (await as(U.will, `select public.audit_search(p_filter => $1::jsonb, p_offset => 0, p_limit => 50) as r`, [JSON.stringify({ action: 'template.removed' })])).rows[0].r
+  assert(page.total >= 1 && Array.isArray(page.rows) && Array.isArray(page.actions), JSON.stringify(page).slice(0, 200))
+  const rows = (await as(U.will, `select public.audit_export(p_filter => $1::jsonb) as r`, [JSON.stringify({ action: 'daycare.updated' })])).rows[0].r
+  assert(Array.isArray(rows) && rows.length >= 1, 'export by name')
+  await as(U.will, `select public.grant_role(p_user => $1::uuid, p_role => 'staff', p_daycare => $2::uuid)`, [U.marc, id])
+  await as(U.will, `select public.revoke_role(p_user => $1::uuid, p_role => 'staff', p_daycare => $2::uuid)`, [U.marc, id])
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

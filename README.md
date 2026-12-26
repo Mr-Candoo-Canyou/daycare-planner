@@ -45,7 +45,7 @@ src/
 supabase/
   migrations/       Production schema, RLS policies, business-logic RPCs (§7.3)
   functions/        Edge Functions: notify (Twilio/FCM/email), expire-offers
-  tests/            75 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places + per-group open spots + per-group offers + the daycare applicant view + re-rank and re-apply + daycare notifications + banded public waitlist sizes + funder headline numbers + IT role grants + daycare onboarding + template library editing + audit log search and export + the offer deadline's wording + app helpers closed to clients + age groups on Iqaluit's date against real Postgres;
+  tests/            76 tests: migrations + RLS + column grants + cascade + availability + declined/unanswered offers + tier boundaries + ineligible places + per-group open spots + per-group offers + the daycare applicant view + re-rank and re-apply + daycare notifications + banded public waitlist sizes + funder headline numbers + IT role grants + daycare onboarding + template library editing + audit log search and export + the offer deadline's wording + app helpers closed to clients + age groups on Iqaluit's date + the IT RPCs called by name, as PostgREST does, against real Postgres;
                     availability-parity.ts checks both backends agree (npm run test:parity)
 docs/
   DEPLOYMENT.md     Hetzner + self-hosted Supabase runbook (§7.1–7.4, §7.8)

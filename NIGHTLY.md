@@ -139,6 +139,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] From *Later*: the IT panel's page title names the open tab. Done 2026-12-25 (see the log).
 - [x] From *Later*: funder report as PDF (SPEC §4.8), by print. Done 2026-12-25 (see the log).
 - [x] Found by the walk: the last undersized tap targets and small text (priority rules, sign-in, daycare page, directory, funder). Done 2026-12-25 (see the log).
+- [x] Check tonight's IT panel work through the Supabase adapter, and guard the RPC argument names. Done 2026-12-25 (see the log).
 
 ## Later
 
@@ -167,6 +168,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Tonight's IT RPCs checked through the Supabase adapter** (end-of-week).
+  - Tonight added five RPCs the production adapter calls (`save_daycare`, `save_template`, `remove_template`, `audit_search`, `audit_export`). The DB tests called them positionally, but PostgREST calls functions **by argument name**, so a mismatch between `src/backend/supabase.ts` and the SQL would only show in production.
+  - **New DB test:** calls each of them, plus `grant_role` / `revoke_role`, with named arguments exactly as the adapter sends them (`p_id`, `p_profile`, `p_template`, `p_filter`, `p_offset`, `p_limit`, `p_user`, `p_role`, `p_daycare`). Renaming a parameter in SQL now fails `npm run test:db`.
+  - **Browser check of the adapter** (throwaway, not committed): the app built against a fake Supabase URL, with Playwright answering the REST and RPC calls, signed in as an IT administrator. 13 checks: the panel loads; adding and editing a daycare send `save_daycare` with `{p_id, p_profile}` (null id for a new one, the daycare's id for an edit, capacity and languages as typed); adding and removing a template send `save_template {p_id, p_template}` and `remove_template {p_id}`; the audit page reads `audit_search {p_filter: {}, p_offset: 0, p_limit: 50}`, "Older →" asks for offset 50, a filter goes to the server and starts again at 0, the CSV download sends `audit_export {p_filter}` with the filters; the "system" actor shows as "System"; no page errors.
+  - **Production bundle:** the Supabase build's directory loads 205 KB of gzipped JS (the demo build: 157 KB), inside SPEC §7.8's 250 KB.
+  - **Checks:** `npm run test:db` 76 passed (1 new), `npm ci`, 76 unit tests, build. No app change.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Last undersized tap targets and small text** (found by the walk) (end-of-week).
   - The walk's own numbers pointed here: besides the hidden skip link, the only phone tap targets under 44 px were on **priority rules** (tier name fields 22 px, the custom-tier menu 33 px), the **demo sign-in** buttons (40 px) and the daycare page's **"← Back to directory"** (17 px); text under 13 px was mostly on sign-in, priority rules, the directory and the funder page.
   - **Priority rules** (not part of any earlier pass): tier names are full input fields (44 px on touch, a visible border, same width on every row); "Matches: …" under each is `text-sm`; the custom tier is a labelled form (Field + input styles), Enter adds it, and its menu drops the "Matches:" prefix since it sits under "Who it matches". Renaming, moving and adding work as before.
