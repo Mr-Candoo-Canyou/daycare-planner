@@ -165,6 +165,13 @@ export function ApplyPage() {
     }
     inFlight.current = true
     setSubmitting(true)
+    // Applications on file before this one, to recognise it if the answer is lost.
+    const before = new Set((familyQ.data ?? []).map((c) => c.applicationId))
+    const sent = (applicationId: string) => {
+      toast.success(t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: childName }))
+      // My family brings the new child into view (and highlights it).
+      navigate('/family', { state: { newApplicationId: applicationId } })
+    }
     try {
       const criteria = {
         indigenous: !!values.indigenous,
@@ -176,20 +183,34 @@ export function ApplyPage() {
       const applicationId = existing
         ? await backend.reapply(existing.childId, { desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds })
         : await backend.submitApplication({ name: childName, dob, desiredStartDate: start, criteria, formData, rankedDaycareIds: rankedIds })
-      toast.success(t('apply.submitted', 'Application sent. {{child}} is on the waitlists you ranked, free of charge.', { child: childName }))
-      // My family brings the new child into view (and highlights it).
-      navigate('/family', { state: { newApplicationId: applicationId } })
+      sent(applicationId)
     } catch (e) {
-      inFlight.current = false
-      setSubmitting(false)
       const message = (e as Error).message
       // No answer in time (src/backend/fetchTimeout.ts): the server may
-      // still have saved it, and sending it again would apply twice.
-      if (/AbortError|No answer after/.test(message ?? ''))
-        setFailed(
-          t('apply.noAnswer', 'The server didn’t answer in time, so it isn’t clear whether this went through. Check My family before sending it again.')
+      // still have saved it, and sending it again would apply twice. Look
+      // for an application that wasn't on file before, for this child.
+      if (/AbortError|No answer after/.test(message ?? '')) {
+        const family = await backend.getFamily().catch(() => null)
+        const same = (c: { name: string; dob: string }) => c.name.trim().toLowerCase() === childName.trim().toLowerCase() && c.dob === dob
+        const made = family?.find(
+          (c) => c.applicationId && !before.has(c.applicationId) && (existing ? c.childId === existing.childId : same(c))
         )
-      else setFailed(message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+        if (made?.applicationId) {
+          sent(made.applicationId)
+          return
+        }
+        inFlight.current = false
+        setSubmitting(false)
+        setFailed(
+          family
+            ? t('apply.noAnswerNotFound', 'The server didn’t answer in time, and this application isn’t on My family, so it doesn’t look like it went through. Try again.')
+            : t('apply.noAnswer', 'The server didn’t answer in time, so it isn’t clear whether this went through. Check My family before sending it again.')
+        )
+        return
+      }
+      inFlight.current = false
+      setSubmitting(false)
+      setFailed(message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
     }
   }
 

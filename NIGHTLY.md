@@ -160,6 +160,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Realtime never fired in production: no table was in the `supabase_realtime` publication. Done 2026-12-26 (`00038`; see the log).
 - [x] From *Later*, the realistic part of the lock-order note: a daycare marking a child ineligible while the family answers that daycare's offer. Done 2026-12-26 (`00039`; see the log).
 - [x] Fix what a third independent review found (`00037`–`00039`, the time limit, the role switch). Done 2026-12-26 (`00040`; see the log).
+- [x] A submission whose answer is lost isn't sent twice (production). Done 2026-12-26 (see the log).
 
 ## Later
 
@@ -177,7 +178,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Queueing writes made offline (SPEC §7.1, §7.3: "queued writes in IndexedDB"). For v1 the writes are offers, acceptances, declines and leaving lists, which shouldn't go through late without the person seeing the result, so this is mostly the v2 attendance sheet's.
 - Lock order, found by the 2026-12-26 reviews: since `00040` every path locks a place's open offer before the place (`release_entry`, `mark_ineligible`, accept and decline), and the fee sweep yields to families (`00035`, `00037`). Five races reproduced on PostgreSQL 16 are gone. What's left is untested, not known: a full audit would make every per-child function lock the application first; worth a look before launch, with the staging race checks above.
 - Duplicate holding-fee records from before `00033` aren't cleaned up: an old paid record past its year that shares places with a newer one would release them when it lapses. Nothing is live yet, so there's no such data; if the platform launches from a database that ran earlier migrations with real families, check for children with more than one fee record not lapsed.
-- A double application after a timeout: if "Submit application" gets no answer in 30 s, the page now says it isn't clear whether it went through and to check My family first, but nothing on the server stops a second submission for the same child (`submit_application` has no duplicate check). Options: refuse a new child with the same name and date of birth as one of the parent's children with an open application, or an idempotency key sent with the submission.
+- A double application after a timeout, server side: since 2026-12-26 the Apply page recognises a submission whose answer was lost (it re-reads My family and finds the new application), so the usual case is handled. Nothing on the server stops a second submission for the same child if someone sends it twice anyway (`submit_application` has no duplicate check); an idempotency key sent with each submission would, with no visible change.
 - v2 operations modules (SPEC §7.7): enrolled-child management, attendance, staff scheduling, subsidy tracking.
 
 ## Questions for Will
@@ -197,6 +198,10 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-26, A lost answer to "Submit application" isn't sent twice** (follows the previous entry; production build only) (end-of-week).
+  - If the 30 s limit passes with no answer, the server may still have saved the application. The Apply page now re-reads My family and looks for an application that wasn't on file before, for this child (the same child record when applying again; otherwise the same name and date of birth). Found: it's treated as sent ("Application sent", on to My family). Not found: "The server didn't answer in time, and this application isn't on My family, so it doesn't look like it went through. Try again." (an unanswered request is rolled back by Supabase's 8 s statement limit long before 30 s). If My family can't be read either: "…it isn't clear whether this went through. Check My family before sending it again."
+  - **Checks:** a production-adapter harness (fake Supabase, faked clock) submits a new child twice over: once where the server saves it and the answer never arrives (treated as sent, on My family with the new child, one submission), once where nothing arrives (stays on the form, says so, Submit enabled again, one submission): 10 checks. 100 unit tests, `npm run test:db` 104, demo and Supabase builds, i18n extract (716 strings). Walk at 390 px and 1280 px: 103 steps, none overflow, console errors 0.
 
 - **2026-12-26, Fixes from a third independent review** (end-of-week).
   - A third fresh agent reviewed `48a3ea8..0b966a6` and confirmed its findings by running them. No privacy problem, no sign-out regression. Two real problems, both mine:
