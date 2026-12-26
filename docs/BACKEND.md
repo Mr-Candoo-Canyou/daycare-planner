@@ -126,7 +126,7 @@ enforced per-grant by RLS regardless of the selected context.
   `src/components/Freshness.tsx`) instead of showing an empty page.
 - `audit_log` is append-only — there is no UPDATE/DELETE grant or policy.
 - Every IT change is audited (00027): system settings and new form versions by triggers, under the caller's name; daycares, policy templates, role grants and daycare tiers have no direct write grant for client roles, only their audited RPCs.
-- A parent's outreach consent (flag / unflag) is audited by a trigger on `profiles` (00028), as in the demo. The demo's `auth.login` / `auth.logout` entries have no SQL twin: Supabase Auth keeps its own sign-in log.
+- A parent's outreach consent (flag / unflag) is audited by a trigger on `profiles` (00028), as in the demo. Sign-ins, sign-outs, sign-ups and password resets (SPEC §7.5) are copied from Supabase Auth's own log (`auth.audit_log_entries`) into `audit_log` by a trigger (00047), with the demo's action names (`auth.login`, `auth.logout`, plus `auth.signup`, `auth.password_reset`, `auth.password_changed`); it depends on Supabase internals, so check it after each upgrade.
 - Availability is derived, never stored, and the public sees it as a status
   per age group only. No anon-callable function returns enrolment or
   open-spot counts (`app.group_counts()` is revoked from every client role).

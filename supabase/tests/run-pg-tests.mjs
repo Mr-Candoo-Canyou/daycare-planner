@@ -32,6 +32,11 @@ await pg.exec(`
   grant execute on function auth.uid() to anon, authenticated, service_role;
   -- Every Supabase instance has this (empty) publication for Realtime.
   create publication supabase_realtime;
+  -- Supabase Auth's own log (GoTrue writes one row per auth event).
+  create table auth.audit_log_entries (
+    instance_id uuid, id uuid not null primary key, payload json,
+    created_at timestamptz default now(), ip_address varchar(64) not null default ''
+  );
 `)
 
 // --- apply migrations -----------------------------------------------------
@@ -2028,6 +2033,33 @@ await test('the age-out sweep takes the daycares of the places it marks before m
   const begin = d.indexOf('  begin')
   assert(begin > 0 && daycares > begin && daycares < update, `daycares ${daycares}, update ${update}`)
   assert(/lock_timeout/.test(d) && /exception when lock_not_available or deadlock_detected then\s+return 0/.test(d), 'still yields')
+})
+
+// --- sign-in events in the audit log (00047) ----------------------------------
+await test('Supabase Auth’s sign-in events reach the app’s audit log, under the account', async () => {
+  const gotrue = (action, actor) => pg.query(
+    `insert into auth.audit_log_entries (id, payload) values (gen_random_uuid(), $1::json)`,
+    [JSON.stringify({ action, actor_id: actor, actor_username: 'leah@example.com', log_type: 'account', traits: { provider: 'email' } })])
+  const before = (await pg.query(`select coalesce(max(id), 0) m from public.audit_log`)).rows[0].m
+  await gotrue('login', U.leah)
+  await gotrue('token_refreshed', U.leah)
+  await gotrue('user_recovery_requested', U.leah)
+  await gotrue('user_updated_password', U.leah)
+  await gotrue('logout', U.leah)
+  await gotrue('login', 'not-a-uuid')
+  const rows = (await pg.query(`select actor, action, detail from public.audit_log where id > $1 order by id`, [before])).rows
+  assert(JSON.stringify(rows.map((r) => [r.actor, r.action, r.detail])) === JSON.stringify([
+    [U.leah, 'auth.login', 'Signed in'],
+    [U.leah, 'auth.password_reset', 'Asked to reset the password'],
+    [U.leah, 'auth.password_changed', 'Changed the password'],
+    [U.leah, 'auth.logout', 'Signed out'],
+  ]), `copied: ${JSON.stringify(rows)}`)
+  // A bad actor id is skipped, and never stops the sign-in itself.
+  assert((await pg.query(`select count(*)::int n from auth.audit_log_entries where payload->>'actor_id' = 'not-a-uuid'`)).rows[0].n === 1, 'the auth row still went in')
+  // IT administrators see them; parents still read no audit log.
+  const it = (await as(U.will, `select public.audit_search('{"action":"auth.login"}'::jsonb, 0, 50) r`)).rows[0].r
+  assert(JSON.stringify(it).includes('auth.login'), 'IT finds it in the audit search')
+  assert((await as(U.leah, `select count(*)::int n from public.audit_log`)).rows[0].n === 0, 'a parent reads none')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)
