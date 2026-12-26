@@ -12,6 +12,11 @@
 // and compares counts and statuses for every daycare and age group. Each run
 // uses a different database time zone: "today" must be Iqaluit's date in
 // both backends, never the server's.
+//
+// Also compares the offer deadline's wording (00023: app.offer_deadline_text
+// against offerDeadlineText), which goes out by SMS from both backends, on
+// moments across every month, both DST changes and midnight/noon, with the
+// server in a far-off time zone.
 // Run: npm run test:parity
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -19,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { buildSeed } from '../../src/domain/seed'
-import { availabilityByGroup, groupCounts, nextEligible } from '../../src/domain/waitlist'
+import { availabilityByGroup, groupCounts, nextEligible, offerDeadlineText } from '../../src/domain/waitlist'
 import { AGE_GROUPS } from '../../src/domain/types'
 import type { DB, GroupStatus } from '../../src/domain/types'
 
@@ -219,6 +224,31 @@ for (let run = 0; run < RANDOM_RUNS; run++) {
   compared += db.daycares.length * AGE_GROUPS.length
   await pg.close()
 }
+// Offer deadline wording, the same in both backends whatever the server's zone.
+let deadlineMismatches = 0
+const moments: string[] = []
+{
+  // Every 97 minutes through 2026–2027 (all months, hours and both DST
+  // changes in each year), plus the minutes either side of each DST change.
+  for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2028, 0, 1); t += 97 * 60000) moments.push(new Date(t).toISOString())
+  for (const iso of ['2026-03-08T06:59:00Z', '2026-03-08T07:00:00Z', '2026-11-01T05:59:00Z', '2026-11-01T06:00:00Z', '2027-03-14T06:59:00Z', '2027-03-14T07:00:00Z'])
+    moments.push(iso)
+  const pg = await freshDatabase('Pacific/Kiritimati')
+  const sql = (await pg.query<{ t: string; w: string }>(
+    `select t::text, app.offer_deadline_text(t) w from unnest($1::timestamptz[]) with ordinality as x(t, i) order by i`,
+    [moments]
+  )).rows
+  sql.forEach((r, i) => {
+    const want = offerDeadlineText(moments[i])
+    if (r.w !== want) {
+      deadlineMismatches += 1
+      if (deadlineMismatches <= 5) console.log(`MISMATCH deadline ${moments[i]}: sql "${r.w}" engine "${want}"`)
+    }
+  })
+  await pg.close()
+}
+console.log(`${moments.length} offer deadlines worded (${deadlineMismatches} mismatches)`)
+mismatches += deadlineMismatches
 console.log(`${compared} age-group statuses compared (${JSON.stringify(seen)})`)
 console.log(`${nextSeen.compared} next-eligible picks compared (${JSON.stringify(nextSeen)})`)
 console.log(`${groupNextSeen.compared} per-age-group picks compared (${JSON.stringify(groupNextSeen)})`)

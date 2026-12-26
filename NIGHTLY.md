@@ -143,6 +143,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Guard every adapter `rpc()` against the SQL, and close sign-in RPCs to signed-out visitors. Done 2026-12-25 (`00026`; see the log).
 - [x] Audit every IT change in production too (settings, form; no direct writes past the audited RPCs). Done 2026-12-25 (`00027`; see the log).
 - [x] Audit outreach consent changes in production too. Done 2026-12-25 (`00028`; see the log).
+- [x] Parity for the offer deadline's wording across DST. Done 2026-12-25 (see the log).
 
 ## Later
 
@@ -172,6 +173,10 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Offer deadline wording in the parity test** (end-of-week).
+  - The SMS deadline text ("Wed 30 Dec at 7:08 p.m.", `00023`) is built separately in each backend, and the unit and DB tests only pinned three moments. `npm run test:parity` now words **10,844 moments** both ways (every 97 minutes through 2026–2027, so every month, hour and both DST changes each year, plus the minutes either side of each change) with the database in Pacific/Kiritimati: 0 mismatches. Mutation-checked: spelling September "Sept" in the engine shows up straight away.
+  - **Checks:** `npm run test:parity` passes, `npm ci`, 76 unit tests, build. Test-only change.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Outreach consent audited in production too** (end-of-week).
   - Compared every action the demo audits with what SQL audits. One real gap was left after `00027`: a parent flagging or unflagging themselves for funder outreach (SPEC §4.8.1, the consent that lets funders see their name and contact details) was audited in the demo ("outreach.flagged" / "outreach.unflagged") but not in production, where the adapter updates `profiles.willing_to_start_daycare` directly.
   - **Migration `00028`:** a definer trigger on that column writes the same entries, under the parent's own name, only when consent actually changes (re-flagging or editing the phone number adds nothing).
