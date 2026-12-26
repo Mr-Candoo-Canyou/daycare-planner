@@ -55,7 +55,7 @@ function DemoLogin({ navigate, t, next }: { navigate: (to: string) => void; t: (
         {(users.data ?? []).map((u) => (
           <Card key={u.id} className="cursor-pointer transition-shadow hover:shadow-md">
             <button
-              className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+              className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 text-left"
               onClick={async () => {
                 await backend.signInDemo(u.id)
                 // A page this account can't use sends it on to its own home.
@@ -64,7 +64,7 @@ function DemoLogin({ navigate, t, next }: { navigate: (to: string) => void; t: (
             >
               <div>
                 <div className="font-medium text-arctic-800">{u.name}</div>
-                <div className="text-xs text-slate-500">{u.email}</div>
+                <div className="text-sm text-slate-600">{u.email}</div>
               </div>
               <div className="flex flex-wrap gap-1">
                 {u.grants.map((g, i) => (

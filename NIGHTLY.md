@@ -138,6 +138,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] From *Later*: accessibility pass, automated part (axe-core on every page and key dialogs, plus keyboard checks). Done 2026-12-25 (see the log).
 - [x] From *Later*: the IT panel's page title names the open tab. Done 2026-12-25 (see the log).
 - [x] From *Later*: funder report as PDF (SPEC §4.8), by print. Done 2026-12-25 (see the log).
+- [x] Found by the walk: the last undersized tap targets and small text (priority rules, sign-in, daycare page, directory, funder). Done 2026-12-25 (see the log).
 
 ## Later
 
@@ -166,6 +167,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Last undersized tap targets and small text** (found by the walk) (end-of-week).
+  - The walk's own numbers pointed here: besides the hidden skip link, the only phone tap targets under 44 px were on **priority rules** (tier name fields 22 px, the custom-tier menu 33 px), the **demo sign-in** buttons (40 px) and the daycare page's **"← Back to directory"** (17 px); text under 13 px was mostly on sign-in, priority rules, the directory and the funder page.
+  - **Priority rules** (not part of any earlier pass): tier names are full input fields (44 px on touch, a visible border, same width on every row); "Matches: …" under each is `text-sm`; the custom tier is a labelled form (Field + input styles), Enter adds it, and its menu drops the "Matches:" prefix since it sits under "Who it matches". Renaming, moving and adding work as before.
+  - **Elsewhere:** sign-in buttons are 44 px with emails at `text-sm`; "Back to directory" is 44 px tall on touch; directory addresses and the funder's notes and parent contacts are `text-sm text-slate-600` (the UI kit keeps `text-xs` for incidental metadata).
+  - **Measured:** phone tap targets under 44 px across the walk: 69 of 866 (8 %) → 52 of 866 (6 %), and every one left is the visually hidden skip link (one per screen). Small text: sign-in 15 → 0, priority rules 13 → 0, funder 9 → 5 (badges and the sent-messages label), directory 5 → 0.
+  - **Checks:** `npm ci`, 76 unit tests, build, i18n extract (684 strings, no change). Walk at 390 px and 1280 px: every step passes, none overflows, console errors 0. A throwaway Playwright script (not committed) ran 14 checks at both widths: 44 px sign-in buttons and tier fields, rename by Enter with its toast, a custom tier added by Enter through its confirm dialog, no overflow, no page errors.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Funder report as PDF, by print** (from *Later*) (end-of-week).
   - SPEC §4.8: "export to CSV or PDF for grant reporting". The funder page has a **"Print or save as PDF"** button next to Refresh; it opens the browser's print dialog, where every current browser offers "Save as PDF". No PDF library or service was added.
   - **Print layout:** the app header, navigation, demo banner, footer, toasts and every button are hidden; the network's name heads the page; cards lose their shadows and don't split across pages; the two tables stack. The **outreach section (flagged parents' names and contact details, and the broadcast form) never prints**, so a grant report carries aggregates only; a printed note says so and repeats the "<5" rule. The demo's report fits on one Letter page.

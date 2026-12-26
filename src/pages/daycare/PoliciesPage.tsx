@@ -5,8 +5,8 @@ import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { Tier, TierKind } from '../../domain/types'
 import { TIER_KINDS } from '../../domain/types'
-import { tierKindLabel } from '../../components/tierKinds'
-import { Badge, Button, Card, ConfirmDialog, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
+import { tierKindLabel, tierKindShort } from '../../components/tierKinds'
+import { Badge, Button, Card, ConfirmDialog, Field, inputClass, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
 import { usePageTitle } from '../../components/usePageTitle'
 
 type PlainTier = Omit<Tier, 'id'>
@@ -233,9 +233,9 @@ export function PoliciesPage() {
             <li key={tier.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2">
               <div className="flex min-w-48 flex-1 items-center gap-2">
                 <Badge tone="arctic">#{i + 1}</Badge>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1 sm:max-w-md">
                   <input
-                    className="w-full rounded border border-transparent px-1 text-sm font-medium hover:border-slate-300"
+                    className={`${inputClass} font-medium`}
                     aria-label={t('policies.tierName', 'Name of tier #{{pos}}', { pos: i + 1 })}
                     defaultValue={tier.label}
                     disabled={saving}
@@ -248,7 +248,7 @@ export function PoliciesPage() {
                       if (e.key === 'Enter') e.currentTarget.blur()
                     }}
                   />
-                  <div className="px-1 text-xs text-slate-500">{kindLabel[tier.kind]}</div>
+                  <div className="mt-1 px-1 text-sm text-slate-600">{kindLabel[tier.kind]}</div>
                 </div>
               </div>
               <div className="ml-auto flex shrink-0 gap-1">
@@ -283,7 +283,7 @@ export function PoliciesPage() {
             </li>
           ))}
         </ol>
-        <p className="mt-2 text-xs text-slate-500">
+        <p className="mt-2 text-sm text-slate-600">
           {t('policies.tierNote', 'Tip: keep a “General waitlist” catch-all tier last so every applicant lands in a tier.')}
         </p>
       </Card>
@@ -294,7 +294,7 @@ export function PoliciesPage() {
           {templates.map((tpl) => (
             <div key={tpl.id} className="rounded-lg border border-slate-200 p-3">
               <div className="text-sm font-medium">{tpl.name}</div>
-              <div className="mb-2 text-xs text-slate-500">{tpl.description}</div>
+              <div className="mb-2 text-sm text-slate-600">{tpl.description}</div>
               <Button variant="secondary" disabled={saving} onClick={() => askTemplate(tpl)}>
                 {t('policies.addTemplate', 'Add tiers')}
               </Button>
@@ -305,33 +305,30 @@ export function PoliciesPage() {
 
       <Card className="mt-4">
         <h2 className="mb-2 font-semibold text-arctic-800">{t('policies.custom', 'Create a custom tier')}</h2>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="text-sm">
-            <span className="mb-1 block text-xs font-medium text-slate-500">{t('policies.customLabel', 'Tier label')}</span>
-            <input
-              className="rounded-lg border border-slate-300 px-2 py-1.5"
-              value={customLabel}
-              onChange={(e) => setCustomLabel(e.target.value)}
-            />
-          </label>
-          <label className="text-sm">
-            <span className="mb-1 block text-xs font-medium text-slate-500">{t('policies.customMatch', 'Who it matches')}</span>
-            <select
-              className="rounded-lg border border-slate-300 px-2 py-1.5"
-              value={customKind}
-              onChange={(e) => setCustomKind(e.target.value as TierKind)}
-            >
+        {/* A form, so Enter in the label adds the tier. */}
+        <form
+          className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (customLabel.trim() && !saving) askCustom()
+          }}
+        >
+          <Field label={t('policies.customLabel', 'Tier label')}>
+            <input className={inputClass} value={customLabel} onChange={(e) => setCustomLabel(e.target.value)} autoComplete="off" />
+          </Field>
+          <Field label={t('policies.customMatch', 'Who it matches')}>
+            <select className={inputClass} value={customKind} onChange={(e) => setCustomKind(e.target.value as TierKind)}>
               {TIER_KINDS.map((k) => (
                 <option key={k} value={k}>
-                  {kindLabel[k]}
+                  {tierKindShort(t, k)}
                 </option>
               ))}
             </select>
-          </label>
-          <Button disabled={!customLabel.trim() || saving} onClick={askCustom}>
+          </Field>
+          <Button type="submit" disabled={!customLabel.trim() || saving}>
             {t('policies.addCustom', 'Add tier')}
           </Button>
-        </div>
+        </form>
       </Card>
 
       {pending && (

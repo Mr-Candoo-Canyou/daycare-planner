@@ -132,7 +132,7 @@ export function FunderPage() {
               </tr>
             </tbody>
           </table>
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-sm text-slate-600">
             {t('funder.aggregateNote', 'Each child is counted once even when waitlisted at several daycares. Individual child records are never accessible to funder accounts.')}
           </p>
         </Card>
@@ -160,7 +160,7 @@ export function FunderPage() {
                     <li key={u.email} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2 text-sm">
                       <div>
                         <div className="font-medium">{u.name}</div>
-                        <div className="text-xs text-slate-500">
+                        <div className="text-sm text-slate-600">
                           {u.email}
                           {u.mobile ? ` · ${u.mobile}` : ''}
                         </div>
@@ -172,7 +172,7 @@ export function FunderPage() {
                   ))}
                 </ul>
               ))}
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-sm text-slate-600">
               {t('funder.consentNote', 'These parents explicitly consented to sharing their contact details by flagging themselves. Removing the flag hides them immediately.')}
             </p>
           </Card>

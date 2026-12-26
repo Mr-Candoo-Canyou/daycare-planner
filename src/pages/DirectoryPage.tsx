@@ -32,7 +32,7 @@ export function DirectoryPage() {
                   <span className="text-3xl">{d.photoEmoji}</span>
                   <div>
                     <div className="font-semibold text-arctic-800">{d.name}</div>
-                    <div className="text-xs text-slate-500">{d.address}</div>
+                    <div className="text-sm text-slate-600">{d.address}</div>
                   </div>
                 </div>
                 <p className="mt-3 line-clamp-2 text-sm text-slate-600">{d.description}</p>

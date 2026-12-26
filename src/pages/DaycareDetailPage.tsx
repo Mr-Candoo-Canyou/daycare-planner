@@ -39,7 +39,7 @@ export function DaycareDetailPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <Link to="/" className="text-sm text-arctic-600 hover:underline">
+      <Link to="/" className="inline-flex items-center text-sm text-arctic-600 hover:underline pointer-coarse:min-h-11">
         ← {t('daycare.backToDirectory', 'Back to directory')}
       </Link>
       <Card className="mt-3">
