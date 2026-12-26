@@ -140,6 +140,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] From *Later*: funder report as PDF (SPEC §4.8), by print. Done 2026-12-25 (see the log).
 - [x] Found by the walk: the last undersized tap targets and small text (priority rules, sign-in, daycare page, directory, funder). Done 2026-12-25 (see the log).
 - [x] Check tonight's IT panel work through the Supabase adapter, and guard the RPC argument names. Done 2026-12-25 (see the log).
+- [x] Guard every adapter `rpc()` against the SQL, and close sign-in RPCs to signed-out visitors. Done 2026-12-25 (`00026`; see the log).
 
 ## Later
 
@@ -168,6 +169,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Every adapter rpc() checked against the SQL; sign-in RPCs closed to visitors** (end-of-week).
+  - **Static guard (DB test):** reads `src/backend/supabase.ts`, finds all 29 `rpc('name', { … })` calls and checks each against `pg_proc`: the function exists in `public`, every argument the adapter sends is one of its parameters, every parameter without a default is sent, and signed-in users may execute it (visitors too, for `directory_*`). Mutation-checked: a misspelt function, a misspelt argument and a missing argument each fail it, with a message naming the call. This covers the whole adapter, not only tonight's functions, and replaces guesswork for the "type-checked but never run against a live instance" part of `docs/BACKEND.md`.
+  - **What it turned up:** 16 RPCs from `00002`–`00018` (`make_offer`, `move_entry`, `funder_overview`, `submit_application`, …) were executable by `anon` through PostgREST, via PostgreSQL's default PUBLIC grant (and Supabase also grants new functions to `anon` by default). Each checks the caller inside and refuses a visitor, so nothing leaked, but a visitor had no reason to reach them. **Migration `00026`** revokes them from `public` and `anon` and grants them to `authenticated`, which keeps what it had. Functions from `00013` on already did this.
+  - **Second guard (DB test):** `anon` may execute exactly `directory_availability` and `directory_waitlist_bands` in `public`; a visitor gets "permission denied" from `make_offer` and `funder_overview`, the directory still answers, and a parent can still read their positions.
+  - **Checks:** `npm run test:db` 78 passed (2 new; every earlier RPC and RLS test still passes), `npm run test:parity` 0 mismatches, `npm ci`, 76 unit tests, build. No app change.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Tonight's IT RPCs checked through the Supabase adapter** (end-of-week).
   - Tonight added five RPCs the production adapter calls (`save_daycare`, `save_template`, `remove_template`, `audit_search`, `audit_export`). The DB tests called them positionally, but PostgREST calls functions **by argument name**, so a mismatch between `src/backend/supabase.ts` and the SQL would only show in production.
   - **New DB test:** calls each of them, plus `grant_role` / `revoke_role`, with named arguments exactly as the adapter sends them (`p_id`, `p_profile`, `p_template`, `p_filter`, `p_offset`, `p_limit`, `p_user`, `p_role`, `p_daycare`). Renaming a parameter in SQL now fails `npm run test:db`.

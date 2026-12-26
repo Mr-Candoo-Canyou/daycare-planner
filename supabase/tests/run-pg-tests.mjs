@@ -1265,5 +1265,74 @@ await test('IT RPCs accept the named arguments src/backend/supabase.ts sends (Po
   await as(U.will, `select public.revoke_role(p_user => $1::uuid, p_role => 'staff', p_daycare => $2::uuid)`, [U.marc, id])
 })
 
+// --- every rpc() in the Supabase adapter matches a real function -------------
+await test('every rpc() call in src/backend/supabase.ts names a public function, its arguments, and is callable', async () => {
+  const src = readFileSync(join(here, '..', '..', 'src', 'backend', 'supabase.ts'), 'utf8')
+  const calls = []
+  const re = /\brpc(?:<[\s\S]*?>)?\(\s*'([a-z_]+)'/g
+  let m
+  while ((m = re.exec(src))) {
+    let i = re.lastIndex
+    while (/\s/.test(src[i])) i++
+    const keys = []
+    if (src[i] === ',') {
+      i++
+      while (/\s/.test(src[i])) i++
+      if (src[i] === '{') {
+        // Top-level keys of the object literal.
+        let depth = 0, seg = ''
+        for (; i < src.length; i++) {
+          const c = src[i]
+          if ('{(['.includes(c)) { depth++; if (depth === 1) continue }
+          if ('})]'.includes(c)) { depth--; if (depth === 0) { keys.push(seg); break } }
+          if (depth === 1 && c === ',') { keys.push(seg); seg = ''; continue }
+          if (depth >= 1) seg += c
+        }
+      }
+    }
+    calls.push({ fn: m[1], keys: keys.map((k) => k.trim()).filter(Boolean).map((k) => k.match(/^([A-Za-z_]\w*)/)[1]) })
+  }
+  assert(calls.length >= 25, `found only ${calls.length} rpc calls`)
+  const problems = []
+  for (const { fn, keys } of calls) {
+    const procs = (await pg.query(`
+      select p.oid, p.proargnames, p.proargmodes, p.pronargs, p.pronargdefaults,
+             has_function_privilege('authenticated', p.oid, 'execute') auth_x,
+             has_function_privilege('anon', p.oid, 'execute') anon_x
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = $1`, [fn])).rows
+    if (!procs.length) { problems.push(`${fn}: no such public function`); continue }
+    const fits = procs.some((pr) => {
+      const names = (pr.proargnames ?? []).filter((_, k) => !pr.proargmodes || ['i', 'b', 'v'].includes(pr.proargmodes[k])).slice(0, pr.pronargs)
+      const required = names.slice(0, names.length - pr.pronargdefaults)
+      const anonOk = !fn.startsWith('directory_') || pr.anon_x
+      return keys.every((k) => names.includes(k)) && required.every((r) => keys.includes(r)) && pr.auth_x && anonOk
+    })
+    if (!fits) problems.push(`${fn}(${keys.join(', ')}) vs ${procs.map((pr) => `(${(pr.proargnames ?? []).join(', ')}) defaults=${pr.pronargdefaults} auth=${pr.auth_x} anon=${pr.anon_x}`).join(' | ')}`)
+  }
+  assert(problems.length === 0, problems.join('; '))
+})
+
+// --- signed-out visitors can call only the directory's functions (00026) -----
+await test('anon can execute only the directory functions in public', async () => {
+  const open = (await pg.query(`
+    select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute') order by 1`)).rows.map((r) => r.proname)
+  assert(JSON.stringify(open) === JSON.stringify(['directory_availability', 'directory_waitlist_bands']), `anon can run: ${open.join(', ')}`)
+  const entry = (await pg.query(`select id from public.waitlist_entries where status = 'active' limit 1`)).rows[0].id
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select public.make_offer('${entry}')`), 'permission denied')
+    await expectError(pg.query(`select public.funder_overview()`), 'permission denied')
+    const dir = await pg.query(`select count(*)::int n from public.directory_waitlist_bands()`)
+    assert(dir.rows[0].n > 0, 'the directory still answers visitors')
+  } finally {
+    await pg.exec('reset role')
+  }
+  // Signed-in users keep what they had.
+  const pos = await as(U.leah, `select count(*)::int n from public.application_positions((select id from public.applications where child_id in (select id from public.children where parent_user_id = '${U.leah}') limit 1))`)
+  assert(pos.rows[0].n >= 0, 'parents can still read their positions')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)
