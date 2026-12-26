@@ -2021,5 +2021,14 @@ await test('a child has at most one current holding fee record (00045)', async (
   assert(idx.length === 1, 'index back after the rollback')
 })
 
+await test('the age-out sweep takes the daycares of the places it marks before marking them (00046)', async () => {
+  const d = (await pg.query(`select pg_get_functiondef('public.notify_age_outs()'::regprocedure) d`)).rows[0].d
+  const daycares = d.search(/from public\.daycares d\s+where d\.id in \([^;]*order by d\.id\s+for no key update/)
+  const update = d.indexOf('update public.waitlist_entries w set age_out_notice_at')
+  const begin = d.indexOf('  begin')
+  assert(begin > 0 && daycares > begin && daycares < update, `daycares ${daycares}, update ${update}`)
+  assert(/lock_timeout/.test(d) && /exception when lock_not_available or deadlock_detected then\s+return 0/.test(d), 'still yields')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

@@ -2,8 +2,9 @@
 # Lock-order races, with two real connections (PGlite has one). Each
 # scenario has a "gate" (a superuser transaction) hold one lock for 1.5 s
 # so two calls reach the interleaving that used to deadlock, then let go.
-# Expect "=> no deadlock" everywhere since 00044; on a database set up to
-# 00041, D1-D8, R6 and R7 deadlock; up to 00042, R6 and R7; up to 00043, R7. Set deadlock_timeout low (e.g. 200ms) on the server
+# Expect "=> no deadlock" everywhere since 00046; on a database set up to
+# 00041, D1-D8 and R6-R8 deadlock; up to 00042, R6-R8; up to 00043, R7 and
+# R8; up to 00045, R8. Set deadlock_timeout low (e.g. 200ms) on the server
 # so a deadlock shows before the gate lets go. Usage, after setup.sh:
 #   supabase/tests/lock-races/races.sh idn_races
 DB=$1
@@ -164,4 +165,26 @@ run t1 super "set deadlock_timeout = '1s'; set role service_role; select public.
 run t2 super "set deadlock_timeout = '1s'; set role authenticated; select set_config('test.uid', '$ADM', false); select public.move_entry('$KW', -1);"; wait
 show t1 "fee sweep"; show t2 "admin reorders"; verdict
 echo "   fees afterwards: D3 ones $($P -c "select string_agg(status::text, ',') from holding_fees where id in ('$FZ','$FW')"), busy D2 ones $($P -c "select string_agg(status::text, ',') from holding_fees where id in ('$FB1','$FB2')") (next run)"
+
+echo "R8 (00046). the age-out sweep marking places at a daycare while an admin reorders there (deadlock_timeout 1 s)"
+# D4 and D5 take no preschoolers. Four children joined two years ago as
+# toddlers and are preschoolers now, so the sweep marks all four places;
+# two families hold the D5 places briefly (0.4 s, 0.8 s), so the sweep holds
+# a D4 place while it waits, and the admin reorders the other D4 place.
+D4=20000000-0000-4000-8000-0000000000a4; D5=20000000-0000-4000-8000-0000000000a5
+$P -c "insert into daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values ('$D4','D4',10,10,0),('$D5','D5',10,10,0) on conflict do nothing" >/dev/null
+$P -c "insert into daycare_tiers (daycare_id, kind, label, sort_order) select id, 'general', 'General', 0 from daycares d where id in ('$D4','$D5') and not exists (select 1 from daycare_tiers t where t.daycare_id = d.id)" >/dev/null
+$P -c "insert into role_grants (user_id, role, daycare_id) select '$ADM', 'daycare_admin', '$D4' where not exists (select 1 from role_grants where user_id = '$ADM' and daycare_id = '$D4')" >/dev/null
+aged() {
+  read A E _ _ <<< "$(fam "'$1'")"
+  $P -c "update children set dob = (now() - interval '4 years')::date, desired_start_date = (now() - interval '2 years')::date where id = (select child_id from applications where id = '$A'); update waitlist_entries set date_added = now() - interval '2 years' where id = '$E'" >/dev/null
+  echo $E
+}
+EA=$(aged $D4); EC1=$(aged $D5); EC2=$(aged $D5); EB=$(aged $D4)
+run g1 super "begin; select 1 from waitlist_entries where id = '$EC1' for update; select pg_sleep(0.4); commit;"
+run g2 super "begin; select 1 from waitlist_entries where id = '$EC2' for update; select pg_sleep(0.8); commit;"; sleep 0.05
+run t1 super "set deadlock_timeout = '1s'; set role service_role; select public.notify_age_outs();"; sleep 0.1
+run t2 super "set deadlock_timeout = '1s'; set role authenticated; select set_config('test.uid', '$ADM', false); select public.move_entry('$EB', -1);"; wait
+show t1 "age-out sweep"; show t2 "admin reorders"; verdict
+echo "   places marked: $($P -c "select count(*) from waitlist_entries where id in ('$EA','$EC1','$EC2','$EB') and age_out_notice_at is not null") of 4"
 rm -rf $OUT
