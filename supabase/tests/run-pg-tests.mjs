@@ -1809,5 +1809,15 @@ await test('Realtime publishes exactly the tables the app subscribes to, never w
   assert((await pg.query(`select count(*)::int n from pg_publication_tables where pubname = 'supabase_realtime'`)).rows[0].n === 3, 'idempotent')
 })
 
+// --- lock order: ineligible vs answering an offer (00039) ----------------------
+await test('mark_ineligible locks the open offer before the place, as accepting and declining do', async () => {
+  // The race itself was reproduced on PostgreSQL 16 (NIGHTLY.md).
+  const def = (await pg.query(`select pg_get_functiondef('public.mark_ineligible(uuid, text)'::regprocedure) d`)).rows[0].d
+  const offerLock = def.indexOf("from public.offers where waitlist_entry_id = p_entry and status = 'open' for update")
+  const placeLock = def.indexOf('from public.waitlist_entries where id = p_entry for update')
+  const grant = def.indexOf("has_grant('daycare_admin'")
+  assert(grant > 0 && grant < offerLock && offerLock < placeLock, 'grant check, then the offer, then the place')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

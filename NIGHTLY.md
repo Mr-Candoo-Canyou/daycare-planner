@@ -158,6 +158,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Fix what a second independent review found (`00035`–`00036`, the shared session). Done 2026-12-26 (`00037`; see the log).
 - [x] A time limit on Supabase requests, so a hung one can be retried (production). Done 2026-12-26 (see the log).
 - [x] Realtime never fired in production: no table was in the `supabase_realtime` publication. Done 2026-12-26 (`00038`; see the log).
+- [x] From *Later*, the realistic part of the lock-order note: a daycare marking a child ineligible while the family answers that daycare's offer. Done 2026-12-26 (`00039`; see the log).
 
 ## Later
 
@@ -173,7 +174,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - On the first live Supabase instance (staging), check that Realtime delivers `offers`, `notifications` and `enrolments` changes (published since `00038`) only to the people RLS lets read those rows: a parent gets their own, daycare staff their daycare's offers. `waitlist_entries` is deliberately not published (see `00038`), so the old question about its payloads and the `00010` column grants no longer arises. PGlite has no Realtime, so this is untested.
 - Opening My family with no connection at all (SPEC §7.1: "viewing waitlist positions" offline). Since 2026-12-25 the app shell opens offline and a page keeps its last copy marked "As of …" while the app stays open, but nothing is kept between visits. Waits on Will (*Questions for Will*: a copy kept on the phone is visible to the next person on a shared phone).
 - Queueing writes made offline (SPEC §7.1, §7.3: "queued writes in IndexedDB"). For v1 the writes are offers, acceptances, declines and leaving lists, which shouldn't go through late without the person seeing the result, so this is mostly the v2 attendance sheet's.
-- Lock order, found by the 2026-12-26 reviews: `app.release_entry` locks a place and then its open offers, while `accept_offer` and `decline_offer` lock an offer and then places. Between the fee sweep and a family this is handled (`00035`, `00037`: the sweep takes kept places' offers with NOWAIT and waits at most 500 ms for anything else). Between two family or daycare actions on the same child at the same moment (say a withdrawal and an acceptance) it could still deadlock; PostgreSQL would fail one and they'd see "That didn't go through". Rare, and older than tonight's work; worth a look before launch, with the staging race checks above.
+- Lock order, found by the 2026-12-26 reviews: `app.release_entry` locks a place and then its open offers, while `accept_offer` and `decline_offer` lock an offer and then places. Handled between the fee sweep and a family (`00035`, `00037`) and between a daycare marking a child ineligible and the family answering that daycare's offer (`00039`). What's left would need one person acting twice at the same moment on the same child, in two tabs (say withdrawing while accepting); PostgreSQL would fail one and they'd see "That didn't go through". A full fix would make every per-child function lock the application first; worth a look before launch, with the staging race checks above.
 - Duplicate holding-fee records from before `00033` aren't cleaned up: an old paid record past its year that shares places with a newer one would release them when it lapses. Nothing is live yet, so there's no such data; if the platform launches from a database that ran earlier migrations with real families, check for children with more than one fee record not lapsed.
 - v2 operations modules (SPEC §7.7): enrolled-child management, attendance, staff scheduling, subsidy tracking.
 
@@ -194,6 +195,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-26, Lock order: marking ineligible vs answering an offer** (from *Later*) (end-of-week).
+  - `mark_ineligible` locked the place and then superseded its open offer; `accept_offer` and `decline_offer` lock the offer and then the place. A daycare marking a child ineligible at the moment the family accepted or declined that daycare's offer could deadlock. **Reproduced on PostgreSQL 16** (a helper holding the application briefly so the acceptance had the offer when the daycare's call started): "deadlock detected", the daycare's call failed.
+  - **Migration `00039`:** `mark_ineligible` checks the grant with a plain read, then locks the place's open offer, then the place (the order the family's functions use). **On PostgreSQL 16 after:** no deadlock; the daycare's call waits for the acceptance and gets a clean "entry not active". Otherwise unchanged from `00011` (diffed).
+  - The *Later* note now covers only what's left: one person acting twice at once on the same child in two tabs.
+  - **Checks:** `npm run test:db` 103 passed (1 new: grant check, then the offer, then the place, in the function's definition), 99 unit tests, `npm ci`, build. No app change.
 
 - **2026-12-26, Realtime: the publication was never set up** (found by the second review's notes; production only) (end-of-week).
   - The Supabase adapter subscribes to table changes, but no migration added any table to Supabase's `supabase_realtime` publication, and Realtime only sends changes for tables in it. So in production nothing ever arrived: a new notification or offer showed on the next refresh only (live views every 45 s since last night; the header's unread count not until the next page change).
