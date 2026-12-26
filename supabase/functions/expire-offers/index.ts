@@ -1,7 +1,9 @@
 // Scheduled offer-expiry sweep (SPEC §4.2.3, §7.3): offers lapse
-// server-side, never by clients noticing a countdown hit zero.
+// server-side, never by clients noticing a countdown hit zero. Then the
+// deadline reminders (00032): one per offer once less than a day is left.
 // Schedule hourly (see docs/DEPLOYMENT.md). Runs with the service role —
-// public.expire_offers() is EXECUTE-revoked for end users.
+// public.expire_offers() and public.remind_expiring_offers() are
+// EXECUTE-revoked for end users.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -11,7 +13,10 @@ const supabase = createClient(
 )
 
 Deno.serve(async () => {
-  const { data, error } = await supabase.rpc('expire_offers')
-  if (error) return new Response(error.message, { status: 500 })
-  return Response.json({ expired: data })
+  // Expire first, so an overdue offer never gets a reminder.
+  const expired = await supabase.rpc('expire_offers')
+  if (expired.error) return new Response(expired.error.message, { status: 500 })
+  const reminded = await supabase.rpc('remind_expiring_offers')
+  if (reminded.error) return new Response(reminded.error.message, { status: 500 })
+  return Response.json({ expired: expired.data, reminded: reminded.data })
 })

@@ -16,6 +16,8 @@ function about(event: string, t: TFunction): { title: string; to?: string; actio
   switch (event) {
     case 'offer':
       return { title: t('notifications.offerTitle', 'Spot offered'), to: '/family', action: t('notifications.offerAction', 'See the offer') }
+    case 'offer_reminder':
+      return { title: t('notifications.reminderTitle', 'Offer closes soon'), to: '/family', action: t('notifications.offerAction', 'See the offer') }
     case 'offer_expired':
       return { title: t('notifications.expiredTitle', 'Offer not answered'), to: '/family', action: t('notifications.familyAction', 'Open My family') }
     case 'enrolment':

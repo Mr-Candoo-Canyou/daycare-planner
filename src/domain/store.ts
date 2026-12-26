@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import type { DB } from './types'
 import { buildSeed } from './seed'
-import { expireOffers } from './waitlist'
+import { expireOffers, remindExpiringOffers } from './waitlist'
 
 const KEY = 'idn-db-v1'
 
@@ -43,8 +43,12 @@ export function loadDB(): DB {
     db = buildSeed()
     persist()
   }
-  // Offer-expiry sweep on load — stands in for the scheduled server job (§7.3).
-  if (expireOffers(db, new Date().toISOString()) > 0) persist()
+  // Offer-expiry sweep and deadline reminders on load — stand in for the
+  // scheduled server job (§7.3), in the same order.
+  const now = new Date().toISOString()
+  const expired = expireOffers(db, now)
+  const reminded = remindExpiringOffers(db, now)
+  if (expired + reminded > 0) persist()
   return db
 }
 

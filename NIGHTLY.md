@@ -147,6 +147,8 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Fix what an independent review of tonight's IT and database work found. Done 2026-12-25 (`00029`; see the log).
 - [x] Fix the privacy findings of a second review (earlier tonight's work, `00011`–`00019`). Done 2026-12-25 (`00030`; see the log).
 - [x] Fix the race findings of the same review. Done 2026-12-25 (`00031`; see the log).
+- [x] Offer deadline reminders (SPEC §4.2.3: an expiring acceptance window is a critical event; found 2026-12-25). Done 2026-12-25 (`00032`; see the log).
+- [ ] **Holding-fee renewal and grace** (SPEC §4.2.4, found 2026-12-25). The fee is per child per year, with a 7-day grace period on renewals; when the grace lapses, the retained places are released. Today acceptance gives the fee record a `term_end` a year out, and nothing renews, reminds or lapses it after that (`settings.grace_days` is editable but nothing reads it). Payment stays simulated, as at acceptance (real payments are under *Later*).
 
 ## Later
 
@@ -177,6 +179,14 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2026-12-25, Offer deadline reminders** (found tonight: SPEC §4.2.3) (end-of-week).
+  - **The gap:** SPEC §4.2.3 names two critical events that go out on every channel, a spot offer and an *expiring acceptance window*, and the notifications page told parents "Offers and deadline reminders are also sent by text message…". Nothing in either backend ever sent a reminder.
+  - **Rule (decided, both backends):** one reminder per offer, when it is still open with **less than 24 hours left**, and only if it went out **at least 24 hours ago** (so the default 7-day window reminds on day 6, and a 1-day window gets none, since the offer itself was just sent). Text, no names: "Reminder: you have less than a day to answer your daycare offer. Sign in to respond by Sat 26 Dec at 11:16 a.m." A second offer from the same daycare repeats the last-chance warning. The card is titled "Offer closes soon" and opens My family.
+  - **Engine:** `remindExpiringOffers()`, run on load right after the expiry sweep; `Offer.remindedAt`. **SQL (`00032`):** `offers.reminded_at` and `public.remind_expiring_offers()` (service role only, like `expire_offers()`); the hourly `expire-offers` Edge Function now calls it after expiring, so no new schedule. `docs/BACKEND.md` and `docs/DEPLOYMENT.md` (pre-launch checklist) updated.
+  - **Also fixed (since `00023`):** offer notifications ended "…by Wed 30 Dec at 7:08 p.m..", a second full stop after the deadline's own "p.m.". Fixed in the engine, the seed and `make_offer` (redefined in `00032`, one line changed); the old unit and DB tests had encoded the double stop and now check for one.
+  - **Checks:** `npm run test:db` 89 passed (4 new: closed to users; once, exact wording, no names, never twice, no notification with ".."; boundaries at exactly 24 h, 1-day window, declined, overdue-but-unswept; the second-offer warning), 82 unit tests (4 new, the same cases), `npm run test:parity` 0 mismatches, `npm ci`, build, i18n extract (690 strings). Mutation-checked: `<=` → `<` on the SQL "sent a day ago" boundary, and dropping the engine's once-only check, each fail. Walk at 390 px and 1280 px: 103 steps, none overflow, console errors 0, phone tap targets under 44 px 52 of 865 (the skip links, unchanged). A throwaway Playwright check (not committed) moved Leah's offer to 12 hours left and ran 18 checks at both widths: one "Offer closes soon" card with the deadline and a single full stop, `remindedAt` stored, still one after reloading, the card opens My family, no overflow or console errors.
+  - Next: holding-fee renewal and its 7-day grace (SPEC §4.2.4): nothing lapses a fee whose year has ended.
 
 - **2026-12-25, Race fixes from the second review** (end-of-week).
   - The demo engine runs one call at a time; production doesn't. Three races in tonight's SQL, all fixed in migration `00031` (each function otherwise unchanged):

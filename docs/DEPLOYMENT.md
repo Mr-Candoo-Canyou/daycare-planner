@@ -77,7 +77,7 @@ Secrets (`supabase secrets set`): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
 Schedule with pg_cron (bundled in Supabase Postgres):
 
 ```sql
-select cron.schedule('expire-offers', '0 * * * *',   -- hourly
+select cron.schedule('expire-offers', '0 * * * *',   -- hourly: expiry, then deadline reminders
   $$select net.http_post('https://<host>/functions/v1/expire-offers',
     headers := '{"Authorization": "Bearer <SERVICE_ROLE_KEY>"}'::jsonb)$$);
 select cron.schedule('notify', '* * * * *',          -- every minute
@@ -127,5 +127,6 @@ instance exercises PostgREST/GoTrue end to end.
 - [ ] Two IT Administrator accounts exist and can both reach the admin panel.
 - [ ] Twilio sender verified for Canadian carriers; test SMS to an Iqaluit number.
 - [ ] Offer-expiry cron observed to run (check `audit_log` for `offer.expired`).
+- [ ] Deadline reminder observed: an offer with under a day left gets `reminded_at` set and an `offer_reminder` notification.
 - [ ] Restore drill performed from a real nightly backup.
 - [ ] `expire_offers()` denied for a signed-in non-admin (run `npm run test:db`).

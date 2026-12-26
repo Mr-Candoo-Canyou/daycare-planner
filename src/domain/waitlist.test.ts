@@ -32,6 +32,7 @@ import {
   reapply,
   recentExits,
   rerankApplication,
+  remindExpiringOffers,
   DAYCARE_NOTICE,
   suppressSmall,
   waitlistBand,
@@ -40,6 +41,7 @@ import {
 
 const NOW = new Date('2026-07-13T12:00:00Z').getTime()
 const nowIso = new Date(NOW).toISOString()
+const DAY = 86400000
 
 let db: DB
 beforeEach(() => {
@@ -671,8 +673,63 @@ describe('offer deadline wording (copy pass, UX-13)', () => {
   it('goes into the offer notification', () => {
     const offer = makeOffer(db, 'we_joanasie_tb', 'u_admin_tundra', nowIso)
     const n = db.notifications.find((x) => x.event === 'offer' && x.body.includes('respond by'))!
-    expect(n.body).toBe(`You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(offer.expiresAt)}.`)
+    // The deadline's "p.m." ends the sentence: no second full stop.
+    expect(n.body).toBe(`You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(offer.expiresAt)}`)
+    expect(n.body).toMatch(/[ap]\.m\.$/)
     expect(n.body).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+  })
+})
+
+describe('offer deadline reminders (§4.2.3, 00032)', () => {
+  const HOUR = 3600000
+  const at = (ms: number) => new Date(ms).toISOString()
+  const reminders = (userId: string) => db.notifications.filter((n) => n.userId === userId && n.event === 'offer_reminder')
+  // Seed: Leah's offer for Maata at Sikusiilaq went out 2 days ago and closes in 5.
+  const maataOffer = () => db.offers.find((o) => o.id === 'off_maata_sk')!
+
+  it('reminds once, with the deadline and no names, when less than a day is left', () => {
+    expect(remindExpiringOffers(db, at(NOW + 4 * DAY - HOUR))).toBe(0)
+    expect(reminders('u_leah')).toHaveLength(0)
+    const when = at(NOW + 4 * DAY + HOUR)
+    expect(remindExpiringOffers(db, when)).toBe(1)
+    expect(maataOffer().remindedAt).toBe(when)
+    const [n] = reminders('u_leah')
+    expect(n.body).toBe(
+      `Reminder: you have less than a day to answer your daycare offer. Sign in to respond by ${offerDeadlineText(maataOffer().expiresAt)}`
+    )
+    expect(n.body).not.toMatch(/Maata|Sikusiilaq/)
+    expect(n.channels.map((c) => c.channel)).toEqual(['sms', 'push', 'email'])
+    expect(remindExpiringOffers(db, at(NOW + 4.5 * DAY))).toBe(0)
+    expect(reminders('u_leah')).toHaveLength(1)
+  })
+
+  it('reminds at exactly a day left for a 2-day window, and never for a 1-day window', () => {
+    db.settings.offerWindowDays = 2
+    const two = makeOffer(db, 'we_joanasie_tb', 'u_admin_tundra', nowIso)
+    expect(remindExpiringOffers(db, at(NOW + DAY - 1))).toBe(0)
+    expect(remindExpiringOffers(db, at(NOW + DAY))).toBe(1)
+    expect(two.remindedAt).toBe(at(NOW + DAY))
+
+    db.settings.offerWindowDays = 1
+    const one = makeOffer(db, 'we_elisapee_aa', 'u_admin_aakuluk', nowIso)
+    for (const t of [NOW, NOW + 12 * HOUR, NOW + DAY - 1]) expect(remindExpiringOffers(db, at(t))).toBe(0)
+    expect(one.remindedAt).toBeUndefined()
+  })
+
+  it('never reminds about an answered or overdue offer', () => {
+    declineOffer(db, 'off_maata_sk', 'u_leah', nowIso)
+    expect(remindExpiringOffers(db, at(NOW + 4.5 * DAY))).toBe(0)
+    db = buildSeed(NOW)
+    // Past the deadline but not yet swept: no reminder either.
+    expect(remindExpiringOffers(db, at(NOW + 5 * DAY + 1))).toBe(0)
+    expect(reminders('u_leah')).toHaveLength(0)
+  })
+
+  it('repeats the last-chance warning on a second offer from the same daycare', () => {
+    // Seed: Elisapee missed Aakuluk's last offer.
+    const second = makeOffer(db, 'we_elisapee_aa', 'u_admin_aakuluk', nowIso)
+    expect(remindExpiringOffers(db, at(new Date(second.expiresAt).getTime() - 12 * HOUR))).toBe(1)
+    expect(reminders('u_dora')[0].body).toMatch(/^Reminder: .* An earlier offer from this daycare went unanswered: if this one does too, your child comes off its waitlist\.$/)
   })
 })
 

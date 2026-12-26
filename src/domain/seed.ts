@@ -447,7 +447,7 @@ export function buildSeed(now = Date.now()): DB {
         id: 'ntf_seed_offer',
         userId: 'u_leah',
         event: 'offer',
-        body: `You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(new Date(now + 5 * DAY_MS).toISOString())}.`,
+        body: `You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(new Date(now + 5 * DAY_MS).toISOString())}`,
         channels: [
           { channel: 'sms', delivered: true },
           { channel: 'push', delivered: true },

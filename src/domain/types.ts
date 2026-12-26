@@ -110,6 +110,8 @@ export interface Offer {
   status: OfferStatus
   // When the family accepted or declined it (SQL: offers.responded_at, 00016).
   respondedAt?: string
+  // When the deadline reminder went out (SQL: offers.reminded_at, 00032).
+  remindedAt?: string
 }
 
 export interface Enrolment {

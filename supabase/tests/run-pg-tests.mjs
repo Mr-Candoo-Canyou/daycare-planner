@@ -1197,8 +1197,9 @@ await test('offer notifications give the deadline in words, on Iqaluit time, lik
      where n.event = 'offer' and n.created_at >= o.created_at
      order by o.created_at desc, n.created_at limit 1`)).rows
   assert(offers.length === 1, 'an offer notification exists')
-  const expected = `Sign in to respond by ${await words(offers[0].expires_at.toISOString())}.`
-  assert(offers[0].body.includes(expected), `${offers[0].body} / ${expected}`)
+  // The deadline's "p.m." ends the sentence: no second full stop (00032).
+  const expected = `Sign in to respond by ${await words(offers[0].expires_at.toISOString())}`
+  assert(offers[0].body === `You have a daycare offer waiting. ${expected}` || offers[0].body.startsWith(`You have a daycare offer waiting. ${expected} An earlier`), `${offers[0].body} / ${expected}`)
   assert(!/\d{4}-\d{2}-\d{2}/.test(offers[0].body), 'no ISO date')
 })
 
@@ -1454,6 +1455,84 @@ await test('a child can’t end up with two open applications; racing RPCs take 
   assert(/from public\.children where id = p_child for update/.test(await def('public.reapply(uuid, date, jsonb, jsonb, uuid[])')), 'reapply locks the child')
   assert(/from public\.applications where id = v_entry\.application_id for update/.test(await def('public.accept_offer(uuid, uuid[])')), 'accept_offer locks the application')
   assert(/where role = 'it_admin' for update/.test(await def('public.revoke_role(uuid, app.role, uuid)')), 'revoke_role locks the IT rows')
+})
+
+// --- offer deadline reminders (00032) ---------------------------------------
+async function remindSweep() {
+  await pg.exec('set role service_role')
+  try {
+    return (await pg.query('select public.remind_expiring_offers() as n')).rows[0].n
+  } finally {
+    await pg.exec('reset role')
+  }
+}
+const offerTimes = (id, created, expires) =>
+  pg.exec(`update public.offers set created_at = now() - interval '${created}', expires_at = now() + interval '${expires}' where id = '${id}'`)
+const remindedAt = async (id) => (await pg.query(`select reminded_at from public.offers where id = '${id}'`)).rows[0].reminded_at
+const paulsReminders = async () =>
+  (await as(PAUL, `select body from notifications where event = 'offer_reminder' order by created_at, id`)).rows.map((r) => r.body)
+
+const eva = await paulApplies('Eva Akavak', [UKIUQ])
+let evaOffer
+await test('the reminder sweep is for the scheduled job only', async () => {
+  await expectError(as(PAUL, 'select public.remind_expiring_offers()'), 'permission denied')
+  await expectError(as(U.will, 'select public.remind_expiring_offers()'), 'permission denied')
+})
+
+await test('a deadline reminder goes out once, when less than a day is left', async () => {
+  evaOffer = await offer(eva.entry[UKIUQ])
+  await remindSweep()
+  assert((await remindedAt(evaOffer)) === null, 'a fresh 7-day offer gets no reminder')
+  await offerTimes(evaOffer, '6 days 1 hour', '23 hours')
+  assert((await remindSweep()) >= 1, 'the sweep reminds')
+  assert((await remindedAt(evaOffer)) !== null, 'reminded_at set')
+  const deadline = (await pg.query(`select app.offer_deadline_text(expires_at) d from public.offers where id = '${evaOffer}'`)).rows[0].d
+  const sent = await paulsReminders()
+  assert(sent.length === 1, `one reminder: ${sent.length}`)
+  assert(sent[0] === `Reminder: you have less than a day to answer your daycare offer. Sign in to respond by ${deadline}`, `wording: ${sent[0]}`)
+  assert(!/Eva|Akavak|Ukiuq/.test(sent[0]), 'no names in the body')
+  await remindSweep()
+  assert((await paulsReminders()).length === 1, 'not sent twice')
+  const doubled = (await pg.query(`select body from public.notifications where body like '%..%'`)).rows
+  assert(doubled.length === 0, `no notification ends a sentence twice: ${doubled[0]?.body}`)
+})
+
+await test('reminder boundaries: exactly a day left and a day old, yes; a 1-day window, an answer or an overdue offer, no', async () => {
+  const fia = await paulApplies('Fia Akavak', [UKIUQ])
+  const o = await offer(fia.entry[UKIUQ])
+  await offerTimes(o, '23 hours 59 minutes', '1 minute') // a 1-day window, near its end
+  await remindSweep()
+  assert((await remindedAt(o)) === null, '1-day window: no reminder')
+  await pg.exec('begin')
+  try {
+    // A 2-day window, halfway: the same boundaries as the engine. One
+    // transaction, so now() is the same moment on both sides of each boundary.
+    await pg.exec(`update public.offers set created_at = now() - interval '24 hours', expires_at = now() + interval '24 hours' where id = '${o}'`)
+    await pg.exec(`select public.remind_expiring_offers()`)
+    assert((await remindedAt(o)) !== null, 'exactly a day left, sent exactly a day ago: reminded')
+  } finally {
+    await pg.exec('rollback')
+  }
+  await offerTimes(o, '6 days', '12 hours')
+  await as(PAUL, `select public.decline_offer('${o}')`)
+  await remindSweep()
+  assert((await remindedAt(o)) === null, 'a declined offer gets no reminder')
+  const gus = await paulApplies('Gus Akavak', [UKIUQ])
+  const late = await offer(gus.entry[UKIUQ])
+  await pg.exec(`update public.offers set created_at = now() - interval '8 days', expires_at = now() - interval '1 minute' where id = '${late}'`)
+  await remindSweep()
+  assert((await remindedAt(late)) === null, 'past the deadline, not yet swept: no reminder')
+  assert((await status('offers', late)) === 'open', 'and the reminder sweep doesn’t expire it')
+})
+
+await test('a second offer’s reminder repeats the last-chance warning', async () => {
+  await lapse(evaOffer) // Eva misses the first: passed over, keeps her place
+  const second = await offer(eva.entry[UKIUQ])
+  await offerTimes(second, '6 days 12 hours', '12 hours')
+  await remindSweep()
+  const sent = await paulsReminders()
+  assert(sent.length === 2, `two reminders now: ${sent.length}`)
+  assert(/^Reminder: .* An earlier offer from this daycare went unanswered: if this one does too, your child comes off its waitlist\.$/.test(sent[1]), `warning: ${sent[1]}`)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

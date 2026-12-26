@@ -384,7 +384,8 @@ export function makeOffer(db: DB, entryId: string, actor: string, nowIso: string
   audit(db, actor, 'offer.created', `Offer created for child ${entry.childId} at ${daycare.name}`, nowIso)
   // Notification bodies are pushed over SMS/lock screens: no child or
   // daycare names — details live in the app (persona review #3).
-  const respondBy = `You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(expiresAt)}.`
+  // The deadline ends in "a.m." or "p.m.", which ends the sentence too.
+  const respondBy = `You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(expiresAt)}`
   notifyParentOfChild(
     db,
     entry.childId,
@@ -566,6 +567,33 @@ export function expireOffers(db: DB, nowIso: string): number {
       notifyParentOfChild(db, o.childId, 'offer_expired', MISSED_FIRST_NOTICE, nowIso)
       notifyDaycareAdmins(db, o.daycareId, 'daycare_offer_expired', DAYCARE_NOTICE.missedFirst, nowIso)
     }
+  }
+  return n
+}
+
+// Deadline reminder (§4.2.3: an expiring acceptance window is a critical
+// event, like the offer itself). Once per offer: still open, less than 24
+// hours left, and sent at least 24 hours ago, so a 1-day window gets none.
+// Run after expireOffers(); the local adapter runs both on every load.
+// SQL twin: public.remind_expiring_offers() (00032); keep the rule and the
+// wording in step.
+export function remindExpiringOffers(db: DB, nowIso: string): number {
+  const now = new Date(nowIso).getTime()
+  let n = 0
+  for (const o of db.offers) {
+    if (o.status !== 'open' || o.remindedAt) continue
+    const left = new Date(o.expiresAt).getTime() - now
+    if (left <= 0 || left > DAY_MS || now - new Date(o.createdAt).getTime() < DAY_MS) continue
+    o.remindedAt = nowIso
+    n += 1
+    const body = `Reminder: you have less than a day to answer your daycare offer. Sign in to respond by ${offerDeadlineText(o.expiresAt)}`
+    notifyParentOfChild(
+      db,
+      o.childId,
+      'offer_reminder',
+      missedOffers(db, o.waitlistEntryId) > 0 ? `${body} ${LAST_CHANCE_NOTICE}` : body,
+      nowIso
+    )
   }
   return n
 }

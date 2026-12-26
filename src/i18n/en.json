@@ -454,6 +454,7 @@
   "notifications.offerAction": "See the offer",
   "notifications.offerTitle": "Spot offered",
   "notifications.otherTitle": "Notification",
+  "notifications.reminderTitle": "Offer closes soon",
   "notifications.title": "Notifications",
   "notifications.unread": "New:",
   "notifications.waitlistAction": "Open your waitlist",
