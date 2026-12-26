@@ -6,6 +6,7 @@ import { backend, useQuery } from '../../backend'
 import type { NotificationRecord } from '../../domain/types'
 import { Button, EmptyState, ErrorState, Loading, Note, SectionTitle, useToast } from '../../components/ui'
 import { formatTime, formatWeekdayDate } from '../../i18n/dates'
+import { usePageTitle } from '../../components/usePageTitle'
 
 // What a notification is about, and where in the app it's dealt with.
 // Bodies are the same text as the SMS and email (SPEC §4.2.3), so they
@@ -83,6 +84,7 @@ export function NotificationsPage() {
   const { session, grant } = useSession()
   const q = useQuery(() => backend.listMyNotifications(), [session?.userId])
   const toast = useToast()
+  usePageTitle(t('notifications.title', 'Notifications'))
   if (!session) return null
   const markRead = async () => {
     try {

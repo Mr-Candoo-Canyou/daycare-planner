@@ -57,6 +57,25 @@ export function iqaluitDate(nowIso: string): string {
   return `${parts.year}-${parts.month}-${parts.day}`
 }
 
+// An offer's deadline as people read it, on Iqaluit's clock: "Wed 30 Dec
+// at 7:08 p.m." For notification text, which both backends build, so it is
+// spelled out by hand rather than left to a locale (ICU's en-GB writes
+// "Sept"; Postgres writes "Sep"). SQL twin: app.offer_deadline_text() (00023).
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const deadlineParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Iqaluit',
+  weekday: 'short',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+})
+export function offerDeadlineText(iso: string): string {
+  const p = Object.fromEntries(deadlineParts.formatToParts(new Date(iso)).map((x) => [x.type, x.value]))
+  return `${p.weekday} ${p.day} ${MONTHS[Number(p.month) - 1]} at ${p.hour}:${p.minute} ${p.dayPeriod === 'AM' ? 'a.m.' : 'p.m.'}`
+}
+
 // The age group a child needs a spot in (§4.2.7): their age group on their
 // desired start date, or today once that date has passed. Used for every
 // child in the availability counts (enrolled, offered and waiting) so a
@@ -362,7 +381,7 @@ export function makeOffer(db: DB, entryId: string, actor: string, nowIso: string
   audit(db, actor, 'offer.created', `Offer created for child ${entry.childId} at ${daycare.name}`, nowIso)
   // Notification bodies are pushed over SMS/lock screens: no child or
   // daycare names — details live in the app (persona review #3).
-  const respondBy = `You have a daycare offer waiting. Sign in to respond by ${new Date(expiresAt).toLocaleDateString('en-CA')}.`
+  const respondBy = `You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(expiresAt)}.`
   notifyParentOfChild(
     db,
     entry.childId,

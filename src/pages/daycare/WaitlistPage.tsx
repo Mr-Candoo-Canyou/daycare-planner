@@ -28,6 +28,7 @@ import {
 import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 import { groupNameWithAges } from '../../components/Availability'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
+import { usePageTitle } from '../../components/usePageTitle'
 
 type Direction = -1 | 1
 type Outcome = 'done' | 'failed' | 'skipped'
@@ -44,6 +45,7 @@ export function WaitlistPage() {
   const lang = i18n.language
   const { grant, session } = useSession()
   const daycareId = grant?.daycareId
+  usePageTitle(t('waitlist.title', 'Waitlist — {{daycare}}', { daycare: grant?.daycareName ?? '' }))
   const q = useQuery(
     () => (daycareId ? backend.getDaycareWaitlist(daycareId) : Promise.resolve(null)),
     [daycareId]

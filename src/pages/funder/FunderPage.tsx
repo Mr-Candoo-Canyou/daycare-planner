@@ -4,7 +4,8 @@ import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, queryFallback, SectionTitle, Stat, inputClass, useToast } from '../../components/ui'
 import { downloadCsv } from '../../components/csv'
-import { formatTime, formatWeekdayDate } from '../../i18n/dates'
+import { formatDate, formatTime, formatWeekdayDate } from '../../i18n/dates'
+import { usePageTitle } from '../../components/usePageTitle'
 
 
 // Funder & government dashboard (SPEC §4.8): aggregates only, small cells
@@ -15,6 +16,7 @@ export function FunderPage() {
   const { t, i18n } = useTranslation()
   const { session } = useSession()
   const overviewQ = useQuery(() => backend.funderOverview(), [session?.userId])
+  usePageTitle(t('funder.title', 'System-wide overview'))
   const flaggedQ = useQuery(() => backend.listFlaggedParents(), [session?.userId])
   const broadcastsQ = useQuery(() => backend.listBroadcasts(), [session?.userId])
   const [message, setMessage] = useState('')
@@ -154,7 +156,7 @@ export function FunderPage() {
                       </div>
                     </div>
                     <Badge tone="green">
-                      {t('funder.flaggedSince', 'flagged {{date}}', { date: new Date(u.flaggedAt).toLocaleDateString('en-CA') })}
+                      {t('funder.flaggedSince', 'flagged {{date}}', { date: formatDate(u.flaggedAt, i18n.language) })}
                     </Badge>
                   </li>
                 ))}

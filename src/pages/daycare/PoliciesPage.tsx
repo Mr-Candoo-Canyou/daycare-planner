@@ -7,6 +7,7 @@ import type { Tier, TierKind } from '../../domain/types'
 import { TIER_KINDS } from '../../domain/types'
 import { tierKindLabel } from '../../components/tierKinds'
 import { Badge, Button, Card, ConfirmDialog, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
+import { usePageTitle } from '../../components/usePageTitle'
 
 type PlainTier = Omit<Tier, 'id'>
 
@@ -34,6 +35,7 @@ export function PoliciesPage() {
   const toast = useToast()
   const { grant, session } = useSession()
   const daycareId = grant?.daycareId
+  usePageTitle(t('policies.title', 'Priority rules — {{daycare}}', { daycare: grant?.daycareName ?? '' }))
   const tiersQ = useQuery(() => (daycareId ? backend.getTiers(daycareId) : Promise.resolve([])), [daycareId])
   const templatesQ = useQuery(() => backend.listTemplates())
   // Only for "how many children are in this tier" when removing one.

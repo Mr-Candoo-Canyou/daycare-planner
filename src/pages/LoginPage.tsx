@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { landingFor, nextPath } from '../auth'
 import { backend, useQuery } from '../backend'
 import { Badge, Button, Card, Note, queryFallback, SectionTitle } from '../components/ui'
+import { usePageTitle } from '../components/usePageTitle'
 
 // Says where signing in leads, when it leads back to an application.
 function NextNote({ next }: { next: string | null }) {
@@ -30,6 +31,7 @@ export function LoginPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const next = nextPath(useLocation().search)
+  usePageTitle(t('login.title', 'Sign in'))
 
   if (backend.mode === 'supabase') return <SupabaseLogin next={next} />
 

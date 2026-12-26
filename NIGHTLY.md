@@ -132,12 +132,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Persona review #15: a seeded admin account for each daycare. Done 2026-12-25 (see the log).
 - [x] Persona review #13: wait-time explainer. Done 2026-12-25 (see the log).
 - [x] Persona review #14: audit log filters, pagination and CSV export. Done 2026-12-25 (`00022`; see the log).
-- [ ] **Copy pass** (UX-13).
-  - Remove SPEC section numbers and vendor names from user-facing text.
-  - Friendly dates ("Tue 15 Dec") instead of ISO. Use `src/i18n/dates.ts`; the daycare waitlist, the offer banner and dialog, and notifications already do. Note that ICU's en-GB writes September as "Sept". Still ISO: the offer notification's body ("Sign in to respond by 2026-12-30"), which is the SMS text built in both backends (engine `makeOffer`, SQL `make_offer`'s `to_char`): change both and the DB tests that read the body. For a date-only value such as a desired start date, format it at noon UTC (see `formatDay` in `FamilyPage.tsx`), or Iqaluit's clock shows the day before.
-  - `tel:`/`mailto:` links on daycare pages.
-  - Per-route page titles.
-  - A proper not-found page. The daycare page's is done (2026-12-25); an unknown route still redirects to the directory.
+- [x] **Copy pass** (UX-13). Done 2026-12-25 (`00023`; see the log).
 
 ## Later
 
@@ -145,6 +140,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
 - Daycare waitlist rows and the funder's waitlist-by-age-group still take "today" from the server in SQL (`current_date`) and from UTC in the engine, so the two can disagree for a few hours on a child's month-birthday. Switch both to `app.today()` / `iqaluitDate()`, as availability does.
 - The blanket `grant execute on all functions in schema app` in `00003_rls.sql` also covers definer helpers like `app.release_entry()`. Harmless while PostgREST exposes only `public`, but revoke them from client roles for defence in depth (00007 and 00008 already revoke their own helpers). `npm run test:db` must pass.
+- The IT panel's page title could name the open tab ("Audit log · Platform administration"); today every tab shares "Platform administration".
 - Accessibility pass (keyboard, screen reader labels, contrast). Also: modal semantics (`role="dialog"`, focus trap, Escape to close) and one `h1` per page.
 - Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
 - Real daycare photos in place of emoji (SPEC §4.1). This needs content from the daycares.
@@ -156,6 +152,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Questions for Will
 
+- SPEC §4.9 puts "SMS provider credentials, push provider credentials" and an "archive-after-inactivity period" in the IT administrator's system settings. Neither is there: the provider keys are server secrets set at deploy time (`docs/DEPLOYMENT.md`), and nothing archives inactive records yet. Keeping keys out of the database and the browser is the safer design, so I'd change the SPEC to match rather than build a form for them; the archive period goes with the retention question below. OK to treat both that way? (The settings tab now says the keys are kept as server secrets; it used to say, wrongly, that production had them there.) (Asked 2026-12-25.)
 - How should a daycare leave the network (closing, or leaving the platform)? IT can now add and edit daycares (2026-12-25) but not remove them: deleting one would take its waitlists, offers and enrolment records with it, and SPEC doesn't say what families should see or whether the records must be kept. Options: no removal (today), a "closed" flag that hides it from the directory and closes its waitlists with a notice to families, or deletion after a retention period. (Asked 2026-12-25.)
 - When a daycare marks a child ineligible, should that stop the family adding that daycare back later, on a new application or by re-ranking? SPEC §4.3 says "ineligible for their centre", so I made it stick (2026-12-25): the apply page and the ranking dialog don't offer that daycare and say why. The daycare has no way to undo it, though, so a child marked ineligible as a baby could never apply there as a preschooler. Keep it, let families apply again there, or let daycares lift it? (Asked 2026-12-25.)
 - Offers are per age group now (2026-12-25). Your rule passes a child who didn't answer over for "the daycare's next offer after the expiry, which refills the spot they missed". With one offer button per room those can differ, so I made it the daycare's next offer **in that child's age group**: an infant who missed an infant offer stays passed over through a toddler offer, until the infant spot is refilled. Is that what you meant? (The other reading, any next offer at the daycare, is a one-line change in both backends.) (Asked 2026-12-25.)
@@ -166,6 +163,16 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Copy pass** (UX-13) (end-of-week).
+  - **Offer deadline in words:** the offer notification (also the SMS text) says "Sign in to respond by Wed 30 Dec at 7:08 p.m." instead of "by 2026-12-30". Both backends build it: engine `offerDeadlineText()` and SQL `app.offer_deadline_text()` (migration `00023`, which redefines `make_offer` from `00014` with only that line changed). Spelled out by hand, so both write "Sep" (ICU's en-GB would say "Sept") and both use Iqaluit's clock; the engine used the device's (`toLocaleDateString`), so a phone set to another zone could have named the wrong day. Unit and DB tests check the same three timestamps (December evening that is already the next day in UTC, a September noon, a July midnight in EDT), and the DB test also runs with the server in Tokyo.
+  - **Other dates:** the funder's "flagged" badge uses `formatDate` ("24 Dec 2026", was `2026-12-24` on the device's clock); the offer dialog's "has the start date passed" check uses Iqaluit's today, not UTC's (after 7 p.m. it was already tomorrow).
+  - **Contact links:** on a daycare page the phone number is a `tel:` link and the email a `mailto:` link, each 44 px tall on a phone, with no stray " · " when one is missing. `telHref()` (in `ui.tsx`, also used by the offer dialog's "Call" button) adds +1 to a 10-digit local number. A daycare added with only a name shows "Not listed yet" for hours, fees and contact.
+  - **No vendor names or SPEC numbers** left in the interface: the last one was the settings tab's "Twilio … Firebase Cloud Messaging" note, which also wrongly said production keeps those keys there (see *Questions for Will*).
+  - **Page titles:** each page names itself in the tab ("My family · Iqaluit Daycare Network", "Aakuluk Daycare · …", "Waitlist — Aakuluk Daycare · …") via `usePageTitle()`, reusing each page's heading text.
+  - **Not-found page:** an unknown address shows "We couldn’t find that page" with "See all daycares" (and "Go to my page" when signed in) instead of silently showing the directory. The walk has it as `05a`.
+  - **Checks:** `npm ci`, 75 unit tests (2 new), `npm run test:db` 73 passed (1 new), build, i18n extract (680 strings, no conflicts). Walk at 390 px and 1280 px: every step passes, none overflows, console errors 0. Throwaway Playwright scripts (not committed), run with the browser set to Tokyo time: 19 checks on links, the notification's wording (matching the banner's day), the funder date, the settings note and "Not listed yet"; 28 on page titles for every page and both not-found cases.
+  - JS is +0.6 KB gzipped (156.2 KB).
+  - *Up next* is now empty except what waits on Will; next session takes something from **Later** that doesn't depend on an open question (suggest: revoke client roles from the `app` definer helpers, or the "today" consistency fix).
 - **2026-12-25, Persona review #14: audit log filters, pages and CSV export** (end-of-week).
   - **Filters:** Who (anyone, "System (automatic jobs)", or any account by name), Action (every action in the log), From and To (days on Iqaluit's calendar, both included). Changing one goes back to the first page; "Clear filters" appears once any is set. A live count says "134 entries." or "20 entries match."
   - **Pages of 50**, newest first, with "← Newer" / "Older →" and "51–100 of 134"; the old view stopped at 200 (local) / 100 (as the review found) with no way past.

@@ -5,11 +5,12 @@ import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
-import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, useToast } from '../../components/ui'
-import { ageGroupNeeded } from '../../domain/waitlist'
+import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, telHref, useToast } from '../../components/ui'
+import { ageGroupNeeded, iqaluitDate } from '../../domain/waitlist'
 import type { AgeGroup } from '../../domain/types'
 import { groupNameWithAges } from '../../components/Availability'
 import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
+import { usePageTitle } from '../../components/usePageTitle'
 
 /** "A, B and C" in the UI language. */
 function listOf(lang: string, items: string[]): string {
@@ -108,7 +109,7 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
 
   if (done) {
     const contact = daycares.data?.find((d) => d.id === offer.daycareId)
-    const today = new Date().toISOString().slice(0, 10)
+    const today = iqaluitDate(new Date().toISOString())
     return (
       <Modal title={t('offer.doneTitle', '{{child}} has a spot at {{daycare}}', { child: name, daycare })} onClose={onClose}>
         <div role="status" className="space-y-3 text-base text-slate-700">
@@ -121,7 +122,7 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
             </p>
             {contact && (
               <div className="mt-2 flex flex-wrap gap-2">
-                <a className={buttonClass('secondary')} href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`}>
+                <a className={buttonClass('secondary')} href={telHref(contact.phone)}>
                   {t('offer.doneCall', 'Call {{phone}}', { phone: contact.phone })}
                 </a>
                 <a className={buttonClass('secondary')} href={`mailto:${contact.email}`}>
@@ -1003,6 +1004,7 @@ export function FamilyPage() {
   const { t } = useTranslation()
   const { session } = useSession()
   const family = useQuery(() => backend.getFamily(), [session?.userId])
+  usePageTitle(t('family.title', 'My family'))
   const location = useLocation()
   const navigate = useNavigate()
   // Arriving from the apply page: bring the new child into view, move focus

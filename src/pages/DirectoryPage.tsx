@@ -3,11 +3,13 @@ import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
 import { AvailabilityStrip, waitlistBandLabel } from '../components/Availability'
 import { Badge, Card, queryFallback } from '../components/ui'
+import { usePageTitle } from '../components/usePageTitle'
 
 // Public directory (SPEC §4.1) — no login required.
 export function DirectoryPage() {
   const { t } = useTranslation()
   const daycares = useQuery(() => backend.listDaycares())
+  usePageTitle(t('directory.pageTitle', 'Daycares'))
 
   return (
     <div>

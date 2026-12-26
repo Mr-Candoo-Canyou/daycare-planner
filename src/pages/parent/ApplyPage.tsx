@@ -8,6 +8,7 @@ import { ageGroupNeeded } from '../../domain/waitlist'
 import { Badge, Button, Card, Checkbox, ErrorState, Field, inputClass, Loading, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
 import { formatDay } from '../../i18n/dates'
 import { AvailabilityStrip, groupName, groupNameWithAges } from '../../components/Availability'
+import { usePageTitle } from '../../components/usePageTitle'
 
 const SYSTEM_IDS = ['name', 'dob', 'desiredStartDate', 'indigenous', 'sibling', 'staffChild', 'neighbourhood']
 
@@ -36,6 +37,7 @@ export function ApplyPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const schemaQ = useQuery(() => backend.getFormSchema())
+  usePageTitle(t('apply.title', 'Apply to daycares'))
   const daycaresQ = useQuery(() => backend.listDaycares())
   const familyQ = useQuery(() => backend.getFamily())
   const [values, setValues] = useState<Record<string, string | boolean>>({})

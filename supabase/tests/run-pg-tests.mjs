@@ -1171,5 +1171,30 @@ await test('audit search and export are for IT only and refuse bad pages and dat
   }
 })
 
+// --- friendly offer deadline (00023; copy pass) ------------------------------
+await test('offer notifications give the deadline in words, on Iqaluit time, like the demo engine', async () => {
+  const words = async (iso) => (await pg.query(`select app.offer_deadline_text($1::timestamptz) as t`, [iso])).rows[0].t
+  // The same three cases as offerDeadlineText() in waitlist.test.ts.
+  assert((await words('2026-12-31T00:08:00Z')) === 'Wed 30 Dec at 7:08 p.m.', await words('2026-12-31T00:08:00Z'))
+  assert((await words('2026-09-15T16:00:00Z')) === 'Tue 15 Sep at 12:00 p.m.', await words('2026-09-15T16:00:00Z'))
+  assert((await words('2026-07-01T04:05:00Z')) === 'Wed 1 Jul at 12:05 a.m.', await words('2026-07-01T04:05:00Z'))
+  // Whatever the server's own time zone.
+  await pg.exec(`set timezone = 'Asia/Tokyo'`)
+  try {
+    assert((await words('2026-12-31T00:08:00Z')) === 'Wed 30 Dec at 7:08 p.m.', 'server time zone ignored')
+  } finally {
+    await pg.exec(`reset timezone`)
+  }
+  const offers = (await pg.query(`select n.body, o.expires_at from public.notifications n
+      join public.children c on c.parent_user_id = n.user_id
+      join public.offers o on o.child_id = c.id
+     where n.event = 'offer' and n.created_at >= o.created_at
+     order by o.created_at desc, n.created_at limit 1`)).rows
+  assert(offers.length === 1, 'an offer notification exists')
+  const expected = `Sign in to respond by ${await words(offers[0].expires_at.toISOString())}.`
+  assert(offers[0].body.includes(expected), `${offers[0].body} / ${expected}`)
+  assert(!/\d{4}-\d{2}-\d{2}/.test(offers[0].body), 'no ISO date')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

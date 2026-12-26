@@ -2,18 +2,24 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
 import { AGE_GROUPS } from '../domain/types'
-import { Badge, buttonClass, Card, EmptyState, queryFallback, SectionTitle } from '../components/ui'
+import { Badge, buttonClass, Card, EmptyState, queryFallback, SectionTitle, telHref } from '../components/ui'
 import { StatusDot, groupNameWithAges, statusLabel, statusMeaning, waitlistBandLabel } from '../components/Availability'
 import { loginFor, useSession } from '../auth'
+import { usePageTitle } from '../components/usePageTitle'
+
+// Phone and email open the dialler or mail app; tall enough to tap on a phone.
+const contactLink = 'inline-flex items-center text-arctic-700 underline underline-offset-2 hover:text-arctic-800 pointer-coarse:min-h-11'
 
 export function DaycareDetailPage() {
   const { t } = useTranslation()
   const { grant } = useSession()
   const { id } = useParams()
   const daycares = useQuery(() => backend.listDaycares())
+  const daycare = (daycares.data ?? []).find((d) => d.id === id)
+  usePageTitle(daycare?.name ?? (daycares.data ? t('daycare.notFoundTitle', 'We couldn’t find that daycare') : undefined))
   const wait = queryFallback(daycares)
   if (wait) return wait
-  const daycare = (daycares.data ?? []).find((d) => d.id === id)
+  const notListed = <span className="text-slate-500">{t('daycare.notListed', 'Not listed yet')}</span>
   if (!daycare)
     return (
       <div className="mx-auto max-w-3xl">
@@ -56,16 +62,26 @@ export function DaycareDetailPage() {
         <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
           <div>
             <dt className="font-medium text-slate-500">{t('daycare.hours', 'Hours')}</dt>
-            <dd>{daycare.hours}</dd>
+            <dd>{daycare.hours || notListed}</dd>
           </div>
           <div>
             <dt className="font-medium text-slate-500">{t('daycare.fees', 'Fees & subsidies')}</dt>
-            <dd>{daycare.fees}</dd>
+            <dd>{daycare.fees || notListed}</dd>
           </div>
           <div>
             <dt className="font-medium text-slate-500">{t('daycare.contact', 'Contact')}</dt>
-            <dd>
-              {daycare.phone} · {daycare.email}
+            <dd className="flex flex-wrap gap-x-4">
+              {daycare.phone && (
+                <a className={contactLink} href={telHref(daycare.phone)}>
+                  {daycare.phone}
+                </a>
+              )}
+              {daycare.email && (
+                <a className={`${contactLink} break-all`} href={`mailto:${daycare.email}`}>
+                  {daycare.email}
+                </a>
+              )}
+              {!daycare.phone && !daycare.email && notListed}
             </dd>
           </div>
           <div>

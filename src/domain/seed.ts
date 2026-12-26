@@ -2,7 +2,7 @@
 // with real rows; shapes are identical (SPEC.md §7.2).
 
 import type { AgeGroup, Child, DB, Daycare, Enrolment, PolicyTemplate, User } from './types'
-import { newId } from './waitlist'
+import { newId, offerDeadlineText } from './waitlist'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -447,7 +447,7 @@ export function buildSeed(now = Date.now()): DB {
         id: 'ntf_seed_offer',
         userId: 'u_leah',
         event: 'offer',
-        body: `You have a daycare offer waiting. Sign in to respond by ${new Date(now + 5 * DAY_MS).toLocaleDateString('en-CA')}.`,
+        body: `You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(new Date(now + 5 * DAY_MS).toISOString())}.`,
         channels: [
           { channel: 'sms', delivered: true },
           { channel: 'push', delivered: true },

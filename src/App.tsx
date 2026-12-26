@@ -13,6 +13,7 @@ import { WaitlistPage } from './pages/daycare/WaitlistPage'
 import { PoliciesPage } from './pages/daycare/PoliciesPage'
 import { FunderPage } from './pages/funder/FunderPage'
 import { ItAdminPage } from './pages/it/ItAdminPage'
+import { NotFoundPage } from './pages/NotFoundPage'
 
 function RequireRole({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
   const { grant, loading, error, reload } = useSession()
@@ -94,7 +95,7 @@ export default function App() {
             </RequireRole>
           }
         />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Layout>
   )

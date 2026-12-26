@@ -15,6 +15,7 @@ import {
   removeTemplate,
   searchAudit,
   exportAudit,
+  offerDeadlineText,
   revokeRole,
   globalView,
   groupCounts,
@@ -652,5 +653,21 @@ describe('audit log search and export (persona review #14)', () => {
     expect(() => searchAudit(db, {}, -1, 50, 'u_it1')).toThrow('page out of range')
     expect(() => searchAudit(db, {}, 0, 201, 'u_it1')).toThrow('page out of range')
     expect(() => searchAudit(db, { from: '25/12/2026' }, 0, 50, 'u_it1')).toThrow('YYYY-MM-DD')
+  })
+})
+
+describe('offer deadline wording (copy pass, UX-13)', () => {
+  it('reads like a person wrote it, on Iqaluit time, the same in every month', () => {
+    // 00:08 UTC on the 31st is still the 30th in Iqaluit (UTC−5).
+    expect(offerDeadlineText('2026-12-31T00:08:00Z')).toBe('Wed 30 Dec at 7:08 p.m.')
+    expect(offerDeadlineText('2026-09-15T16:00:00Z')).toBe('Tue 15 Sep at 12:00 p.m.')
+    expect(offerDeadlineText('2026-07-01T04:05:00Z')).toBe('Wed 1 Jul at 12:05 a.m.')
+  })
+
+  it('goes into the offer notification', () => {
+    const offer = makeOffer(db, 'we_joanasie_tb', 'u_admin_tundra', nowIso)
+    const n = db.notifications.find((x) => x.event === 'offer' && x.body.includes('respond by'))!
+    expect(n.body).toBe(`You have a daycare offer waiting. Sign in to respond by ${offerDeadlineText(offer.expiresAt)}.`)
+    expect(n.body).not.toMatch(/\d{4}-\d{2}-\d{2}/)
   })
 })

@@ -106,6 +106,12 @@ const buttonSizes = {
 
 export type ButtonVariant = keyof typeof buttonVariants
 
+/** A `tel:` link for a phone number as typed ("867 979 0101"): digits only, +1 added to a 10-digit local number. */
+export function telHref(phone: string): string {
+  const digits = phone.replace(/[^\d+]/g, '')
+  return `tel:${/^\d{10}$/.test(digits) ? `+1${digits}` : digits}`
+}
+
 /** A button's look, for a link that acts like one (a `tel:` or `mailto:` link, say). */
 export function buttonClass(variant: ButtonVariant = 'primary', size: keyof typeof buttonSizes = 'md'): string {
   return `inline-flex items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors disabled:cursor-not-allowed ${focusRing} ${buttonSizes[size]} ${buttonVariants[variant]}`

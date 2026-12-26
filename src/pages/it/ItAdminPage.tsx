@@ -14,6 +14,7 @@ import { groupName } from '../../components/Availability'
 import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
 import { grantLabel, roleLabel } from '../../components/Layout'
 import { Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
+import { usePageTitle } from '../../components/usePageTitle'
 
 type Tab = 'settings' | 'daycares' | 'form' | 'templates' | 'users' | 'audit'
 
@@ -23,6 +24,7 @@ export function ItAdminPage() {
   const { t } = useTranslation()
   const { session } = useSession()
   const [tab, setTab] = useState<Tab>('settings')
+  usePageTitle(t('it.title', 'Platform administration'))
   if (!session) return null
 
   const tabs: { id: Tab; label: string }[] = [
@@ -175,7 +177,7 @@ function SettingsForm({ saved }: { saved: Settings }) {
           {dirty && !busy && <span className="text-sm text-slate-600">{t('it.unsaved', 'Not saved yet')}</span>}
         </div>
         <p className="text-xs text-slate-500">
-          {t('it.credsNote', 'In production this tab also holds Twilio (SMS) and Firebase Cloud Messaging (push) credentials — omitted from the demo build.')}
+          {t('it.credsNotePlain', 'Text-message and push-notification provider keys aren’t set on this page: they’re kept as server secrets, set when the platform is deployed.')}
         </p>
       </form>
     </Card>
