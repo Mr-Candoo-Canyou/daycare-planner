@@ -229,7 +229,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     },
     async listTemplates() {
       const rows = await select<{ id: string; name: string; description: string; tiers: Omit<Tier, 'id'>[] }[]>(
-        sb.from('policy_templates').select('*')
+        sb.from('policy_templates').select('*').order('name')
       )
       return rows
     },
@@ -728,6 +728,15 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const daycareId = await rpc<string>('save_daycare', { p_id: id, p_profile: profile })
       bump()
       return daycareId
+    },
+    async saveTemplate(id, draft) {
+      const templateId = await rpc<string>('save_template', { p_id: id, p_template: draft })
+      bump()
+      return templateId
+    },
+    async removeTemplate(id) {
+      await rpc('remove_template', { p_id: id })
+      bump()
     },
     async grantRole(userId, role, daycareId) {
       await rpc('grant_role', { p_user: userId, p_role: role, p_daycare: daycareId })

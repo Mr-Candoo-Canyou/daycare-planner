@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { Tier, TierKind } from '../../domain/types'
+import { TIER_KINDS } from '../../domain/types'
+import { tierKindLabel } from '../../components/tierKinds'
 import { Badge, Button, Card, ConfirmDialog, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
 
 type PlainTier = Omit<Tier, 'id'>
@@ -49,13 +51,7 @@ export function PoliciesPage() {
   const tiers = tiersQ.data ?? []
   const templates = templatesQ.data ?? []
 
-  const kindLabel: Record<TierKind, string> = {
-    sibling: t('tierKind.sibling', 'Matches: sibling enrolled'),
-    indigenous: t('tierKind.indigenous', 'Matches: Indigenous community member'),
-    staff_child: t('tierKind.staff', 'Matches: child of staff'),
-    neighbourhood: t('tierKind.neighbourhood', 'Matches: neighbourhood resident'),
-    general: t('tierKind.general', 'Matches: everyone (catch-all)'),
-  }
+  const kindLabel = Object.fromEntries(TIER_KINDS.map((k) => [k, tierKindLabel(t, k)])) as Record<TierKind, string>
 
   const asPlain = (list: Tier[]): PlainTier[] => list.map(({ kind, label, description }) => ({ kind, label, description }))
 
@@ -323,7 +319,7 @@ export function PoliciesPage() {
               value={customKind}
               onChange={(e) => setCustomKind(e.target.value as TierKind)}
             >
-              {(Object.keys(kindLabel) as TierKind[]).map((k) => (
+              {TIER_KINDS.map((k) => (
                 <option key={k} value={k}>
                   {kindLabel[k]}
                 </option>

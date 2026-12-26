@@ -69,6 +69,7 @@ export interface WaitlistEntry {
 }
 
 export type TierKind = 'sibling' | 'indigenous' | 'staff_child' | 'neighbourhood' | 'general'
+export const TIER_KINDS: TierKind[] = ['sibling', 'indigenous', 'staff_child', 'neighbourhood', 'general']
 
 export interface Tier {
   id: string

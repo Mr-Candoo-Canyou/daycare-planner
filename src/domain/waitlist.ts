@@ -3,7 +3,7 @@
 // inter-daycare rules (cascade on acceptance, holding fees, concurrent
 // offers) live in one tested place, independent of the storage backend.
 
-import { AGE_GROUPS } from './types'
+import { AGE_GROUPS, TIER_KINDS } from './types'
 import type {
   AgeGroup,
   Channel,
@@ -774,6 +774,56 @@ export function saveDaycare(db: DB, id: string | null, p: DaycareProfile, actor:
   db.daycares.push({ id: newIdValue, ...profile, subsidyAccepted: true, tiers: [{ id: newId('t'), kind: 'general', label: 'General waitlist' }] })
   audit(db, actor, 'daycare.created', `Daycare ${newIdValue} (${name}) created`, nowIso)
   return newIdValue
+}
+
+export interface TemplateDraft {
+  name: string
+  description: string
+  tiers: Omit<Tier, 'id'>[]
+}
+
+export const MAX_TEMPLATE_TIERS = 6
+
+// Add (id null) or edit a policy template in the platform library (SPEC
+// §4.3, §4.9; persona review #6). IT administrators only. A template needs
+// a name no other template has (ignoring case) and 1–6 tiers, each with a
+// known kind and a label. Daycares copy a template's tiers when they add
+// it, so editing or removing one never changes a daycare's rules. Audited.
+// SQL twins: public.save_template() / public.remove_template() (00021).
+export function saveTemplate(db: DB, id: string | null, draft: TemplateDraft, actor: string, nowIso: string): string {
+  requireItAdmin(db, actor)
+  const name = draft.name.trim()
+  if (!name) throw new Error('a template needs a name')
+  if (db.templates.some((x) => x.id !== id && x.name.trim().toLowerCase() === name.toLowerCase())) {
+    throw new Error('a template with that name already exists')
+  }
+  if (draft.tiers.length < 1 || draft.tiers.length > MAX_TEMPLATE_TIERS) throw new Error(`a template needs 1 to ${MAX_TEMPLATE_TIERS} tiers`)
+  const tiers = draft.tiers.map((x) => {
+    if (!TIER_KINDS.includes(x.kind)) throw new Error('unknown tier kind')
+    const label = (x.label ?? '').trim()
+    if (!label) throw new Error('every tier needs a label')
+    const description = (x.description ?? '').trim()
+    return description ? { kind: x.kind, label, description } : { kind: x.kind, label }
+  })
+  const tpl = { name, description: draft.description.trim(), tiers }
+  if (id) {
+    if (!db.templates.some((x) => x.id === id)) throw new Error('no such template')
+    db.templates = db.templates.map((x) => (x.id === id ? { id, ...tpl } : x))
+    audit(db, actor, 'template.updated', `Template ${id} (${name}) updated`, nowIso)
+    return id
+  }
+  const newTplId = newId('tpl')
+  db.templates = [...db.templates, { id: newTplId, ...tpl }]
+  audit(db, actor, 'template.created', `Template ${newTplId} (${name}) created`, nowIso)
+  return newTplId
+}
+
+export function removeTemplate(db: DB, id: string, actor: string, nowIso: string): void {
+  requireItAdmin(db, actor)
+  const tpl = db.templates.find((x) => x.id === id)
+  if (!tpl) throw new Error('no such template')
+  db.templates = db.templates.filter((x) => x.id !== id)
+  audit(db, actor, 'template.removed', `Template ${id} (${tpl.name}) removed`, nowIso)
 }
 
 // ------------------------------------------------------------ admin ops

@@ -4,13 +4,14 @@ import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
-import type { AgeGroup, FormField, FormFieldType, Role, Settings } from '../../domain/types'
-import { AGE_GROUPS } from '../../domain/types'
-import { MAX_GROUP_CAPACITY, type DaycareProfile } from '../../domain/waitlist'
+import type { AgeGroup, FormField, FormFieldType, PolicyTemplate, Role, Settings, Tier, TierKind } from '../../domain/types'
+import { AGE_GROUPS, TIER_KINDS } from '../../domain/types'
+import { MAX_GROUP_CAPACITY, MAX_TEMPLATE_TIERS, type DaycareProfile } from '../../domain/waitlist'
+import { tierKindLabel, tierKindShort } from '../../components/tierKinds'
 import { groupName } from '../../components/Availability'
 import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
 import { grantLabel, roleLabel } from '../../components/Layout'
-import { Badge, Button, Card, Checkbox, ConfirmDialog, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
+import { Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
 
 type Tab = 'settings' | 'daycares' | 'form' | 'templates' | 'users' | 'audit'
 
@@ -376,30 +377,246 @@ function FormTab() {
   )
 }
 
+// The platform library daycares build their priority rules from (§4.3).
+// IT adds, edits and removes templates; daycares copy a template's tiers
+// when they add it, so nothing here changes a daycare's rules.
 function TemplatesTab() {
   const { t } = useTranslation()
+  const toast = useToast()
   const q = useQuery(() => backend.listTemplates())
+  const [editing, setEditing] = useState<PolicyTemplate | 'new' | null>(null)
+  const [removing, setRemoving] = useState<PolicyTemplate | null>(null)
   const wait = queryFallback(q)
   if (wait) return wait
+  const templates = q.data!
+
   return (
-    <div className="grid max-w-3xl gap-3 sm:grid-cols-2">
-      {(q.data ?? []).map((tpl) => (
-        <Card key={tpl.id}>
-          <div className="font-medium text-arctic-800">{tpl.name}</div>
-          <div className="mt-1 text-xs text-slate-500">{tpl.description}</div>
-          <div className="mt-2 flex flex-wrap gap-1">
-            {tpl.tiers.map((tier, i) => (
-              <Badge key={i} tone="arctic">
-                {tier.label}
-              </Badge>
-            ))}
-          </div>
-        </Card>
-      ))}
-      <p className="text-xs text-slate-500 sm:col-span-2">
-        {t('it.templatesNote', 'Daycare admins combine, reorder, and relabel these templates on their own waitlists; the library defines the starting points available to them (SPEC §4.3).')}
-      </p>
+    <div className="max-w-3xl space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-slate-600">
+          {templates.length === 1
+            ? t('it.templatesOne', '1 template. Daycare admins add templates to their priority rules.')
+            : t('it.templatesCount', '{{count}} templates. Daycare admins add templates to their priority rules.', { count: templates.length })}
+        </p>
+        <Button onClick={() => setEditing('new')}>{t('it.addTemplate', 'Add a template')}</Button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {templates.map((tpl) => (
+          <Card key={tpl.id} className="flex flex-col">
+            <div className="font-medium text-arctic-800">{tpl.name}</div>
+            {tpl.description && <div className="mt-1 text-sm text-slate-600">{tpl.description}</div>}
+            <ol className="mt-2 flex-1 space-y-1 text-sm" aria-label={t('it.tiersOf', 'Tiers in {{template}}', { template: tpl.name })}>
+              {tpl.tiers.map((tier, i) => (
+                <li key={i} className="flex flex-wrap items-baseline gap-x-2">
+                  <Badge tone="arctic">{tier.label}</Badge>
+                  <span className="text-slate-500">{tierKindLabel(t, tier.kind)}</span>
+                </li>
+              ))}
+            </ol>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => setEditing(tpl)} aria-label={t('it.editTemplateFor', 'Edit {{template}}', { template: tpl.name })}>
+                {t('it.editTemplate', 'Edit')}
+              </Button>
+              <Button variant="danger" onClick={() => setRemoving(tpl)} aria-label={t('it.removeTemplateFor', 'Remove {{template}}', { template: tpl.name })}>
+                {t('it.removeTemplate', 'Remove')}
+              </Button>
+            </div>
+          </Card>
+        ))}
+      </div>
+      {templates.length === 0 && (
+        <EmptyState title={t('it.noTemplates', 'The library is empty')}>
+          {t('it.noTemplatesBody', 'Daycare admins can still make their own tiers, but a template gives them a ready-made start.')}
+        </EmptyState>
+      )}
+      <Note>
+        {t(
+          'it.templatesNotePlain',
+          'Daycare admins add templates to their own priority rules, then reorder and rename what they added. Editing or removing a template here doesn’t change any daycare’s rules: each daycare keeps its own copy. Every change is recorded in the audit log.'
+        )}
+      </Note>
+      {editing && (
+        <TemplateDialog
+          template={editing === 'new' ? null : editing}
+          otherNames={templates.filter((x) => editing === 'new' || x.id !== editing.id).map((x) => x.name.trim().toLowerCase())}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {removing && (
+        <ConfirmDialog
+          title={t('it.removeTemplateTitle', 'Remove “{{template}}” from the library?', { template: removing.name })}
+          confirmLabel={t('it.removeTemplateConfirm', 'Remove the template')}
+          cancelLabel={t('it.removeTemplateCancel', 'Keep it')}
+          tone="danger"
+          onConfirm={async () => {
+            await backend.removeTemplate(removing.id)
+            toast.success(t('it.templateRemoved', 'Removed “{{template}}” from the library.', { template: removing.name }))
+          }}
+          onClose={() => setRemoving(null)}
+        >
+          <p>{t('it.removeTemplateWhat', 'Daycare admins won’t be able to add it any more. Daycares that already added its tiers keep them.')}</p>
+          <p>{t('it.roleAuditNote', 'The change is recorded in the audit log, with your name.')}</p>
+        </ConfirmDialog>
+      )}
     </div>
+  )
+}
+
+type TierDraft = Omit<Tier, 'id'>
+
+function defaultTierLabel(t: TFunction, kind: TierKind): string {
+  switch (kind) {
+    case 'sibling':
+      return t('it.tierDefaultSibling', 'Siblings of enrolled children')
+    case 'indigenous':
+      return t('it.tierDefaultIndigenous', 'Indigenous community members')
+    case 'staff_child':
+      return t('it.tierDefaultStaff', 'Children of staff')
+    case 'neighbourhood':
+      return t('it.tierDefaultNeighbourhood', 'Neighbourhood residents')
+    case 'general':
+      return t('it.tierDefaultGeneral', 'General waitlist')
+  }
+}
+
+function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTemplate | null; otherNames: string[]; onClose: () => void }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [name, setName] = useState(template?.name ?? '')
+  const [description, setDescription] = useState(template?.description ?? '')
+  const [tiers, setTiers] = useState<TierDraft[]>(() =>
+    template ? template.tiers.map((x) => ({ ...x })) : [{ kind: 'sibling', label: defaultTierLabel(t, 'sibling') }]
+  )
+  const [showErrors, setShowErrors] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const formRef = useRef<HTMLFormElement>(null)
+
+  const trimmed = name.trim()
+  const nameError = !trimmed
+    ? t('it.templateNameRequired', 'Enter a name for the template.')
+    : otherNames.includes(trimmed.toLowerCase())
+      ? t('it.templateNameTaken', 'Another template already has this name.')
+      : undefined
+  const labelError = (x: TierDraft) => (x.label.trim() ? undefined : t('it.tierLabelRequired', 'Enter a label parents and staff will see.'))
+  const valid = !nameError && tiers.every((x) => !labelError(x))
+
+  const setTier = (i: number, patch: Partial<TierDraft>) => setTiers(tiers.map((x, k) => (k === i ? { ...x, ...patch } : x)))
+  const changeKind = (i: number, kind: TierKind) => {
+    const x = tiers[i]
+    // Keep a label someone typed; swap one that was only the old default.
+    const relabel = !x.label.trim() || x.label === defaultTierLabel(t, x.kind)
+    setTier(i, relabel ? { kind, label: defaultTierLabel(t, kind) } : { kind })
+  }
+  const move = (i: number, d: -1 | 1) => {
+    const next = [...tiers]
+    ;[next[i], next[i + d]] = [next[i + d], next[i]]
+    setTiers(next)
+  }
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (inFlight.current) return
+    if (!valid) {
+      setShowErrors(true)
+      requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+      return
+    }
+    inFlight.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      await backend.saveTemplate(template?.id ?? null, { name, description, tiers })
+    } catch (err) {
+      inFlight.current = false
+      setBusy(false)
+      setError((err as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+      return
+    }
+    toast.success(
+      template
+        ? t('it.templateSaved', '“{{template}}” is updated.', { template: trimmed })
+        : t('it.templateAdded', '“{{template}}” is in the library. Daycare admins can add it now.', { template: trimmed })
+    )
+    onClose()
+  }
+  const close = () => {
+    if (!inFlight.current) onClose()
+  }
+
+  return (
+    <Modal title={template ? t('it.editTemplateTitle', 'Edit “{{template}}”', { template: template.name }) : t('it.addTemplateTitle', 'Add a template')} onClose={close}>
+      <form ref={formRef} onSubmit={save} noValidate className="space-y-4">
+        <Field label={t('it.templateName', 'Name')} required error={showErrors ? nameError : undefined}>
+          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+        </Field>
+        <Field label={t('it.templateDescription', 'Description')} hint={t('it.templateDescriptionHint', 'One line daycare admins see under the name.')}>
+          <input className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} autoComplete="off" />
+        </Field>
+        <fieldset>
+          <legend className="text-sm font-medium text-slate-800">{t('it.templateTiers', 'Tiers, highest priority first')}</legend>
+          <ol className="mt-2 space-y-3">
+            {tiers.map((x, i) => (
+              <li key={i} className="rounded-lg border border-slate-200 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-slate-700">{t('it.tierN', 'Tier {{n}}', { n: i + 1 })}</span>
+                  <div className="flex gap-1">
+                    {tiers.length > 1 && (
+                      <>
+                        <Button type="button" variant="ghost" size="icon" disabled={i === 0} onClick={() => move(i, -1)} aria-label={t('it.tierUp', 'Move tier {{n}} up', { n: i + 1 })}>
+                          ↑
+                        </Button>
+                        <Button type="button" variant="ghost" size="icon" disabled={i === tiers.length - 1} onClick={() => move(i, 1)} aria-label={t('it.tierDown', 'Move tier {{n}} down', { n: i + 1 })}>
+                          ↓
+                        </Button>
+                        <Button type="button" variant="ghost" size="icon" className="text-slate-600" onClick={() => setTiers(tiers.filter((_, k) => k !== i))} aria-label={t('it.tierRemove', 'Remove tier {{n}}', { n: i + 1 })}>
+                          ✕
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label={t('it.tierKind', 'Who it matches')}>
+                    <select className={inputClass} value={x.kind} onChange={(e) => changeKind(i, e.target.value as TierKind)}>
+                      {TIER_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {tierKindShort(t, k)}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label={t('it.tierLabel', 'Label')} required error={showErrors ? labelError(x) : undefined}>
+                    <input className={inputClass} value={x.label} onChange={(e) => setTier(i, { label: e.target.value })} autoComplete="off" />
+                  </Field>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {tiers.length < MAX_TEMPLATE_TIERS ? (
+            <Button type="button" variant="ghost" className="mt-2 -ml-3" onClick={() => setTiers([...tiers, { kind: 'general', label: defaultTierLabel(t, 'general') }])}>
+              {t('it.addTier', '+ Add a tier')}
+            </Button>
+          ) : (
+            <p className="mt-2 text-sm text-slate-600">{t('it.tiersMax', 'A template can have up to {{max}} tiers.', { max: MAX_TEMPLATE_TIERS })}</p>
+          )}
+        </fieldset>
+        {error && (
+          <Note tone="error">
+            <p role="alert">{error}</p>
+          </Note>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={close} disabled={busy}>
+            {t('common.cancel', 'Cancel')}
+          </Button>
+          <Button type="submit" busy={busy}>
+            {template ? t('it.saveTemplate', 'Save changes') : t('it.createTemplate', 'Add the template')}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

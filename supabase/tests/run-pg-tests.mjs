@@ -1050,5 +1050,59 @@ await test('daycare onboarding refuses non-IT callers, a missing name and imposs
   }
 })
 
+// --- policy template library editing (00021; persona review #6) -------------
+const ELDERS = { name: ' Elders First ', description: ' Grandchildren of elders ', tiers: [{ kind: 'general', label: ' Elders’ grandchildren ', description: ' ' }] }
+await test('IT adds, edits and removes a policy template, audited, without touching daycare rules', async () => {
+  const rulesBefore = (await pg.query(`select count(*)::int as n, string_agg(label, ',' order by daycare_id, sort_order) as l from public.daycare_tiers`)).rows[0]
+  const id = (await as(U.will, `select public.save_template(null, $1::jsonb) as id`, [JSON.stringify(ELDERS)])).rows[0].id
+  const row = (await pg.query(`select name, description, tiers from public.policy_templates where id = '${id}'`)).rows[0]
+  assert(row.name === 'Elders First' && row.description === 'Grandchildren of elders', JSON.stringify(row))
+  assert(JSON.stringify(row.tiers) === JSON.stringify([{ kind: 'general', label: 'Elders’ grandchildren' }]), JSON.stringify(row.tiers))
+  const sib = (await pg.query(`select id, tiers from public.policy_templates where name = 'Siblings First'`)).rows[0]
+  const edited = { name: 'siblings first', description: 'Siblings, then everyone', tiers: [...sib.tiers, { kind: 'general', label: 'Everyone else' }] }
+  await as(U.will, `select public.save_template('${sib.id}', $1::jsonb)`, [JSON.stringify(edited)])
+  const sibAfter = (await pg.query(`select tiers from public.policy_templates where id = '${sib.id}'`)).rows[0]
+  assert(sibAfter.tiers.length === 2 && sibAfter.tiers[1].label === 'Everyone else', JSON.stringify(sibAfter))
+  await as(U.will, `select public.remove_template('${id}')`)
+  assert(Number((await pg.query(`select count(*) from public.policy_templates where id = '${id}'`)).rows[0].count) === 0, 'removed')
+  const rulesAfter = (await pg.query(`select count(*)::int as n, string_agg(label, ',' order by daycare_id, sort_order) as l from public.daycare_tiers`)).rows[0]
+  assert(rulesAfter.n === rulesBefore.n && rulesAfter.l === rulesBefore.l, 'daycare rules untouched')
+  const aud = (await as(U.will, `select action from audit_log where action like 'template.%' order by id`)).rows.map((r) => r.action)
+  assert(aud.join() === 'template.created,template.updated,template.removed', aud.join())
+  // Anyone can still read the library (daycares pick from it).
+  await pg.exec('set role anon')
+  try {
+    const pub = await pg.query(`select name from public.policy_templates where id = '${sib.id}'`)
+    assert(pub.rows[0].name === 'siblings first', 'anon reads templates')
+  } finally {
+    await pg.exec('reset role')
+  }
+})
+
+await test('template editing refuses non-IT callers, missing names, duplicates and impossible tiers', async () => {
+  const save = (who, t, id = 'null') => as(who, `select public.save_template(${id}, $1::jsonb)`, [JSON.stringify(t)])
+  const anyId = (await pg.query(`select id from public.policy_templates limit 1`)).rows[0].id
+  await expectError(save(U.rhoda, ELDERS), 'IT administrator')
+  await expectError(as(U.rhoda, `select public.remove_template('${anyId}')`), 'IT administrator')
+  await expectError(save(U.will, { ...ELDERS, name: '  ' }), 'needs a name')
+  await expectError(save(U.will, { ...ELDERS, name: 'general fifo' }), 'already exists')
+  await expectError(save(U.will, { ...ELDERS, tiers: [] }), '1 to 6 tiers')
+  await expectError(save(U.will, { ...ELDERS, tiers: Array(7).fill(ELDERS.tiers[0]) }), '1 to 6 tiers')
+  await expectError(save(U.will, { ...ELDERS, tiers: 'general' }), '1 to 6 tiers')
+  await expectError(save(U.will, { ...ELDERS, tiers: [{ kind: 'vip', label: 'VIP' }] }), 'unknown tier kind')
+  await expectError(save(U.will, { ...ELDERS, tiers: [{ label: 'No kind' }] }), 'unknown tier kind')
+  await expectError(save(U.will, { ...ELDERS, tiers: ['general'] }), 'unknown tier kind')
+  await expectError(save(U.will, { ...ELDERS, tiers: [{ kind: 'sibling', label: ' ' }] }), 'needs a label')
+  await expectError(save(U.will, ELDERS, `'10000000-0000-4000-8000-0000000000ff'`), 'no such template')
+  await expectError(as(U.will, `select public.remove_template('10000000-0000-4000-8000-0000000000ff')`), 'no such template')
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query(`select public.save_template(null, '{}'::jsonb)`), 'permission denied')
+    await expectError(pg.query(`select public.remove_template('${anyId}')`), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

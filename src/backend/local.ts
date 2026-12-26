@@ -31,6 +31,8 @@ import {
   funderAggregates,
   grantRole as grantRoleIn,
   saveDaycare as saveDaycareIn,
+  saveTemplate as saveTemplateIn,
+  removeTemplate as removeTemplateIn,
   revokeRole as revokeRoleIn,
   lapseHoldingFee,
   makeOffer,
@@ -185,7 +187,7 @@ export function createLocalBackend(): Backend {
       return loadDB().formSchema
     },
     async listTemplates() {
-      return loadDB().templates
+      return [...loadDB().templates].sort((a, b) => a.name.localeCompare(b.name))
     },
 
     // -------------------------------------------------------- parent
@@ -594,6 +596,12 @@ export function createLocalBackend(): Backend {
     },
     async saveDaycare(id, profile) {
       return change((db) => saveDaycareIn(db, id, profile, requireUser(db).id, nowIso()))
+    },
+    async saveTemplate(id, draft) {
+      return change((db) => saveTemplateIn(db, id, draft, requireUser(db).id, nowIso()))
+    },
+    async removeTemplate(id) {
+      change((db) => removeTemplateIn(db, id, requireUser(db).id, nowIso()))
     },
     async grantRole(userId, role, daycareId) {
       change((db) => grantRoleIn(db, userId, role, daycareId, requireUser(db).id, nowIso()))

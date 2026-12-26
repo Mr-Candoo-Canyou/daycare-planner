@@ -11,6 +11,8 @@ import {
   funderAggregates,
   grantRole,
   saveDaycare,
+  saveTemplate,
+  removeTemplate,
   revokeRole,
   globalView,
   groupCounts,
@@ -568,5 +570,38 @@ describe('daycare onboarding by IT (§4.9, persona review #6)', () => {
     expect(() => saveDaycare(db, null, { ...profile, capacity: { infant: -1, toddler: 0, preschool: 0 } }, 'u_it1', nowIso)).toThrow('capacity')
     expect(() => saveDaycare(db, null, { ...profile, capacity: { infant: 1.5, toddler: 0, preschool: 0 } }, 'u_it1', nowIso)).toThrow('capacity')
     expect(() => saveDaycare(db, 'dc_nope', profile, 'u_it1', nowIso)).toThrow('no such daycare')
+  })
+})
+
+describe('policy template library editing by IT (§4.3, §4.9, persona review #6)', () => {
+  const draft = { name: ' Elders First ', description: ' Grandchildren of elders ', tiers: [{ kind: 'general' as const, label: ' Elders’ grandchildren ', description: ' ' }] }
+
+  it('adds, edits and removes a template, audited, without touching daycares that copied it', () => {
+    const before = db.templates.length
+    const id = saveTemplate(db, null, draft, 'u_it1', nowIso)
+    expect(db.templates).toHaveLength(before + 1)
+    expect(db.templates.find((x) => x.id === id)).toEqual({ id, name: 'Elders First', description: 'Grandchildren of elders', tiers: [{ kind: 'general', label: 'Elders’ grandchildren' }] })
+    const sibling = db.templates.find((x) => x.name === 'Siblings First')!
+    const aakuluk = db.daycares.find((d) => d.id === 'dc_aakuluk')!
+    const rules = JSON.stringify(aakuluk.tiers)
+    saveTemplate(db, sibling.id, { ...sibling, name: 'siblings first', tiers: [...sibling.tiers, { kind: 'general', label: 'Everyone else' }] }, 'u_it1', nowIso)
+    expect(db.templates.find((x) => x.id === sibling.id)!.tiers).toHaveLength(2)
+    removeTemplate(db, id, 'u_it1', nowIso)
+    expect(db.templates.some((x) => x.id === id)).toBe(false)
+    expect(JSON.stringify(aakuluk.tiers)).toBe(rules)
+    expect(db.audit.slice(0, 3).map((a) => a.action)).toEqual(['template.removed', 'template.updated', 'template.created'])
+  })
+
+  it('refuses non-IT callers, missing names, duplicates and impossible tiers', () => {
+    expect(() => saveTemplate(db, null, draft, 'u_admin_aakuluk', nowIso)).toThrow('IT administrator')
+    expect(() => removeTemplate(db, db.templates[0].id, 'u_admin_aakuluk', nowIso)).toThrow('IT administrator')
+    expect(() => saveTemplate(db, null, { ...draft, name: '  ' }, 'u_it1', nowIso)).toThrow('needs a name')
+    expect(() => saveTemplate(db, null, { ...draft, name: 'general fifo' }, 'u_it1', nowIso)).toThrow('already exists')
+    expect(() => saveTemplate(db, null, { ...draft, tiers: [] }, 'u_it1', nowIso)).toThrow('1 to 6 tiers')
+    expect(() => saveTemplate(db, null, { ...draft, tiers: Array(7).fill(draft.tiers[0]) }, 'u_it1', nowIso)).toThrow('1 to 6 tiers')
+    expect(() => saveTemplate(db, null, { ...draft, tiers: [{ kind: 'vip' as never, label: 'VIP' }] }, 'u_it1', nowIso)).toThrow('unknown tier kind')
+    expect(() => saveTemplate(db, null, { ...draft, tiers: [{ kind: 'sibling', label: ' ' }] }, 'u_it1', nowIso)).toThrow('needs a label')
+    expect(() => saveTemplate(db, 'tpl_nope', draft, 'u_it1', nowIso)).toThrow('no such template')
+    expect(() => removeTemplate(db, 'tpl_nope', 'u_it1', nowIso)).toThrow('no such template')
   })
 })

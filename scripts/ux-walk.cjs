@@ -391,6 +391,13 @@ async function walk(browser, vp) {
         await shot(page, vp, '50c-it-daycare-add')
         await page.getByRole('button', { name: 'Cancel' }).click()
       }
+      if (slug === '52-it-templates') {
+        await page.getByRole('button', { name: 'Add a template' }).click()
+        await page.waitForSelector('[role="dialog"]')
+        await page.getByRole('button', { name: '+ Add a tier' }).click()
+        await shot(page, vp, '52a-it-template-add')
+        await page.getByRole('button', { name: 'Cancel' }).click()
+      }
       if (slug === '51-it-form') {
         await page.locator('button[aria-label^="Delete “"]:not([disabled])').first().click()
         await page.waitForSelector('[role="alertdialog"]')

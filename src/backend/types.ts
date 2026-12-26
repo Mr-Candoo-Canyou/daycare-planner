@@ -4,7 +4,7 @@
 //   supabase.ts — production adapter over supabase-js (RLS + RPCs)
 // Selection happens in index.ts from VITE_SUPABASE_URL/_ANON_KEY.
 
-import type { DaycareProfile, WaitlistBand } from '../domain/waitlist'
+import type { DaycareProfile, TemplateDraft, WaitlistBand } from '../domain/waitlist'
 import type {
   AgeGroup,
   AuditEntry,
@@ -341,5 +341,8 @@ export interface Backend {
   revokeRole(userId: string, role: Exclude<Role, 'parent'>, daycareId: string | null): Promise<void>
   // Create (id null) or edit a daycare; resolves to its id (SQL 00020).
   saveDaycare(id: string | null, profile: DaycareProfile): Promise<string>
+  // Add (id null) or edit a policy template; resolves to its id (SQL 00021).
+  saveTemplate(id: string | null, draft: TemplateDraft): Promise<string>
+  removeTemplate(id: string): Promise<void>
   auditLog(): Promise<(AuditEntry & { actorName: string })[]>
 }
