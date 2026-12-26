@@ -1334,5 +1334,34 @@ await test('anon can execute only the directory functions in public', async () =
   assert(pos.rows[0].n >= 0, 'parents can still read their positions')
 })
 
+// --- IT changes always audited (00027) ---------------------------------------
+await test('settings and form changes are audited; IT tables are written only through audited RPCs', async () => {
+  const last = async (action) => (await pg.query(`select actor, detail from public.audit_log where action = $1 order by id desc limit 1`, [action])).rows[0]
+  await as(U.will, `update public.settings set offer_window_days = 10, grace_days = grace_days where id`)
+  let a = await last('settings.updated')
+  assert(a && a.actor === U.will && a.detail === 'Settings: offerWindowDays 7 → 10', JSON.stringify(a))
+  const before = Number((await pg.query(`select count(*) from public.audit_log where action = 'settings.updated'`)).rows[0].count)
+  await as(U.will, `update public.settings set offer_window_days = 10 where id`)
+  const after = Number((await pg.query(`select count(*) from public.audit_log where action = 'settings.updated'`)).rows[0].count)
+  assert(before === after, 'no entry when nothing changed')
+  await as(U.will, `update public.settings set offer_window_days = 7 where id`)
+  const v = Number((await pg.query(`select max(version) v from public.form_schemas`)).rows[0].v) + 1
+  await as(U.will, `insert into public.form_schemas (version, fields) select ${v}, fields from public.form_schemas order by version desc limit 1`)
+  a = await last('form.updated')
+  assert(a && a.actor === U.will && a.detail === `Form schema v${v}`, JSON.stringify(a))
+  // No way round the audited RPCs.
+  const dc = (await pg.query(`select id from public.daycares limit 1`)).rows[0].id
+  for (const sql of [
+    `update public.daycares set name = 'Sneaky' where id = '${dc}'`,
+    `insert into public.policy_templates (name, tiers) values ('Sneaky', '[]')`,
+    `insert into public.role_grants (user_id, role) values ('${U.marc}', 'it_admin')`,
+    `delete from public.daycare_tiers where daycare_id = '${dc}'`,
+  ]) await expectError(as(U.will, sql), 'permission denied')
+  await expectError(as(U.rhoda, `delete from public.daycare_tiers where daycare_id = '${AAKULUK}'`), 'permission denied')
+  assert((await pg.query(`select count(*)::int n from public.role_grants where user_id = '${U.marc}' and role = 'it_admin'`)).rows[0].n === 0, 'no sneaky grant')
+  // The RPCs still write.
+  await as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', (select jsonb_agg(jsonb_build_object('kind', kind, 'label', label) order by sort_order) from public.daycare_tiers where daycare_id = '${AAKULUK}'))`)
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

@@ -576,8 +576,12 @@ export function createLocalBackend(): Backend {
     // ------------------------------------------------------ IT admin
     async updateSettings(patch) {
       change((db) => {
+        // Same wording as the SQL trigger (00027): only what changed, old → new.
+        const changed = (['offerWindowDays', 'holdingFeeAnnual', 'graceDays'] as const)
+          .filter((k) => patch[k] !== undefined && patch[k] !== db.settings[k])
+          .map((k) => `${k} ${db.settings[k]} → ${patch[k]}`)
         Object.assign(db.settings, patch)
-        audit(db, requireUser(db).id, 'settings.updated', JSON.stringify(patch), nowIso())
+        if (changed.length) audit(db, requireUser(db).id, 'settings.updated', `Settings: ${changed.join('; ')}`, nowIso())
       })
     },
     async saveFormSchema(fields) {

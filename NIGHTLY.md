@@ -141,6 +141,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Found by the walk: the last undersized tap targets and small text (priority rules, sign-in, daycare page, directory, funder). Done 2026-12-25 (see the log).
 - [x] Check tonight's IT panel work through the Supabase adapter, and guard the RPC argument names. Done 2026-12-25 (see the log).
 - [x] Guard every adapter `rpc()` against the SQL, and close sign-in RPCs to signed-out visitors. Done 2026-12-25 (`00026`; see the log).
+- [x] Audit every IT change in production too (settings, form; no direct writes past the audited RPCs). Done 2026-12-25 (`00027`; see the log).
 
 ## Later
 
@@ -170,6 +171,13 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, Every IT change audited in production too** (found while checking the adapter's writes) (end-of-week).
+  - **The gap:** the Supabase adapter saves system settings and new application-form versions by writing the tables directly (`settings`, `form_schemas`, allowed by `00003`). The demo adapter audits both ("settings.updated", "form.updated"); in production nothing did, so the audit log the IT page now filters and exports would have had no record of an offer-window or form change.
+  - **Migration `00027`:** definer triggers write the audit entry under the caller's name: `Settings: offerWindowDays 7 → 10; graceDays 7 → 5` (only what changed; nothing if nothing did) and `Form schema vN`. The demo adapter now uses the same settings wording (it logged the raw patch as JSON).
+  - **No way round the audited RPCs:** `00003` still granted client roles direct insert/update/delete on `daycares`, `policy_templates`, `role_grants` and `daycare_tiers`, so an IT administrator (or a daycare admin, for tiers) could change them through the REST API without an audit entry, even though the app uses `save_daycare`, `save_template`/`remove_template`, `grant_role`/`revoke_role` and `set_daycare_tiers`. Those grants are revoked; the RPCs write as the owner, so the app is unaffected. (Granting yourself a role directly is now refused, not just unaudited.)
+  - **DB test (1 new):** Will's settings change is audited with the exact wording and actor, an unchanged save adds nothing, a new form version is audited; direct writes to the four tables get "permission denied" for Will and Rhoda and leave no sneaky grant behind; `set_daycare_tiers` still works.
+  - **Checks:** `npm run test:db` 79 passed, `npm run test:parity` 0 mismatches, `npm ci`, 76 unit tests, build. A throwaway browser check in the demo: changing the offer window shows "Settings: offerWindowDays 7 → 10" in the audit log.
+  - Next: only items waiting on Will or outside help are left; see the end-of-session summary.
 - **2026-12-25, Performance against SPEC §7.8, measured** (from *Later*) (end-of-week).
   - **JS budget (≤ 250 KB gzipped on the public directory): holds.** Demo build 157 KB; production (Supabase) build 205 KB, since it carries supabase-js instead of the demo engine and seed. Largest parts of the demo bundle (raw): react-dom 177 KB, i18next + react-i18next 87 KB, react-router 37 KB, the IT panel 34 KB, My family 29 KB, the daycare waitlist 25 KB, the engine and seed 33 KB.
   - **"Interactive < 5 s on throttled 3G": depends on the profile.** The walk's numbers (phone, 4× CPU slowdown): Lighthouse-style 3G, list visible at ~1.6 s; DevTools "Slow 3G", ~7.5 s. On Slow 3G the two round trips alone (the page, then the script, 2 s each) take 4 s, so splitting the bundle (an estimated 25–30 KB off the directory) would save well under a second. Asked Will which profile the SPEC means (*Questions for Will*); the inline loading shell (UX-6) already shows the header after the first round trip.

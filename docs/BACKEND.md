@@ -93,6 +93,7 @@ enforced per-grant by RLS regardless of the selected context.
 - Offer expiry timestamps are written at creation, server-side (§4.2.3);
   the sweep runs under the service role.
 - `audit_log` is append-only — there is no UPDATE/DELETE grant or policy.
+- Every IT change is audited (00027): system settings and new form versions by triggers, under the caller's name; daycares, policy templates, role grants and daycare tiers have no direct write grant for client roles, only their audited RPCs.
 - Availability is derived, never stored, and the public sees it as a status
   per age group only. No anon-callable function returns enrolment or
   open-spot counts (`app.group_counts()` is revoked from every client role).
