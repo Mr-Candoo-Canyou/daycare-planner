@@ -1225,5 +1225,29 @@ await test('clients cannot run the app schema’s definer helpers, only the RLS 
   assert(pos.rows[0].n >= 0, 'RLS predicates still callable')
 })
 
+// --- age group "now" on Iqaluit's date (00025) -------------------------------
+await test('a child’s age group now follows Iqaluit’s date, not the server’s', async () => {
+  let distinguished = false
+  try {
+    for (const tz of ['Pacific/Kiritimati', 'Etc/GMT+12', 'Asia/Tokyo', 'UTC']) {
+      await pg.exec(`set timezone = '${tz}'`)
+      const r = (await pg.query(`select current_date::text cd, app.today()::text td`)).rows[0]
+      if (r.cd === r.td) continue
+      // 18 months before the later date: a toddler on that day, an infant the day before.
+      const later = r.cd > r.td ? r.cd : r.td
+      const dob = (await pg.query(`select ($1::date - interval '18 months')::date::text d`, [later])).rows[0].d
+      const got = (await pg.query(
+        `select app.age_group($1::date)::text g, app.age_group($1::date, app.today())::text want, app.age_group($1::date, current_date)::text server`,
+        [dob]
+      )).rows[0]
+      assert(got.g === got.want, JSON.stringify({ tz, ...r, dob, ...got }))
+      if (got.want !== got.server) distinguished = true
+    }
+  } finally {
+    await pg.exec('reset timezone')
+  }
+  assert(distinguished, 'no time zone put the server on a different date from Iqaluit')
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

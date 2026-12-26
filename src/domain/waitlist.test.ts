@@ -671,3 +671,12 @@ describe('offer deadline wording (copy pass, UX-13)', () => {
     expect(n.body).not.toMatch(/\d{4}-\d{2}-\d{2}/)
   })
 })
+
+describe('age group now, on Iqaluit’s date (00025)', () => {
+  it('reads a moment as its Iqaluit date, so an evening isn’t tomorrow yet', () => {
+    // 03:00 UTC on the 26th is 22:00 on the 25th in Iqaluit: 17 months, not 18.
+    expect(ageGroupFor('2025-06-26', '2026-12-26T03:00:00.000Z')).toBe('infant')
+    expect(ageGroupFor('2025-06-26', '2026-12-26T06:00:00.000Z')).toBe('toddler')
+    expect(ageGroupFor('2025-06-26', '2026-12-26')).toBe('toddler')
+  })
+})

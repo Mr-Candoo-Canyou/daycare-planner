@@ -134,12 +134,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Persona review #14: audit log filters, pagination and CSV export. Done 2026-12-25 (`00022`; see the log).
 - [x] **Copy pass** (UX-13). Done 2026-12-25 (`00023`; see the log).
 - [x] From *Later*: revoke the `app` schema's definer helpers from client roles. Done 2026-12-25 (`00024`; see the log).
+- [x] From *Later*: "age group now" on Iqaluit's date in both backends. Done 2026-12-25 (`00025`; see the log).
 
 ## Later
 
 - Narrow staff's direct read of `public.children` once Will answers the retention question. `children_select` lets staff read whole rows (every criterion, `form_data`, `parent_user_id`) for any child ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Since 2026-12-25 the page reads applicants only through `daycare_applicant()` (`00013`, active places only), and the adapter has no daycare-side `from('children')`, so dropping `app.daycare_knows_child(id)` from the policy (or limiting it to active places, or to a retention window) breaks nothing on the page. `npm run test:db` must pass.
 - Performance against the SPEC §7.8 budget (≤ 250 KB gzipped JS on the directory; interactive in under 5 s on throttled 3G).
-- Daycare waitlist rows and the funder's waitlist-by-age-group still take "today" from the server in SQL (`current_date`) and from UTC in the engine, so the two can disagree for a few hours on a child's month-birthday. Switch both to `app.today()` / `iqaluitDate()`, as availability does.
 - The IT panel's page title could name the open tab ("Audit log · Platform administration"); today every tab shares "Platform administration".
 - Accessibility pass (keyboard, screen reader labels, contrast). Also: modal semantics (`role="dialog"`, focus trap, Escape to close) and one `h1` per page.
 - Funder items from SPEC §4.8 that don't exist yet: waitlist by neighbourhood, and PDF export.
@@ -163,6 +163,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 
 ## Log
 
+- **2026-12-25, "Age group now" on Iqaluit's date in both backends** (from *Later*) (end-of-week).
+  - **SQL:** `app.age_group(dob)` with no date defaulted to `current_date`, the session's date. That default feeds the daycare waitlist's age column (`daycare_waitlist`), the funder's waitlist by age group (`funder_overview`) and enrolled children per group (`00006`). Migration `00025` makes the default `app.today()` (Iqaluit), so none of those functions needed rewriting.
+  - **Engine:** `ageGroupFor(dob, at)` now reads a moment as its Iqaluit date (a plain date is used as is), so `enrolledCount`, the funder aggregates and the local adapter's "age group now" agree with SQL on Iqaluit evenings, when UTC is already tomorrow. `ageGroupNeeded` already passed dates, so availability and offers are unchanged (parity: 0 mismatches).
+  - **Removed** `supabaseAgeGroupFor`, an exported helper in the Supabase adapter that nothing used; it counted months on the device's clock without the day-of-month rule.
+  - **Checks:** `npm run test:db` 75 passed (1 new: sets the session to time zones whose date differs from Iqaluit's and checks the default follows Iqaluit; it fails without `00025`), `npm run test:parity` 0 mismatches, `npm ci`, 76 unit tests (1 new), build. No UI change, so no walk.
+  - Next: from *Later*, the IT panel's page title per tab, or a slice of the accessibility pass.
 - **2026-12-25, Close the app schema's definer helpers to clients** (from *Later*) (end-of-week).
   - *Up next* had only items waiting on Will, so per the end-of-week rules this came from **Later** (no open question behind it).
   - **What was open:** 00003's `grant execute on all functions in schema app` (and Postgres's default PUBLIC execute on later functions) left six security-definer helpers runnable by `anon` and `authenticated`: `app.audit` (writes an audit entry under the caller's name), `app.notify` (notifies any user), `app.release_entry` (takes any child off any list), and `app.ordered_entries` / `tier_index` / `tier_label` (a daycare's waitlist order and any child's tier, past RLS). PostgREST exposes only `public`, so no client could reach them today; this is defence in depth.

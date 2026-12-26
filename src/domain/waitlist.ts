@@ -31,10 +31,13 @@ const DAY_MS = 24 * 60 * 60 * 1000
 // Age group is derived, never stored (§4.2.7): infant < 18 months,
 // toddler 18–35 months, preschool 36+ months. Whole months are counted the
 // way PostgreSQL's age() counts them (a month isn't complete until the
-// day-of-month is reached), in UTC, so app.age_group() in SQL agrees.
+// day-of-month is reached), on calendar dates, so app.age_group() in SQL
+// agrees. `atIso` is a date ("2027-02-01") or a moment, which counts as its
+// date in Iqaluit, like app.today() (00025); a moment's UTC date would be
+// tomorrow already on Iqaluit evenings.
 export function ageGroupFor(dobIso: string, atIso: string): AgeGroup {
   const dob = new Date(dobIso)
-  const at = new Date(atIso)
+  const at = new Date(atIso.length > 10 ? iqaluitDate(atIso) : atIso)
   let months =
     (at.getUTCFullYear() - dob.getUTCFullYear()) * 12 + (at.getUTCMonth() - dob.getUTCMonth())
   if (at.getUTCDate() < dob.getUTCDate()) months -= 1

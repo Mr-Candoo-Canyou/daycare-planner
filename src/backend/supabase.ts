@@ -29,15 +29,6 @@ import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
 
-function ageGroupFor(dobIso: string): AgeGroup {
-  const dob = new Date(dobIso)
-  const now = new Date()
-  const months = (now.getFullYear() - dob.getFullYear()) * 12 + (now.getMonth() - dob.getMonth())
-  if (months < 18) return 'infant'
-  if (months < 36) return 'toddler'
-  return 'preschool'
-}
-
 export function createSupabaseBackend(url: string, anonKey: string): Backend {
   const sb: SupabaseClient = createClient(url, anonKey)
 
@@ -757,4 +748,3 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
   }
 }
 
-export { ageGroupFor as supabaseAgeGroupFor }
