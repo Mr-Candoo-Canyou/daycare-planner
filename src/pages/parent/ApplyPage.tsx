@@ -129,8 +129,11 @@ export function ApplyPage() {
   const schema = schemaQ.data
   if (schemaQ.error && !schema) return <ErrorState onRetry={schemaQ.reload} />
   if (!schema || !daycaresQ.data) return <Loading />
-  // Coming to apply again for a child: wait for their record.
-  if (childParam) {
+  // Coming to apply again for a child: wait for their record. With a kept
+  // request from an earlier visit, wait for My family too: the submit checks
+  // it to start a new key if that request's application was withdrawn since,
+  // rather than resending a key the server answers with the closed one.
+  if (childParam || request.current) {
     const wait = queryFallback(familyQ)
     if (wait) return wait
   }

@@ -7,7 +7,7 @@
 // level; end-to-end integration requires a running Supabase instance
 // (docs/DEPLOYMENT.md).
 
-import { createClient, isAuthSessionMissingError, type SupabaseClient } from '@supabase/supabase-js'
+import { createClient, isAuthSessionMissingError, type SupabaseClient, type User } from '@supabase/supabase-js'
 import type {
   Applicant,
   ApplicationInput,
@@ -26,7 +26,7 @@ import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, T
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
 import { fetchWithTimeout } from './fetchTimeout'
-import { clearCopies, readCopy, writeCopy } from './offlineCopy'
+import { clearCopies, copiesBelongTo, copyGeneration, copyOwner, readCopy, removeCopy, writeCopy } from './offlineCopy'
 import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
@@ -45,9 +45,19 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
   // sign-out call bump() themselves.
   let knownUser: string | null | undefined
   sb.auth.onAuthStateChange((event, session) => {
-    // Signed out anywhere (expiry, another tab): no copy stays on the phone.
-    if (event === 'SIGNED_OUT') clearCopies()
     const user = session?.user.id ?? null
+    // Signed out anywhere (expiry, another tab): no copy stays on the phone,
+    // nor the role last used. Signed in, as anyone: only that person's
+    // copies stay (signing in over another account, on /login, sends no
+    // SIGNED_OUT).
+    if (event === 'SIGNED_OUT') {
+      clearCopies()
+      try {
+        localStorage.removeItem(GRANT_KEY)
+      } catch {
+        // storage unavailable: nothing kept
+      }
+    } else if (user) copiesBelongTo(user)
     const changed = event !== 'INITIAL_SESSION' && user !== knownUser
     knownUser = user
     if (changed) bump()
@@ -116,14 +126,9 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     return Math.min(Number.isFinite(stored) ? stored : 0, count - 1)
   }
 
-  // Who's signed in, as the server sees it now (getSession() below adds the
-  // kept copy for when it can't be reached).
-  async function lookUpSession(): Promise<SessionInfo | null> {
-    const { data, error } = await sb.auth.getUser()
-    throwUnlessSignedOut(error)
-    const user = data.user
-    if (!user) return null
-
+  // The session of the user the server says is signed in (getSession()
+  // below asks, and adds the kept copy for when it can't be reached).
+  async function sessionFor(user: User): Promise<SessionInfo> {
     // Profile, grants and daycare names together: one round trip, not
     // three. The names (a small public table) are only needed for daycare
     // grants, but asking anyway costs a parent nothing in waiting.
@@ -179,17 +184,41 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     // connection the app opens as the family last signed in, and its pages
     // show their own kept copies, marked "As of …". A server that says
     // nobody is signed in clears every copy.
+    //
+    // Only the family role is kept (Will, 2026-12-26: My family and
+    // notifications, and the session they belong to): a daycare or IT
+    // account's grants and contact details aren't left on the device, and
+    // those pages say they can't load, as before. The copy is used only for
+    // the person signed in: the one the server just named, if it answered,
+    // or else the one the latest auth event named.
     async getSession(): Promise<SessionInfo | null> {
+      const since = copyGeneration()
+      let confirmed: string | undefined
       try {
-        const session = await lookUpSession()
-        if (session) writeCopy('session', session)
-        else clearCopies()
+        const { data, error } = await sb.auth.getUser()
+        throwUnlessSignedOut(error)
+        if (!data.user) {
+          clearCopies()
+          return null
+        }
+        confirmed = data.user.id
+        copiesBelongTo(confirmed)
+        const session = await sessionFor(data.user)
+        const parent = session.grants.filter((g) => g.role === 'parent')
+        if (parent.length > 0) writeCopy('session', { ...session, grants: parent, grantIndex: 0 }, { since })
+        else removeCopy('session')
         return session
       } catch (e) {
-        const copy = readCopy<SessionInfo>('session')
-        if (!copy) throw e
+        const copy = readCopy<SessionInfo>('session')?.data
+        const who = confirmed ?? copyOwner()
+        const usable = !!copy && typeof copy.userId === 'string' && Array.isArray(copy.grants) && copy.grants.length > 0
+        if (!usable || (typeof who === 'string' && copy.userId !== who)) {
+          // Whose session failed to load, so the app doesn't go on showing a
+          // previous person's name and details (auth.ts).
+          throw typeof who === 'string' ? Object.assign(e instanceof Error ? e : new Error(String(e)), { userId: who }) : e
+        }
         // The active role is the device's own choice, so it may have changed.
-        return { ...copy.data, grantIndex: activeGrantIndex(copy.data.grants.length) }
+        return { ...copy, grantIndex: activeGrantIndex(copy.grants.length) }
       }
     },
     async signOut() {

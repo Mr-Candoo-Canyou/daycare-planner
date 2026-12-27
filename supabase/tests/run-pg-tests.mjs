@@ -2052,7 +2052,8 @@ await test('Supabase Auth’s sign-in events reach the app’s audit log, under 
   const rows = (await pg.query(`select actor, action, detail from public.audit_log where id > $1 order by id`, [before])).rows
   assert(JSON.stringify(rows.map((r) => [r.actor, r.action, r.detail])) === JSON.stringify([
     [U.leah, 'auth.login', 'Signed in'],
-    [U.leah, 'auth.password_reset', 'Asked to reset the password'],
+    // 00048: GoTrue writes this for a sign-in link too, and for anyone who types the address.
+    [U.leah, 'auth.link_requested', 'A sign-in or password-reset link was requested'],
     [U.leah, 'auth.password_changed', 'Changed the password'],
     [U.leah, 'auth.logout', 'Signed out'],
   ]), `copied: ${JSON.stringify(rows)}`)
@@ -2062,6 +2063,28 @@ await test('Supabase Auth’s sign-in events reach the app’s audit log, under 
   const it = (await as(U.will, `select public.audit_search('{"action":"auth.login"}'::jsonb, 0, 50) r`)).rows[0].r
   assert(JSON.stringify(it).includes('auth.login'), 'IT finds it in the audit search')
   assert((await as(U.leah, `select count(*)::int n from public.audit_log`)).rows[0].n === 0, 'a parent reads none')
+})
+
+await test('nothing in an auth event’s payload can stop it, and 00048 can be run again (00048)', async () => {
+  // On a json payload, ->> decodes the whole document: an escape PostgreSQL
+  // can't hold anywhere in it raised before 00047's guard, failing GoTrue's
+  // insert (the sign-in or token refresh itself).
+  const before = (await pg.query(`select coalesce(max(id), 0) m from public.audit_log`)).rows[0].m
+  for (const [action, traits] of [['token_refreshed', '"a\\u0000b"'], ['login', '"\\ud800"']]) {
+    const payload = `{"action":"${action}","actor_id":"${U.leah}","traits":{"x":${traits}}}`
+    await pg.query(`insert into auth.audit_log_entries (id, payload) values (gen_random_uuid(), $1::json)`, [payload])
+  }
+  assert((await pg.query(`select count(*)::int n from auth.audit_log_entries where payload::text like '%\\\\u0000%' or payload::text like '%\\\\ud800%'`)).rows[0].n === 2, 'both auth rows went in')
+  assert((await pg.query(`select count(*)::int n from public.audit_log where id > $1`, [before])).rows[0].n === 0, 'and nothing was copied')
+  // A lock wait gives up rather than hold the sign-in.
+  const cfg = (await pg.query(`select proconfig from pg_proc where oid = 'app.audit_auth_event()'::regprocedure`)).rows[0].proconfig
+  assert(cfg.some((c) => /^lock_timeout=/.test(c)) && cfg.some((c) => /^search_path=public, app$/.test(c)), `config ${cfg}`)
+  // Its notice says to run it again as supabase_admin: that has to work.
+  await pg.exec(readFileSync(join(here, '..', 'migrations', '00048_auth_events_audited_fixes.sql'), 'utf8'))
+  const triggers = (await pg.query(`select count(*)::int n from pg_trigger where tgrelid = 'auth.audit_log_entries'::regclass and not tgisinternal`)).rows[0].n
+  assert(triggers === 1, `triggers ${triggers}`)
+  await pg.query(`insert into auth.audit_log_entries (id, payload) values (gen_random_uuid(), $1::json)`, [JSON.stringify({ action: 'login', actor_id: U.leah })])
+  assert((await pg.query(`select count(*)::int n from public.audit_log where id > $1 and action = 'auth.login'`, [before])).rows[0].n === 1, 'still copied after the rerun')
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

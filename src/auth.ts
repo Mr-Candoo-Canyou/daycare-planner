@@ -47,7 +47,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     let current = true
     backend.getSession().then(
       (data) => current && setState({ data, error: null, answered: tick }),
-      (e: Error) => current && setState((s) => ({ ...s, error: e.message, answered: tick }))
+      // A failed lookup leaves the last session on screen (a dropped
+      // connection isn't a sign-out), unless the failure says someone else
+      // is signed in now: after signing in over another account, the
+      // previous person's name and details go (src/backend/supabase.ts).
+      (e: Error & { userId?: string }) =>
+        current &&
+        setState((s) => ({
+          data: e.userId && s.data && s.data.userId !== e.userId ? undefined : s.data,
+          error: e.message,
+          answered: tick,
+        }))
     )
     return () => {
       current = false

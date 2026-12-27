@@ -166,6 +166,8 @@ export function createLocalBackend(): Backend {
       throw new Error('demo mode uses the account picker')
     },
     resetDemo() {
+      // A fresh demo keeps nothing from before, a pending application's key included.
+      clearCopies()
       resetDemo()
       bump()
     },

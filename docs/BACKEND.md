@@ -122,7 +122,12 @@ enforced per-grant by RLS regardless of the selected context.
 - A family's last good My family, notifications and session are kept on the
   phone (`src/backend/offlineCopy.ts`, production only), used only when
   loading fails and shown "As of …"; sign-out (here, in another tab, or the
-  server saying nobody is signed in) removes every copy. A pending
+  server saying nobody is signed in) removes every copy. Copies belong to
+  one person: on any auth event naming a user (signing in over another
+  account sends no sign-out) only that person's stay, the session copy is
+  used only for the person signed in, and an answer that lands after a
+  clear or a change of person isn't kept. Only the family role's session
+  is kept; daycare, funder and IT sessions aren't. A pending
   application's request key is kept the same way until it's confirmed, the
   child as a fingerprint, not by name.
 - API answers are never cached by the service worker (`public/sw.js` caches
@@ -132,7 +137,7 @@ enforced per-grant by RLS regardless of the selected context.
   `src/components/Freshness.tsx`) instead of showing an empty page.
 - `audit_log` is append-only — there is no UPDATE/DELETE grant or policy.
 - Every IT change is audited (00027): system settings and new form versions by triggers, under the caller's name; daycares, policy templates, role grants and daycare tiers have no direct write grant for client roles, only their audited RPCs.
-- A parent's outreach consent (flag / unflag) is audited by a trigger on `profiles` (00028), as in the demo. Sign-ins, sign-outs, sign-ups and password resets (SPEC §7.5) are copied from Supabase Auth's own log (`auth.audit_log_entries`) into `audit_log` by a trigger (00047), with the demo's action names (`auth.login`, `auth.logout`, plus `auth.signup`, `auth.password_reset`, `auth.password_changed`); it depends on Supabase internals, so check it after each upgrade.
+- A parent's outreach consent (flag / unflag) is audited by a trigger on `profiles` (00028), as in the demo. Sign-ins, sign-outs, sign-ups and password resets (SPEC §7.5) are copied from Supabase Auth's own log (`auth.audit_log_entries`) into `audit_log` by a trigger (00047, 00048), with the demo's action names (`auth.login`, `auth.logout`, plus `auth.signup`, `auth.link_requested` for a sign-in or password-reset link, which GoTrue doesn't tell apart, and `auth.password_changed`); nothing in the copy can stop the auth event itself. It depends on Supabase internals, so check it after each upgrade.
 - Availability is derived, never stored, and the public sees it as a status
   per age group only. No anon-callable function returns enrolment or
   open-spot counts (`app.group_counts()` is revoked from every client role).

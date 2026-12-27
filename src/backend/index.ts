@@ -5,7 +5,7 @@ import type { Backend } from './types'
 import { createLocalBackend } from './local'
 import { createSupabaseBackend } from './supabase'
 import { LIVE_REFRESH_MS } from '../components/freshnessRule'
-import { readCopy, writeCopy } from './offlineCopy'
+import { copyGeneration, readCopy, writeCopy } from './offlineCopy'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -78,12 +78,14 @@ export function useQuery<T>(
     const settle = () => {
       if (current) inFlight.current = false
     }
+    // An answer that lands after a sign-out or a change of person isn't kept.
+    const since = copyGeneration()
     fetcher().then(
       (data) => {
         settle()
         if (!current) return
         setState({ data, error: null, loading: false, syncedAt: Date.now() })
-        if (keep) writeCopy(keep, data)
+        if (keep) writeCopy(keep, data, { since })
       },
       (e: Error) => {
         settle()
