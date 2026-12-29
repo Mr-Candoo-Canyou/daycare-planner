@@ -15,6 +15,13 @@ describe('freshness rule (SPEC §7.3)', () => {
     expect(freshness({ syncedAt: now, error: 'Failed to fetch' }, now, false)).toBe('offline')
   })
 
+  it('never shows the copy kept on the phone as live, however recent, until an answer comes (2026-12-28)', () => {
+    expect(freshness({ syncedAt: now, error: null, kept: true }, now, true)).toBe('old')
+    expect(freshness({ syncedAt: now, error: null, kept: true }, now, false)).toBe('offline')
+    expect(freshness({ syncedAt: now, error: 'Failed to fetch', kept: true }, now, true)).toBe('failed')
+    expect(freshness({ syncedAt: now, error: null, kept: false }, now, true)).toBe('live')
+  })
+
   it('leaves a page that has shown nothing yet to its own loading or error state', () => {
     expect(freshness({ syncedAt: null, error: 'Failed to fetch' }, now, false)).toBe('live')
   })

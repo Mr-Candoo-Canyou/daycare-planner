@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { clearCopies, copiesBelongTo, copyGeneration, copyOwner, fingerprint, readCopy, removeCopy, writeCopy } from './offlineCopy'
 
 // An in-memory stand-in for localStorage.
@@ -95,6 +95,40 @@ describe('the copy kept on the phone (SPEC §7.1; Will, 2026-12-26)', () => {
     writeCopy('family:b', ['Bobby'], { since, store: s })
     expect(readCopy('family:b', s)?.data).toEqual(['Bobby'])
     clearCopies(s)
+  })
+
+  it('the kept session shows before the server answers only for the person Supabase has stored as signed in (2026-12-28)', async () => {
+    // A fresh module: no auth event yet in this page load, as on a cold start offline.
+    vi.resetModules()
+    const m = await import('./offlineCopy')
+    const s = memory()
+    const put = (data: unknown) => s.setItem('idn-copy-v1:session', JSON.stringify({ data, at: 1 }))
+    const a = { userId: 'a', grants: [{ role: 'parent' }] }
+    put(a)
+    expect(m.copyOwner()).toBeUndefined()
+    expect(m.sessionCopyFor('a', s)).toEqual(a)
+    // Someone else is stored as signed in, or nobody is.
+    expect(m.sessionCopyFor('b', s)).toBeNull()
+    expect(m.sessionCopyFor(null, s)).toBeNull()
+    // Malformed copies never show.
+    put({ userId: 'a', grants: [] })
+    expect(m.sessionCopyFor('a', s)).toBeNull()
+    put({ grants: [{ role: 'parent' }] })
+    expect(m.sessionCopyFor('a', s)).toBeNull()
+    put('a')
+    expect(m.sessionCopyFor('a', s)).toBeNull()
+    // An auth event in this page load decides: the same person, yes; after a
+    // sign-out or someone else's sign-in, never, even if a copy were left.
+    put(a)
+    m.copiesBelongTo('a', s)
+    expect(m.sessionCopyFor('a', s)).toEqual(a)
+    m.clearCopies(s)
+    put(a)
+    expect(m.sessionCopyFor('a', s)).toBeNull()
+    m.copiesBelongTo('b', s)
+    put(a)
+    expect(m.sessionCopyFor('a', s)).toBeNull()
+    m.clearCopies(s)
   })
 
   it('fingerprints a child without keeping their name', () => {

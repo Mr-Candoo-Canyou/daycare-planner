@@ -121,7 +121,13 @@ enforced per-grant by RLS regardless of the selected context.
   the sweep runs under the service role.
 - A family's last good My family, notifications and session are kept on the
   phone (`src/backend/offlineCopy.ts`, production only), used only when
-  loading fails and shown "As of …"; sign-out (here, in another tab, or the
+  loading fails, or at once while the server can't be reached
+  (`src/backend/reachability.ts`: the browser says it's offline, the
+  latest request got no answer, or none within 8 s), and shown "As of …"
+  until the server answers; the load goes on in the background. Before a
+  lookup answers, the session copy is used only for the user Supabase has
+  stored as signed in on the device, and only when the parent role is the
+  one in use there. Sign-out (here, in another tab, or the
   server saying nobody is signed in) removes every copy. Copies belong to
   one person: on any auth event naming a user (signing in over another
   account sends no sign-out) only that person's stay, the session copy is

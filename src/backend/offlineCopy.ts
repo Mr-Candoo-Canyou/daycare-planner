@@ -111,6 +111,24 @@ export function clearCopies(s: Store | null = store()): void {
 }
 
 /**
+ * The kept session, for showing at once while the server can't be reached
+ * (reachability.ts), before supabase-js has said who's signed in: only if
+ * it's for `signedIn`, the user Supabase has stored on this device, and no
+ * auth event in this page load has named anyone else or a sign-out. Null if
+ * not, or if it's malformed.
+ */
+export function sessionCopyFor<T extends { userId: string; grants: unknown[] }>(
+  signedIn: string | null,
+  s: Store | null = store()
+): T | null {
+  const copy = readCopy<T>('session', s)?.data
+  if (!copy || typeof copy.userId !== 'string' || !Array.isArray(copy.grants) || copy.grants.length === 0) return null
+  if (copy.userId !== signedIn) return null
+  if (owner !== undefined && owner !== copy.userId) return null
+  return copy
+}
+
+/**
  * The device's signed-in user is `userId` now (an auth event, or the server
  * confirming who's signed in): remove every copy that isn't theirs. A change
  * from one person to another also drops reads still on their way.

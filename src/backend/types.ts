@@ -294,6 +294,10 @@ export interface Backend {
 
   // session & auth
   getSession(): Promise<SessionInfo | null>
+  // The session kept on the phone for the person signed in on this device,
+  // read without the network, for showing at once while the server can't
+  // be reached (auth.ts). Null when there's none to show, and in the demo.
+  keptSession(): SessionInfo | null
   signOut(): Promise<void>
   setActiveGrant(index: number): Promise<void>
   // local mode

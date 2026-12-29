@@ -26,14 +26,28 @@ import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, T
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
 import { fetchWithTimeout } from './fetchTimeout'
-import { clearCopies, copiesBelongTo, copyGeneration, copyOwner, readCopy, removeCopy, writeCopy } from './offlineCopy'
+import { clearCopies, copiesBelongTo, copyGeneration, copyOwner, readCopy, removeCopy, sessionCopyFor, writeCopy } from './offlineCopy'
+import { watchReachability } from './reachability'
 import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
 
+// The session copy (offlineCopy.ts) holds only the parent grant. These say
+// where that grant sat in the account's full list, so it's shown before the
+// server answers only when the parent role is the one in use on this device:
+// a staff member who is also a parent isn't shown as a parent first.
+type SessionCopy = SessionInfo & { parentIndex?: number; grantCount?: number }
+
 export function createSupabaseBackend(url: string, anonKey: string): Backend {
-  // Every request gets a time limit, so a hung one fails and can be retried.
-  const sb: SupabaseClient = createClient(url, anonKey, { global: { fetch: fetchWithTimeout() } })
+  // supabase-js's own default, written out so keptSession() can read the
+  // stored sign-in without going through supabase-js.
+  const storageKey = `sb-${new URL(url).hostname.split('.')[0]}-auth-token`
+  // Every request gets a time limit, so a hung one fails and can be retried,
+  // and says whether the server answered (reachability.ts).
+  const sb: SupabaseClient = createClient(url, anonKey, {
+    global: { fetch: watchReachability(fetchWithTimeout()) },
+    auth: { storageKey },
+  })
 
   const listeners = new Set<() => void>()
   const bump = () => listeners.forEach((cb) => cb())
@@ -126,6 +140,19 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     return Math.min(Number.isFinite(stored) ? stored : 0, count - 1)
   }
 
+  // Who Supabase has stored as signed in on this device, read straight from
+  // storage: no network, and no waiting for supabase-js, which holds every
+  // auth call while it retries an expired token's refresh.
+  function storedUserId(): string | null {
+    try {
+      const raw = localStorage.getItem(storageKey)
+      const id = raw ? (JSON.parse(raw) as { user?: { id?: unknown } } | null)?.user?.id : null
+      return typeof id === 'string' ? id : null
+    } catch {
+      return null
+    }
+  }
+
   // The session of the user the server says is signed in (getSession()
   // below asks, and adds the kept copy for when it can't be reached).
   async function sessionFor(user: User): Promise<SessionInfo> {
@@ -205,11 +232,18 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         copiesBelongTo(confirmed)
         const session = await sessionFor(data.user)
         const parent = session.grants.filter((g) => g.role === 'parent')
-        if (parent.length > 0) writeCopy('session', { ...session, grants: parent, grantIndex: 0 }, { since })
+        const kept: SessionCopy = {
+          ...session,
+          grants: parent,
+          grantIndex: 0,
+          parentIndex: session.grants.findIndex((g) => g.role === 'parent'),
+          grantCount: session.grants.length,
+        }
+        if (parent.length > 0) writeCopy('session', kept, { since })
         else removeCopy('session')
         return session
       } catch (e) {
-        const copy = readCopy<SessionInfo>('session')?.data
+        const copy = readCopy<SessionCopy>('session')?.data
         const who = confirmed ?? copyOwner()
         const usable = !!copy && typeof copy.userId === 'string' && Array.isArray(copy.grants) && copy.grants.length > 0
         if (!usable || (typeof who === 'string' && copy.userId !== who)) {
@@ -218,8 +252,19 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           throw typeof who === 'string' ? Object.assign(e instanceof Error ? e : new Error(String(e)), { userId: who }) : e
         }
         // The active role is the device's own choice, so it may have changed.
-        return { ...copy, grantIndex: activeGrantIndex(copy.grants.length) }
+        const { parentIndex: _at, grantCount: _of, ...info } = copy
+        return { ...info, grantIndex: activeGrantIndex(copy.grants.length) }
       }
+    },
+    // Before the lookup above has answered: the same copy, only for the
+    // person Supabase has stored as signed in on this device (and named by
+    // any auth event since the page loaded), and only when the parent role
+    // is the one in use here. The lookup goes on and replaces it.
+    keptSession() {
+      const copy = sessionCopyFor<SessionCopy>(storedUserId())
+      if (!copy || typeof copy.grantCount !== 'number' || activeGrantIndex(copy.grantCount) !== copy.parentIndex) return null
+      const { parentIndex: _at, grantCount: _of, ...info } = copy
+      return { ...info, grantIndex: 0 }
     },
     async signOut() {
       // Copies first, so they're gone even if the sign-out request hangs.

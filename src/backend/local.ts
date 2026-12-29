@@ -128,6 +128,10 @@ export function createLocalBackend(): Backend {
         grantIndex: Math.min(db.session.grantIndex, u.grants.length - 1),
       }
     },
+    // The demo's data is in the browser already: nothing to wait for.
+    keptSession() {
+      return null
+    },
     async signOut() {
       // Nothing of a family's stays on the phone after sign-out (offlineCopy.ts).
       clearCopies()

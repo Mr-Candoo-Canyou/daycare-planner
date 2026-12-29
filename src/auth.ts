@@ -4,6 +4,7 @@
 
 import { createContext, createElement, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { backend } from './backend'
+import { onUnreachable, unreachable } from './backend/reachability'
 import type { SessionGrant, SessionInfo } from './backend/types'
 
 export interface Session {
@@ -32,10 +33,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // `answered`: which lookup the state answers. A newer one is pending as
   // soon as it's asked for, in the same render (a sign-in asks and
   // navigates together), not only once an effect has run.
-  const [state, setState] = useState<{ data?: SessionInfo | null; error: string | null; answered: number }>({
+  // While the server can't be reached, the session kept on the phone is on
+  // screen at once (2026-12-28): with an expired sign-in token, supabase-js
+  // spends about 26 s retrying before the lookup fails. The lookup goes on
+  // in the background and replaces it when it answers.
+  const [state, setState] = useState<{ data?: SessionInfo | null; error: string | null; answered: number }>(() => ({
+    data: unreachable() ? (backend.keptSession() ?? undefined) : undefined,
     error: null,
     answered: -1,
-  })
+  }))
   const [tick, setTick] = useState(0)
   const reload = useCallback(() => setTick((t) => t + 1), [])
   useEffect(() => backend.subscribe(reload), [reload])
@@ -45,6 +51,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [reload])
   useEffect(() => {
     let current = true
+    // Only while nothing is on screen: never over a session (or a sign-out)
+    // the server has answered with.
+    const showKept = () => {
+      const kept = current ? backend.keptSession() : null
+      if (kept) setState((s) => (s.data === undefined ? { ...s, data: kept } : s))
+    }
+    if (unreachable()) showKept()
+    const stopListening = onUnreachable(showKept)
     backend.getSession().then(
       (data) => current && setState({ data, error: null, answered: tick }),
       // A failed lookup leaves the last session on screen (a dropped
@@ -61,6 +75,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     )
     return () => {
       current = false
+      stopListening()
     }
   }, [tick])
   const session = state.data ?? null
