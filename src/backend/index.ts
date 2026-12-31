@@ -18,6 +18,8 @@ export interface Query<T> {
   data: T | undefined
   error: string | null
   loading: boolean
+  // For "Try again": asks the server even where the backend would hold
+  // back after a recent failure (Backend.tryAgain), then loads again.
   reload: () => void
   // When the data shown last came back from the backend (ms since epoch),
   // or null before it first has. The freshness rule (SPEC §7.3) reads it.
@@ -55,6 +57,10 @@ export function useQuery<T>(
   })
   const [tick, setTick] = useState(0)
   const reload = useCallback(() => setTick((t) => t + 1), [])
+  const retry = useCallback(() => {
+    backend.tryAgain()
+    reload()
+  }, [reload])
   // A timed refresh waits for the one in flight: on a slow connection,
   // starting another would discard it, and the data might never land.
   const inFlight = useRef(false)
@@ -122,5 +128,5 @@ export function useQuery<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick, ...deps])
 
-  return { data: state.data, error: state.error, loading: state.loading, reload, syncedAt: state.syncedAt, kept: state.kept }
+  return { data: state.data, error: state.error, loading: state.loading, reload: retry, syncedAt: state.syncedAt, kept: state.kept }
 }

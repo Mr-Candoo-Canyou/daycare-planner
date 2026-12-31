@@ -13,6 +13,7 @@ export interface Session {
   loading: boolean
   // The session couldn't be looked up (not the same as signed out).
   error: string | null
+  // For "Try again" (Backend.tryAgain, then the lookup again).
   reload: () => void
   // Switch the active role context (§7.5). Takes effect at once: which
   // grant is active is the device's own choice, so pages never see the
@@ -97,7 +98,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     },
     [reload]
   )
-  const value: Session = { session, grant, loading, error: state.error, reload, switchGrant }
+  const retry = useCallback(() => {
+    backend.tryAgain()
+    reload()
+  }, [reload])
+  const value: Session = { session, grant, loading, error: state.error, reload: retry, switchGrant }
   return createElement(SessionContext.Provider, { value }, children)
 }
 

@@ -298,6 +298,11 @@ export interface Backend {
   // read without the network, for showing at once while the server can't
   // be reached (auth.ts). Null when there's none to show, and in the demo.
   keptSession(): SessionInfo | null
+  // The person tapped "Try again": the next request asks the server, even
+  // where the backend would hold back after a recent failure (supabase-js
+  // repeats a failed sign-in refresh for a minute: refreshCooldown.ts).
+  // The caller reloads; nothing to do in the demo.
+  tryAgain(): void
   signOut(): Promise<void>
   setActiveGrant(index: number): Promise<void>
   // local mode

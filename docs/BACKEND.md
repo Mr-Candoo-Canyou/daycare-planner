@@ -136,6 +136,15 @@ enforced per-grant by RLS regardless of the selected context.
   is kept; daycare, funder and IT sessions aren't. A pending
   application's request key is kept the same way until it's confirmed, the
   child as a fingerprint, not by name.
+- After a token refresh fails, supabase-js answers every refresh of that
+  token with the same failure for 60 s without asking the server, so with
+  an expired token every read failed for up to a minute after the
+  connection came back. There's no public way past it in 2.110.5, so
+  `src/backend/refreshCooldown.ts` drops the cached failure (a protected
+  field) when the browser says it's back online and when someone taps "Try
+  again" (`Backend.tryAgain()`, the only way on Wi-Fi with no internet,
+  where the browser never says so). Its test runs the installed supabase-js
+  and fails if the field or the cooldown changes: recheck on every upgrade.
 - API answers are never cached by the service worker (`public/sw.js` caches
   only the app shell), and a failed connection is never read as "signed
   out" or "no data": the adapter throws, so live views keep the last copy

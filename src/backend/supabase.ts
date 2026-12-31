@@ -28,6 +28,7 @@ import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
 import { fetchWithTimeout } from './fetchTimeout'
 import { clearCopies, copiesBelongTo, copyGeneration, copyOwner, readCopy, removeCopy, sessionCopyFor, writeCopy } from './offlineCopy'
 import { watchReachability } from './reachability'
+import { forgetFailedRefresh } from './refreshCooldown'
 import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
@@ -76,6 +77,17 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     knownUser = user
     if (changed) bump()
   })
+
+  // Back online after a failed token refresh (an offline start with an
+  // expired token, typically): ask again now, not when supabase-js's minute
+  // of repeating the failure is up (refreshCooldown.ts). Before 2026-12-30,
+  // My family was live about 56 s after the connection came back. Registered
+  // before any page's own `online` listener, so their reloads ask too; the
+  // bump reloads anything that has none.
+  const askAgain = () => {
+    if (forgetFailedRefresh(sb.auth)) bump()
+  }
+  if (typeof window !== 'undefined') window.addEventListener('online', askAgain)
 
   // Realtime invalidation (§4.2.2): RLS scopes what each client actually
   // receives; events are used purely as refresh triggers. These are the
@@ -266,6 +278,10 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const { parentIndex: _at, grantCount: _of, ...info } = copy
       return { ...info, grantIndex: 0 }
     },
+    // On Wi-Fi with no internet behind it the browser never says it's back
+    // online, so "Try again" is the way to ask before the minute is up. The
+    // bump reloads every view: they all failed for the same reason.
+    tryAgain: askAgain,
     async signOut() {
       // Copies first, so they're gone even if the sign-out request hangs.
       clearCopies()
