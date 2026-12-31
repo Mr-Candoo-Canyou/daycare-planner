@@ -1247,15 +1247,21 @@ await test('a child’s age group now follows Iqaluit’s date, not the server�
       await pg.exec(`set timezone = '${tz}'`)
       const r = (await pg.query(`select current_date::text cd, app.today()::text td`)).rows[0]
       if (r.cd === r.td) continue
-      // 18 months before the later date: a toddler on that day, an infant the day before.
+      // 18 (or 36) months before the later date: the next group on that day,
+      // not the day before. Both, because some dates have no such birthday
+      // at 18 months (the evening of Dec 30, Iqaluit time: there's no June 31,
+      // so "18 months before Dec 31" is June 30, already 18 months on Dec 30);
+      // 36 months back is the same month, so one of the two always has one.
       const later = r.cd > r.td ? r.cd : r.td
-      const dob = (await pg.query(`select ($1::date - interval '18 months')::date::text d`, [later])).rows[0].d
-      const got = (await pg.query(
-        `select app.age_group($1::date)::text g, app.age_group($1::date, app.today())::text want, app.age_group($1::date, current_date)::text server`,
-        [dob]
-      )).rows[0]
-      assert(got.g === got.want, JSON.stringify({ tz, ...r, dob, ...got }))
-      if (got.want !== got.server) distinguished = true
+      for (const months of [18, 36]) {
+        const dob = (await pg.query(`select ($1::date - make_interval(months => $2))::date::text d`, [later, months])).rows[0].d
+        const got = (await pg.query(
+          `select app.age_group($1::date)::text g, app.age_group($1::date, app.today())::text want, app.age_group($1::date, current_date)::text server`,
+          [dob]
+        )).rows[0]
+        assert(got.g === got.want, JSON.stringify({ tz, months, ...r, dob, ...got }))
+        if (got.want !== got.server) distinguished = true
+      }
     }
   } finally {
     await pg.exec('reset timezone')
