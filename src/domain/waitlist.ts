@@ -4,6 +4,7 @@
 // offers) live in one tested place, independent of the storage backend.
 
 import { AGE_GROUPS, PER_DAYCARE_CRITERIA, TIER_KINDS, criteriaAt } from './types'
+import { channelsFor } from '../../supabase/functions/_shared/channels.ts'
 import type {
   AgeGroup,
   AuditEntry,
@@ -318,11 +319,16 @@ export function audit(db: DB, actor: string, action: string, detail: string, atI
 // Simulated multi-channel dispatch, priority SMS → push → email (§4.2.3).
 // The local adapter records the attempt per channel; the Supabase adapter
 // would call Twilio / FCM from an Edge Function here.
+// Channels follow the person's choice, except that a spot offer and its
+// deadline reminder go to every channel they have (§4.2.3): the rule the
+// notify Edge Function uses, from the same file.
 export function notify(db: DB, user: User, event: string, body: string, atIso: string): void {
-  const channels: { channel: Channel; delivered: boolean }[] = []
-  channels.push({ channel: 'sms', delivered: !!user.mobile && user.notificationPrefs.sms })
-  channels.push({ channel: 'push', delivered: user.notificationPrefs.push })
-  channels.push({ channel: 'email', delivered: user.notificationPrefs.email })
+  const to = channelsFor(event, user.notificationPrefs, !!user.mobile)
+  const channels: { channel: Channel; delivered: boolean }[] = [
+    { channel: 'sms', delivered: to.sms },
+    { channel: 'push', delivered: to.push },
+    { channel: 'email', delivered: to.email },
+  ]
   db.notifications.unshift({
     id: newId('ntf'),
     userId: user.id,

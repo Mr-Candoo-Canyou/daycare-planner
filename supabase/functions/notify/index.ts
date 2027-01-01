@@ -8,6 +8,7 @@
 // Runs with the service role — RLS does not apply here by design.
 
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { channelsFor } from '../_shared/channels.ts'
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -82,7 +83,7 @@ Deno.serve(async (req) => {
   if (!fromSchedule(req)) return new Response('Forbidden', { status: 403 })
   const { data: pending, error } = await supabase
     .from('notifications')
-    .select('id, user_id, body, profiles(mobile, email, notify_sms, notify_push, notify_email)')
+    .select('id, user_id, event, body, profiles(mobile, email, notify_sms, notify_push, notify_email)')
     .eq('dispatched', false)
     .limit(100)
   if (error) return new Response(error.message, { status: 500 })
@@ -96,13 +97,13 @@ Deno.serve(async (req) => {
       notify_push: boolean
       notify_email: boolean
     }
+    // A spot offer and its deadline reminder go to every channel the person
+    // has; anything else to the channels they chose (_shared/channels.ts).
+    const to = channelsFor(n.event, { sms: p.notify_sms, push: p.notify_push, email: p.notify_email }, !!p.mobile)
     const outcomes: Outcome[] = [
-      {
-        channel: 'sms',
-        status: p.notify_sms && p.mobile ? await sendSms(p.mobile, n.body) : 'skipped',
-      },
-      { channel: 'push', status: p.notify_push ? await sendPush(n.user_id, n.body) : 'skipped' },
-      { channel: 'email', status: p.notify_email ? await sendEmail(p.email, n.body) : 'skipped' },
+      { channel: 'sms', status: to.sms && p.mobile ? await sendSms(p.mobile, n.body) : 'skipped' },
+      { channel: 'push', status: to.push ? await sendPush(n.user_id, n.body) : 'skipped' },
+      { channel: 'email', status: to.email ? await sendEmail(p.email, n.body) : 'skipped' },
     ]
     await supabase
       .from('notifications')

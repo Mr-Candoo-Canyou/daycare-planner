@@ -145,6 +145,10 @@ export function NotificationsPage() {
             'notifications.channelPlain',
             'Offers and deadline reminders are also sent by text message (if your mobile number is on file), app notification and email.'
           )}
+          {/* The number and the other channels are set there (W-2). Its own line, touch-sized. */}
+          <Link to="/account" className="mt-1 flex w-fit items-center font-medium text-arctic-700 underline pointer-coarse:min-h-11">
+            {t('notifications.yourDetails', 'Your details')}
+          </Link>
         </Note>
       )}
     </div>

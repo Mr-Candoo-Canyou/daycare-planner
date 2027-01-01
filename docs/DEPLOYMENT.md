@@ -78,6 +78,15 @@ Secrets (`supabase secrets set`): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
 `EMAIL_FROM`. Unset credentials degrade gracefully: that channel records
 `skipped` and the next channel is attempted (§4.2.3).
 
+`notify` imports `supabase/functions/_shared/channels.ts` (the CLI bundles
+`_shared` with the function). Channels follow each person's choice in "Your
+details", except a spot offer (`offer`) and its deadline reminder
+(`offer_reminder`), which go to every channel the person has. Mobile numbers
+reach the function as E.164 (`+18672220001`): a trigger on `profiles`
+(00051) stores them that way. A number stored before 00051 keeps its old
+form until its owner next saves it; check with
+`select id from profiles where mobile !~ '^\+[1-9][0-9]{7,14}$'`.
+
 Both functions answer only a request carrying the service-role key (anything else gets 403), so only the schedule can run them. Schedule with pg_cron (bundled in Supabase Postgres):
 
 ```sql

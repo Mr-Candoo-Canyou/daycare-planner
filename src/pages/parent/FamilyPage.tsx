@@ -1257,6 +1257,15 @@ export function FamilyPage() {
           </Link>
         </EmptyState>
       )}
+      {/* Offers go by text first (§4.2.3); without a number they can't (W-2). */}
+      {!session.mobile && children.some((c) => c.applicationStatus === 'pending') && (
+        <Note tone="info" className="mb-4">
+          {t('family.noMobile', 'A spot offer is sent by text message first, and there’s no mobile number on file for you.')}
+          <Link to="/account" className="mt-1 flex w-fit items-center font-medium text-arctic-700 underline pointer-coarse:min-h-11">
+            {t('family.addMobile', 'Add one in Your details')}
+          </Link>
+        </Note>
+      )}
       {/* SPEC §7.3: positions and offer countdowns are never shown from an out-of-date copy as if live. */}
       <LiveView q={family} changed={t('fresh.familyChanged', 'Places on the waitlists and offers may have changed since.')}>
         {children.map((c) => (

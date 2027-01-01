@@ -322,6 +322,10 @@ function AccountMenu({
             )}
 
             <div className="border-t border-slate-100 pt-1">
+              {/* The mobile number texts go to, and channels (W-2). */}
+              <NavLink to="/account" className={navItem} onClick={() => setOpen(false)}>
+                {t('nav.account', 'Your details')}
+              </NavLink>
               <button
                 className={`${item} text-slate-800 hover:bg-slate-50`}
                 onClick={() => {

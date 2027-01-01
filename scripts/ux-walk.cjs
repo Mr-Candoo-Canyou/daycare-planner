@@ -200,6 +200,10 @@ async function walk(browser, vp) {
     await page.goto(BASE + '/notifications')
     await page.waitForTimeout(300)
     await shot(page, vp, '12-parent-notifications')
+    // Your details (W-2, 2027-01-01): the mobile number and channels.
+    await page.goto(BASE + '/account')
+    await page.getByRole('textbox', { name: 'Mobile number' }).waitFor()
+    await shot(page, vp, '12a-parent-details')
     await page.goto(BASE + '/apply')
     await page.waitForSelector('main h2')
     await shot(page, vp, '13-parent-apply-empty')

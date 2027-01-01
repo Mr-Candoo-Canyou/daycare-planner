@@ -2252,5 +2252,41 @@ await test('a child who already has an application or a spot isn’t made twice 
   assert(key > 0 && key < lock && lock < check && check < make, `order ${key} ${lock} ${check} ${make}`)
 })
 
+// --- your details: mobile numbers stored one way (00051; W-2, 2027-01-01) ------
+await test('mobile numbers are stored one way, and what isn’t one is refused (00051)', async () => {
+  // The same cases as src/domain/phone.test.ts (normalizeMobile).
+  const cases = [
+    ['867-222-0001', '+18672220001'], ['(867) 222 0001', '+18672220001'], ['1 867 222 0001', '+18672220001'],
+    ['+1 867.222.0001', '+18672220001'], ['+44 7700 900123', '+447700900123'], ['  ', null], ['', null],
+    ['222 0001', false], ['067 222 0001', false], ['2 867 222 0001', false], ['+0 867 222 0001', false],
+    ['867 222 0001 ext 4', false], ['+1234567', false],
+  ]
+  for (const [input, want] of cases) {
+    if (want === false) await expectError(pg.query('select app.normalize_mobile($1)', [input]), 'mobile number not valid')
+    else {
+      const got = (await pg.query('select app.normalize_mobile($1) m', [input])).rows[0].m
+      assert(got === want, `${JSON.stringify(input)} → ${got}`)
+    }
+  }
+  // A parent saving their own details, as the adapter does: stored as E.164.
+  await as(PAUL, `update public.profiles set name = 'Paul Akavak', mobile = '(867) 222-0099', notify_sms = false, notify_email = true where id = '${PAUL}'`)
+  const row = (await pg.query(`select mobile, notify_sms from public.profiles where id = $1`, [PAUL])).rows[0]
+  assert(row.mobile === '+18672220099' && row.notify_sms === false, JSON.stringify(row))
+  await expectError(as(PAUL, `update public.profiles set mobile = 'call me' where id = '${PAUL}'`), 'mobile number not valid')
+  // Not someone else's: RLS leaves their row alone.
+  const before = (await pg.query(`select mobile from public.profiles where id = $1`, [U.leah])).rows[0].mobile
+  await as(PAUL, `update public.profiles set mobile = '867 222 0000' where id = '${U.leah}'`)
+  assert((await pg.query(`select mobile from public.profiles where id = $1`, [U.leah])).rows[0].mobile === before, 'another parent’s number untouched')
+  // A row written without a mobile number is left alone.
+  await as(PAUL, `update public.profiles set notify_push = true where id = '${PAUL}'`)
+  assert((await pg.query(`select mobile from public.profiles where id = $1`, [PAUL])).rows[0].mobile === '+18672220099', 'kept')
+  // The adapter's read of "Your details", as written in its source, runs for the person.
+  const src = readFileSync(join(here, '..', '..', 'src', 'backend', 'supabase.ts'), 'utf8')
+  const cols = [...src.matchAll(/from\('profiles'\)\.select\('([^']*notify_sms[^']*)'\)/g)].map((m) => m[1])
+  assert(cols.length === 1, `found ${cols.length} details reads`)
+  const mine = (await as(PAUL, `select ${cols[0]} from public.profiles where id = '${PAUL}'`)).rows
+  assert(mine.length === 1 && mine[0].mobile === '+18672220099', JSON.stringify(mine))
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

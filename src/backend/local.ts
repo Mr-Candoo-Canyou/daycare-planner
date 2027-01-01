@@ -14,8 +14,10 @@ import type {
   SessionGrant,
   SessionInfo,
   WaitlistRow,
+  MyDetails,
 } from './types'
 import { loadDB, mutate, nowIso, resetDemo } from '../domain/store'
+import { normalizeMobile } from '../domain/phone'
 import { clearCopies } from './offlineCopy'
 import { AGE_GROUPS, criteriaAt } from '../domain/types'
 import type { DB, Tier, User } from '../domain/types'
@@ -456,6 +458,24 @@ export function createLocalBackend(): Backend {
           flagged ? 'Parent flagged as willing to start a daycare' : 'Parent removed willing-to-start flag',
           nowIso()
         )
+      })
+    },
+    // Your details (W-2); SQL: the parent's own profile row, with 00051's
+    // trigger storing the mobile number one way.
+    async getMyDetails(): Promise<MyDetails> {
+      const u = requireUser(loadDB())
+      return { name: u.name, email: u.email, mobile: u.mobile ?? '', notify: { ...u.notificationPrefs } }
+    },
+    async saveMyDetails(details) {
+      const name = details.name.trim()
+      if (!name) throw new Error('name required')
+      const mobile = normalizeMobile(details.mobile)
+      if (!mobile.ok) throw new Error('mobile number not valid')
+      change((db) => {
+        const u = requireUser(db)
+        u.name = name
+        u.mobile = mobile.value ?? undefined
+        u.notificationPrefs = { sms: !!details.notify.sms, push: !!details.notify.push, email: !!details.notify.email }
       })
     },
     async listMyNotifications() {

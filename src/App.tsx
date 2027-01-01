@@ -14,6 +14,7 @@ import { PoliciesPage } from './pages/daycare/PoliciesPage'
 import { FunderPage } from './pages/funder/FunderPage'
 import { ItAdminPage } from './pages/it/ItAdminPage'
 import { NotFoundPage } from './pages/NotFoundPage'
+import { AccountPage } from './pages/AccountPage'
 
 function RequireRole({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
   const { grant, loading, error, reload } = useSession()
@@ -60,6 +61,15 @@ export default function App() {
           element={
             <RequireRole roles={['parent', 'daycare_admin']}>
               <NotificationsPage />
+            </RequireRole>
+          }
+        />
+        {/* Your details (W-2): every signed-in account. */}
+        <Route
+          path="/account"
+          element={
+            <RequireRole roles={['parent', 'staff', 'daycare_admin', 'funder', 'it_admin']}>
+              <AccountPage />
             </RequireRole>
           }
         />

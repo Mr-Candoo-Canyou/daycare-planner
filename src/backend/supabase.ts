@@ -21,7 +21,9 @@ import type {
   RecentExit,
   SessionGrant,
   SessionInfo,
+  MyDetails,
 } from './types'
+import { normalizeMobile } from '../domain/phone'
 import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, PriorityCriteria, Settings, Tier } from '../domain/types'
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
@@ -656,6 +658,33 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const { error } = await sb
         .from('profiles')
         .update({ willing_to_start_daycare: flagged ? new Date().toISOString() : null })
+        .eq('id', me)
+      if (error) throw new Error(error.message)
+      bump()
+    },
+    // Your details (W-2): the caller's own profile row (RLS profiles_update_own;
+    // 00003 grants these columns). 00051's trigger stores the mobile number
+    // one way and refuses one that isn't a phone number.
+    async getMyDetails(): Promise<MyDetails> {
+      const me = await uid()
+      if (!me) throw new Error('not signed in')
+      const rows = await select<{ name: string; email: string; mobile: string | null; notify_sms: boolean; notify_push: boolean; notify_email: boolean }[]>(
+        sb.from('profiles').select('name, email, mobile, notify_sms, notify_push, notify_email').eq('id', me)
+      )
+      const p = rows[0]
+      if (!p) throw new Error('not signed in')
+      return { name: p.name, email: p.email, mobile: p.mobile ?? '', notify: { sms: p.notify_sms, push: p.notify_push, email: p.notify_email } }
+    },
+    async saveMyDetails(details) {
+      const me = await uid()
+      if (!me) throw new Error('not signed in')
+      const name = details.name.trim()
+      if (!name) throw new Error('name required')
+      const mobile = normalizeMobile(details.mobile)
+      if (!mobile.ok) throw new Error('mobile number not valid')
+      const { error } = await sb
+        .from('profiles')
+        .update({ name, mobile: mobile.value, notify_sms: !!details.notify.sms, notify_push: !!details.notify.push, notify_email: !!details.notify.email })
         .eq('id', me)
       if (error) throw new Error(error.message)
       bump()

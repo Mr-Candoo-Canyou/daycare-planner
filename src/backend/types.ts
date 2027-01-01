@@ -37,6 +37,19 @@ export interface SessionInfo {
   grantIndex: number
 }
 
+// "Your details" (W-2): how the platform reaches this person. SPEC §6's
+// User: contact info (email + optional mobile) and notification preferences.
+export interface MyDetails {
+  name: string
+  // The sign-in email; changing it is an account matter, not done here.
+  email: string
+  // E.164 ("+18672220001"), or '' for none.
+  mobile: string
+  // Channels for everything but a spot offer and its deadline reminder, which
+  // go to every channel the person has (§4.2.3).
+  notify: { sms: boolean; push: boolean; email: boolean }
+}
+
 export interface DemoUser {
   id: string
   name: string
@@ -345,6 +358,11 @@ export interface Backend {
   // Resolves to the new end of the fee year.
   renewHoldingFee(feeId: string): Promise<string>
   setWillingFlag(flagged: boolean): Promise<void>
+  // Anyone signed in: their own name, mobile number and channels (W-2).
+  getMyDetails(): Promise<MyDetails>
+  // The mobile number is stored as E.164; one that isn't a phone number is
+  // refused ('mobile number not valid'), in both backends.
+  saveMyDetails(details: Omit<MyDetails, 'email'>): Promise<void>
   listMyNotifications(): Promise<NotificationRecord[]>
   markNotificationsRead(): Promise<void>
   unreadCount(): Promise<number>
