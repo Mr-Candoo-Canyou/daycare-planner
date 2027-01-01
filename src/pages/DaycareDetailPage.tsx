@@ -1,18 +1,21 @@
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../backend'
 import { AGE_GROUPS } from '../domain/types'
-import { Badge, buttonClass, Card, EmptyState, queryFallback, SectionTitle, telHref } from '../components/ui'
+import { Badge, Button, buttonClass, Card, EmptyState, queryFallback, SectionTitle, telHref, useToast } from '../components/ui'
 import { StatusDot, groupNameWithAges, statusLabel, statusMeaning, waitlistBandLabel } from '../components/Availability'
 import { loginFor, useSession } from '../auth'
 import { usePageTitle } from '../components/usePageTitle'
+import { grantLabel } from '../components/Layout'
 
 // Phone and email open the dialler or mail app; tall enough to tap on a phone.
 const contactLink = 'inline-flex items-center text-arctic-700 underline underline-offset-2 hover:text-arctic-800 pointer-coarse:min-h-11'
 
 export function DaycareDetailPage() {
   const { t } = useTranslation()
-  const { grant } = useSession()
+  const { grant, session, switchGrant } = useSession()
+  const navigate = useNavigate()
+  const toast = useToast()
   const { id } = useParams()
   const daycares = useQuery(() => backend.listDaycares())
   const daycare = (daycares.data ?? []).find((d) => d.id === id)
@@ -53,12 +56,44 @@ export function DaycareDetailPage() {
         {/* Near the top, where a phone shows it without scrolling (UX-5, persona review #9).
             Every daycare always accepts applications; a full one takes them onto its waitlist.
             Starts the application with this daycare as first choice, through sign-in if needed (UX-7). */}
-        <Link
-          className={`${buttonClass('primary')} mt-4 w-full sm:w-auto`}
-          to={grant?.role === 'parent' ? `/apply?daycare=${daycare.id}` : loginFor(`/apply?daycare=${daycare.id}`)}
-        >
-          {t('daycare.applyTo', 'Apply to {{daycare}}', { daycare: daycare.name })}
-        </Link>
+        {(() => {
+          const to = `/apply?daycare=${daycare.id}`
+          const label = t('daycare.applyTo', 'Apply to {{daycare}}', { daycare: daycare.name })
+          // Signed in with another role in use: applying is a parent's (§7.5).
+          // With a parent role too, switch to it on the way; without one, say
+          // so rather than send them to sign in while signed in (2027-01-01).
+          if (session && grant && grant.role !== 'parent') {
+            const parentIndex = session.grants.findIndex((g) => g.role === 'parent')
+            if (parentIndex === -1)
+              return (
+                <p className="mt-4 text-sm text-slate-700">
+                  {t('daycare.applyParentsOnly', 'Applications are made from a parent account. You’re signed in as {{role}}.', { role: grantLabel(t, grant) })}
+                </p>
+              )
+            return (
+              <Button
+                className="mt-4 w-full sm:w-auto"
+                onClick={async () => {
+                  try {
+                    await switchGrant(parentIndex)
+                  } catch {
+                    toast.error(t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
+                    return
+                  }
+                  toast.info(t('daycare.switchedToParent', 'You’re now using the app as a parent.'))
+                  navigate(to)
+                }}
+              >
+                {t('daycare.applyAsParent', 'Apply to {{daycare}} as a parent', { daycare: daycare.name })}
+              </Button>
+            )
+          }
+          return (
+            <Link className={`${buttonClass('primary')} mt-4 w-full sm:w-auto`} to={grant?.role === 'parent' ? to : loginFor(to)}>
+              {label}
+            </Link>
+          )
+        })()}
         {/* "Unified application" was our word, not a parent's (W-7). */}
         <p className="mt-2 text-sm text-slate-600">{t('daycare.applyOnce', 'One free application covers every daycare you choose.')}</p>
         <p className="mt-4 text-sm text-slate-700">{daycare.description}</p>
