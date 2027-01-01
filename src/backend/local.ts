@@ -319,6 +319,9 @@ export function createLocalBackend(): Backend {
             applicationId: application?.id ?? null,
             applicationStatus: application?.status ?? null,
             enrolledDaycareName: enrolment ? daycareById(db, enrolment.daycareId).name : null,
+            enrolledDaycare: enrolment
+              ? { id: enrolment.daycareId, phone: daycareById(db, enrolment.daycareId).phone, email: daycareById(db, enrolment.daycareId).email }
+              : null,
             offers,
             positions,
             inactivePlaces,

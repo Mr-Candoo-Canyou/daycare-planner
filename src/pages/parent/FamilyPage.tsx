@@ -538,6 +538,46 @@ function NoRoomNote({ child }: { child: FamilyChild }) {
 
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-arctic-600'
 
+// After an acceptance, the next step stays on the card (W-5): it used to be
+// only in the dialog that closes with "Done". While the start date the
+// family asked for is ahead, say what to call about; after that, just how
+// to reach the daycare.
+function EnrolledNext({ child }: { child: FamilyChild }) {
+  const { t, i18n } = useTranslation()
+  const d = child.enrolledDaycare
+  if (!d || !child.enrolledDaycareName) return null
+  const daycare = child.enrolledDaycareName
+  const upcoming = child.desiredStartDate >= iqaluitDate(new Date().toISOString())
+  return (
+    <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <p className="text-base text-slate-700">
+        {upcoming
+          ? t('family.enrolledNextStart', 'Next: contact {{daycare}} to arrange when {{child}} starts. You asked for {{date}}.', {
+              daycare,
+              child: child.name,
+              date: formatDay(child.desiredStartDate, i18n.language),
+            })
+          : t('family.enrolledContact', 'To reach {{daycare}}:', { daycare })}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {d.phone && (
+          <a className={buttonClass('secondary')} href={telHref(d.phone)}>
+            {t('offer.doneCall', 'Call {{phone}}', { phone: d.phone })}
+          </a>
+        )}
+        {d.email && (
+          <a className={buttonClass('secondary')} href={`mailto:${d.email}`}>
+            {t('offer.doneEmail', 'Email {{email}}', { email: d.email })}
+          </a>
+        )}
+        <Link className={buttonClass('ghost')} to={`/daycare/${d.id}`}>
+          {t('family.enrolledAbout', 'About {{daycare}}', { daycare })}
+        </Link>
+      </div>
+    </div>
+  )
+}
+
 // One plain sentence that says where the child stands (UX-10), before any
 // detail: the offer if there is one, else their best-ranked list.
 function LeadSentence({ child }: { child: FamilyChild }) {
@@ -952,6 +992,7 @@ function ChildCard({
       </div>
 
       <LeadSentence child={child} />
+      <EnrolledNext child={child} />
 
       {child.offers.map((offer) => (
         <div key={offer.id} className="mt-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3">

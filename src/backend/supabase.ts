@@ -440,9 +440,10 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
             sb.from('enrolments').select('child_id, daycare_id, status').eq('status', 'active')
           ),
           daycareNames(),
-          // Public profile facts (§4.1): which age groups each daycare takes.
-          select<{ id: string; capacity_infant: number; capacity_toddler: number; capacity_preschool: number }[]>(
-            sb.from('daycares').select('id, capacity_infant, capacity_toddler, capacity_preschool')
+          // Public profile facts (§4.1): which age groups each daycare takes,
+          // and how to reach the one a child is enrolled at (W-5).
+          select<{ id: string; capacity_infant: number; capacity_toddler: number; capacity_preschool: number; phone: string | null; email: string | null }[]>(
+            sb.from('daycares').select('id, capacity_infant, capacity_toddler, capacity_preschool, phone, email')
           ),
           // The grace period, for when a due fee must be renewed by.
           select<{ grace_days: number }[]>(sb.from('settings').select('grace_days')),
@@ -547,6 +548,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           applicationId: application?.id ?? null,
           applicationStatus: application?.status ?? null,
           enrolledDaycareName: enrolment ? (names.get(enrolment.daycare_id) ?? '') : null,
+          enrolledDaycare: enrolment
+            ? (({ phone, email }) => ({ id: enrolment.daycare_id, phone: phone ?? '', email: email ?? '' }))(
+                capacities.find((c) => c.id === enrolment.daycare_id) ?? { phone: '', email: '' }
+              )
+            : null,
           offers: childOffers,
           positions,
           // Marked ineligible: shown as inactive at that daycare (§4.3).

@@ -125,6 +125,9 @@ export interface FamilyChild {
   // no list is left.
   applicationStatus: 'pending' | 'enrolled' | 'withdrawn' | null
   enrolledDaycareName: string | null
+  // Where the family reaches that daycare (public profile facts, §4.1), so
+  // My family keeps the next step after an acceptance (W-5), offline too.
+  enrolledDaycare: { id: string; phone: string; email: string } | null
   offers: OfferView[]
   // Active places only, by rank.
   positions: PositionRow[]
