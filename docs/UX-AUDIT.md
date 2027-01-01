@@ -373,6 +373,194 @@ Reflected in NIGHTLY.md *Up next*. Each item is sized for one session.
 The persona-review items follow, then the funder (UX-11), IT (UX-12) and copy
 (UX-13) passes.
 
+## Fresh walk — 2027-01-01
+
+**Question asked:** every finding above (and in `PERSONA-REVIEW.md`) is done
+or waiting on Will. Walking today's app as the three people in the Goal, what
+still feels chunky or unclear, or would stop them?
+
+**Method.** The same walk (`scripts/ux-walk.cjs`, production build in demo
+mode, 390 px touch and 1280 px), read screen by screen as each persona: a
+parent on a phone (directory → daycare → sign in → apply → My family → offer
+→ accept or decline → notifications), a daycare director between drop-offs
+(waitlist → offer → row actions → applicant → priority rules) and a funder
+(dashboard → broadcast). Then the code behind whatever looked wrong. Plus the
+production build's sign-in page at 390 px, which the demo walk never shows.
+
+**Measured:** every step passes at both widths, no page overflows, console
+errors 0, phone tap targets under 44 px 52 of 865 (all the hidden skip link).
+Directory on Slow 3G: the loading shell shows at **2.1 s** and the list at
+**8.1 s** (7.5 s on 2026-12-25: the JS grew to 163 KB gzipped); on
+Lighthouse 3G, 0.3 s and 1.6 s. (The walk used to time the shell by waiting
+for a `<header>`, which the shell doesn't have; it now waits for the app's
+name, so "blank until" means what it says.)
+
+**Verdict.** The mechanics are good and the surface is clean: nothing
+overflows, every action asks first and confirms, and the daycare's phone view
+works. What's left is less about polish than about three things a real family
+would hit in the first week, which the demo hides: a priority answer that
+counts at every daycare, no way to give the app a mobile number, and applying
+twice for the same child.
+
+### 🔴 W-1. One tick gives a child priority at every daycare
+
+*Who:* every family and every daycare with a sibling, staff or neighbourhood
+tier. This decides the order children are offered spots in.
+
+The form asks three priority questions once per child: "Sibling currently
+enrolled at a daycare you are applying to", "Parent works at a daycare you
+are applying to" and "Resident of the daycare's neighbourhood (e.g. Apex)".
+Each is one yes/no (`criteria.sibling`, `staffChild`, `neighbourhood`), and
+each daycare's tier matches it as is (`tierMatches()` in `waitlist.ts`, and
+the SQL twin). So a parent who works at Aakuluk gets "children of staff"
+priority at every daycare they rank; a family with a child enrolled at Tundra
+Buds jumps the "siblings" tier at Aakuluk; a Downtown family who ticks
+"neighbourhood" for one daycare is also an "Apex resident" at Sikusiilaq.
+
+It's in the demo: at Tundra Buds, **Aput is #1 as a child of staff**, but his
+parent Siula works at Aakuluk
+([phone-34](./ux-audit/2027-01-phone-34-staff-waitlist-tundra.webp)). The
+daycare's applicant view repeats the parent's wording ("Parent works at a
+daycare you are applying to"), so the director can't tell either.
+
+**Fix:** ask these three per daycare: for each, the parent ticks which of the
+daycares they're ranking it applies to (a sibling at Tundra Buds; works at
+Aakuluk; lives in Apex). Store the daycares, match per daycare in both
+backends, and show each daycare only its own answer. Size: M–L.
+
+### 🔴 W-2. Nowhere to give a mobile number, so offers never arrive by text
+
+*Who:* parents on the production build. SPEC §4.2.3 sends a spot offer by
+SMS first; §6 gives every user "email + optional mobile, notification
+preferences".
+
+No screen asks for a mobile number or lets anyone change it, or choose
+channels. Production sign-up asks for name, email and password only, so the
+`notify` function skips SMS for every parent, and the notifications page's
+"also sent by text message (if your mobile number is on file)" points at
+something the parent can't do. The database is ready (`profiles.mobile`,
+`notify_sms/push/email`, and parents may update their own row); only the
+screen is missing. Related: `notify` also skips a channel the parent turned
+off for *critical* events, where §4.2.3 says all three are tried.
+
+**Fix:** a "Your details" page in the account menu: name, mobile number,
+which channels to use for everything else, and a plain line that offers and
+deadline reminders always go to every channel they have. Optionally a mobile
+number field at sign-up. Size: M.
+
+### 🔴 W-3. Applying for a child who already has an application makes a second child
+
+*Who:* parents who find another daycare later, the usual case in a small
+town where families add options as they hear about them.
+
+A signed-in parent who taps Apply on a daycare's page gets a blank
+new-child form
+([phone-04a](./ux-audit/2027-01-phone-04a-apply-for-leah.webp)). "Who is
+this application for?" lists only children whose application closed. If Leah
+types Maata's name and birthday, both backends make a second Maata with a
+second application, on the same lists twice, each with its own place and
+date. The right path, adding the daycare to Maata's ranking, exists (Manage →
+Change your ranking) but nothing leads there.
+
+**Fix:** list children with an open application on the apply page too;
+picking one offers "Add Nanuq Playhouse to Maata's ranking" (the re-rank
+call, keeping every date). Refuse, in both backends, a new child whose name
+and birthday match a child of the same parent with an open application, and
+say where to go instead. Size: M.
+
+### 🟠 W-4. The production sign-in page is behind the rest of the app
+
+*Who:* every real user; it's their first screen.
+
+It predates the UI kit
+([production sign-up](./ux-audit/2027-01-phone-production-signup.webp)):
+inputs are 34 px tall with 14 px text (iOS zooms in on focus), the three
+tabs are plain buttons that wrap "Sign / in" onto two lines and don't say
+which is selected, Enter doesn't submit (no `<form>`), there's no
+`autocomplete`, so password managers and email autofill don't help, the
+heading says "Sign in" while creating an account, and Supabase's raw English
+errors ("Invalid login credentials", "Email not confirmed") show as they come.
+After "Account created — check your email", the way back to the application
+(`next`) is lost.
+
+**Fix:** rebuild it with `Field`/`inputClass`/`Button`, a real form, a
+segmented control with `aria-pressed`, `autocomplete` (`email`,
+`current-password`, `new-password`, `name`), plain-language errors for the
+common cases, a heading per mode. Size: S–M.
+
+### 🟠 W-5. After accepting, the next steps vanish
+
+*Who:* a parent whose child just got a spot.
+
+The "What happens next" dialog after accepting (contact the daycare to
+arrange the start, with Call and Email buttons, and the start date asked
+for) is the only place those appear. Once it's closed, the card says only
+"Maata Qanatsiaq is enrolled at Sikusiilaq Childcare Centre"
+([phone-17](./ux-audit/2027-01-phone-17-enrolled-card.webp)), and the
+daycare's name isn't even a link. A parent who tapped Done and comes back the
+next day to call the daycare has to find it in the directory.
+
+**Fix:** keep the daycare's phone and email (as Call / Email) and the asked-for
+start date on the enrolled card, and link the daycare's name. Size: S.
+
+### 🟠 W-6. A child's position counts children waiting for other rooms
+
+*Who:* parents; this is the number the product exists to show.
+
+Since 2026-12-25 offers go per age group, but "#2 of 3" still counts every
+child on the daycare's list. At Sikusiilaq Nuka is "#2 of 3", while the
+child ahead is an infant and Nuka is next for the toddler spot. At Tundra
+Buds, where the preschool room shows "Open", Joanasie reads "#4 of 5", and
+he moved up a place when Maata, an infant, accepted elsewhere. The figure
+overstates the wait for most children. Showing the place among children who
+need the same room says more, but also tells parents something about the
+other children on the list (which room they need), so it's a question for
+Will rather than a fix.
+
+### 🟡 W-7. My family still reads heavy
+
+*Who:* parents.
+
+- Full names repeat: Maata's card says "Maata Qanatsiaq" four times (the
+  heading, the sentence, the offer box, "…and Maata Qanatsiaq keeps their
+  place"). After the heading, the first name reads more naturally.
+- With an offer open, the lead sentence ("Sikusiilaq Childcare Centre, your
+  choice #2, has offered Maata Qanatsiaq a spot.") says exactly what the green
+  box under it says.
+- A list left by declining or by Leave just disappears; a parent coming back
+  a week later sees one place fewer and no trace of why, while an inactive
+  place (marked by a daycare) is kept and explained.
+
+Size: S.
+
+### 🟡 W-8. Smaller things, by persona
+
+- **Parent:** the daycare page's button says "Apply through the unified
+  application", internal language; "Apply to Aakuluk Daycare" says it. Apply
+  page errors say only "Fill this in."
+- **Director:** on desktop every waitlist row carries a red "Ineligible…",
+  the most colourful thing in the table (UX-9's point about My family, now
+  here); a row menu like the phone's sheet would calm it. A real list can be
+  long, and there's no way to show one age group's children, which is how
+  offers now work.
+- **Funder:** "Will reach 2 parent(s)" before a broadcast. The dashboard
+  doesn't put supply next to demand by age group (open spots vs children
+  waiting, network-wide), the question behind most childcare grants; it may
+  need the same small-cell care as the rest.
+
+### What's good and should stay
+
+The daycare's phone view (cards, the ⋯ sheet, one offer button per room),
+every consequential action confirming in plain words, the offer dialog naming
+what changes, inactive places explained without a reason, and the funder's
+one-screen summary. On a phone nothing overflows and every control is
+touch-sized.
+
+### Not covered
+
+Real devices, screen readers, real sign-in and delivery, and the IT panel
+(not one of the Goal's three people; its last pass was 2026-12-25).
+
 ## Re-running this audit
 
 ```bash

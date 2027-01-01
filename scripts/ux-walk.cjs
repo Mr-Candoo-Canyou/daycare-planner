@@ -431,7 +431,9 @@ async function perf(browser) {
     cdp.on('Network.loadingFinished', (e) => (bytes += e.encodedDataLength))
     const t0 = Date.now()
     await page.goto(BASE + '/', { waitUntil: 'commit' })
-    await page.waitForSelector('header', { timeout: 120000 })
+    // The inline shell in index.html (UX-6) has the app's name but no
+    // <header>, so wait for the name: that's when the screen stops being blank.
+    await page.waitForFunction(() => !!document.body && document.body.innerText.includes('Iqaluit Daycare Network'), null, { timeout: 120000 })
     const firstPaint = Date.now() - t0
     await page.waitForSelector('a[href^="/daycare/"]', { timeout: 120000 })
     const listVisible = Date.now() - t0
