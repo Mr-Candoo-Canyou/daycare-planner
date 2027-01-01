@@ -32,6 +32,11 @@ Edit `.env` — at minimum:
   fresh values per the guide; never keep the examples.
 - `SITE_URL` / `API_EXTERNAL_URL` — your public domain.
 - `SMTP_*` — required for Supabase Auth emails (magic links, §7.5).
+- `ADDITIONAL_REDIRECT_URLS` — include `https://<your domain>/login**`. The
+  sign-up confirmation and the sign-in link bring people back to
+  `/login?next=…` (the application they were on); the sign-in page sends a
+  signed-in visitor on to it. Without this, Supabase sends them to
+  `SITE_URL` instead, signed in but on the directory.
 - Disable public signups for non-parent roles: roles are granted only via
   `role_grants` by an IT Administrator, so leave signups open (parents
   self-register) and rely on RLS — a fresh account has no grants and can

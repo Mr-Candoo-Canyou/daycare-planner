@@ -168,7 +168,7 @@ export function createLocalBackend(): Backend {
     async signInPassword() {
       throw new Error('demo mode uses the account picker')
     },
-    async signUp() {
+    async signUp(): Promise<{ signedIn: boolean }> {
       throw new Error('demo mode uses the account picker')
     },
     async signInMagicLink() {

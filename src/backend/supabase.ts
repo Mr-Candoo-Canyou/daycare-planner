@@ -35,6 +35,11 @@ import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
 
+function backToLogin(next?: string): string | undefined {
+  if (typeof window === 'undefined') return undefined
+  return `${window.location.origin}/login${next ? `?next=${encodeURIComponent(next)}` : ''}`
+}
+
 // The priority answers as the SQL takes them (00049): community membership
 // as a yes/no, the other three as the daycares each is true for.
 function criteriaParam(c: PriorityCriteria) {
@@ -193,12 +198,15 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       ),
       daycareNames(),
     ])
-    // Ensure the profile row exists (first sign-in).
+    // Ensure the profile row exists (first sign-in), with the mobile number
+    // given at sign-up if it's a real one (W-4; 00051 stores it as E.164).
     let profile = profiles[0]
     if (!profile) {
       const name = (user.user_metadata?.name as string) ?? user.email ?? 'New parent'
-      await sb.from('profiles').insert({ id: user.id, name, email: user.email ?? '' })
-      profile = { id: user.id, name, email: user.email ?? '', mobile: null, willing_to_start_daycare: null }
+      const given = normalizeMobile(String(user.user_metadata?.mobile ?? ''))
+      const mobile = given.ok ? given.value : null
+      await sb.from('profiles').insert({ id: user.id, name, email: user.email ?? '', mobile })
+      profile = { id: user.id, name, email: user.email ?? '', mobile, willing_to_start_daycare: null }
     }
 
     // No grants = parent: parents self-register; other roles are granted
@@ -317,13 +325,22 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       if (error) throw new Error(error.message)
       bump()
     },
-    async signUp(email, password, name) {
-      const { error } = await sb.auth.signUp({ email, password, options: { data: { name } } })
+    // The email's link comes back to the sign-in page with `next` (W-4),
+    // which sends a signed-in visitor on. The deployment's redirect allow-list
+    // must include <site>/login (docs/DEPLOYMENT.md); if it doesn't, Supabase
+    // falls back to the site's address.
+    async signUp(email, password, name, mobile, next) {
+      const { data, error } = await sb.auth.signUp({
+        email,
+        password,
+        options: { data: { name, mobile: mobile || undefined }, emailRedirectTo: backToLogin(next) },
+      })
       if (error) throw new Error(error.message)
       bump()
+      return { signedIn: !!data.session }
     },
-    async signInMagicLink(email) {
-      const { error } = await sb.auth.signInWithOtp({ email })
+    async signInMagicLink(email, next) {
+      const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: backToLogin(next) } })
       if (error) throw new Error(error.message)
     },
     resetDemo() {

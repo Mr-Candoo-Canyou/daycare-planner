@@ -329,8 +329,11 @@ export interface Backend {
   signInDemo(userId: string): Promise<void>
   // supabase mode
   signInPassword(email: string, password: string): Promise<void>
-  signUp(email: string, password: string, name: string): Promise<void>
-  signInMagicLink(email: string): Promise<void>
+  // `next`: where the email's link brings them back to, signed in (W-4).
+  // Resolves to whether they're signed in already (the deployment doesn't
+  // ask new accounts to confirm their email first).
+  signUp(email: string, password: string, name: string, mobile?: string, next?: string): Promise<{ signedIn: boolean }>
+  signInMagicLink(email: string, next?: string): Promise<void>
   resetDemo(): void
 
   // public directory
