@@ -36,12 +36,13 @@ staging deploy (docs/DEPLOYMENT.md) before inviting users.
 | `nextEligible` (per age group since 00014) | `daycare_waitlist().next_eligible` / `.group_needed` via `app.next_eligible_entry(daycare, group)` (internal) | staff/admin of that daycare |
 | `groupCounts` for the daycare's own rooms | `public.daycare_group_spots(daycare)` (00014) | staff/admin of that daycare |
 | `withdraw` | `public.withdraw_application(application_id, daycares[]?)` | parent |
-| `rerankApplication` (keeps every date added; may add daycares never on this application) | `public.rerank_application(application_id, daycares[])` (00015) | parent; open applications only |
+| `rerankApplication` (keeps every date added; may add daycares never on this application, with the family's priority answers for them: `withAnswers`) | `public.rerank_application(application_id, daycares[], criteria?)` (00015, answers since 00049) | parent; open applications only |
 | `reapply` (new application on the same child; places start now; request key as for `submit_application`) | `public.reapply(child_id, start, criteria, form_data, daycares[], request_key?)` (00015, key since 00041) | parent; no open application or spot; not at a daycare that marked the child ineligible |
 | `lapseHoldingFee` ("Stop the holding fee"; paid or due) | `public.lapse_holding_fee(fee_id)` (00033) | parent (or system) |
 | `renewHoldingFee` (another year from the old end; last 30 days of the year or the grace period; keeps at least one place) | `public.renew_holding_fee(fee_id)` (00033), returns the new end | parent of the child; audited; payment simulated, as at acceptance |
 | `sweepHoldingFees` (on load, after the offer sweeps: renewal reminder 30 days out, `due` at the end of the year, lapse after `grace_days`, releasing kept places) | `public.sweep_holding_fees()` (00033), called by the `expire-offers` Edge Function | **service role only** (pg_cron); notices only while a place is kept; no names |
-| applicant view (`getApplicant`: date of birth, start date, age groups, declared criteria, form answers, date added) | `public.daycare_applicant(entry_id)` (00013) | staff/admin of that daycare, **active place only**; no rank, other daycares or parent identity |
+| applicant view (`getApplicant`: date of birth, start date, age groups, declared criteria for this daycare only (`criteriaAt`), form answers, date added) | `public.daycare_applicant(entry_id)` (00013; this daycare's answers since 00049) | staff/admin of that daycare, **active place only**; no rank, other daycares or parent identity |
+| `tierIndexFor` (sibling, staff and neighbourhood tiers match the answer given for that daycare; community membership counts everywhere) | `app.tier_index(daycare, child)` over `children.criteria_indigenous` and `public.priority_answers` (00049) | internal; `npm run test:parity` compares whole lists in order |
 | role grants from the IT panel (`grantRole` / `revokeRole`) | `public.grant_role(user, role, daycare?)` / `public.revoke_role(...)` (00019) | IT admin; not `parent`; two IT admins remain; not your own IT role; audited |
 | template library editing from the IT panel (`saveTemplate` / `removeTemplate`) | `public.save_template(id?, template jsonb)` / `public.remove_template(id)` (00021) | IT admin; unique name (ignoring case); 1–6 tiers, each a known kind with a label; daycares' own tiers are copies, so never touched; audited |
 | audit log (`searchAudit` / `exportAudit`): filter by actor, action and Iqaluit days; pages of 50; CSV of every match | `public.audit_search(filter jsonb, offset, limit)` / `public.audit_export(filter jsonb)` (00022) | IT admin; limit 1–200; dates `YYYY-MM-DD`; the export is itself audited (`audit.exported`) |
@@ -92,6 +93,17 @@ enforced per-grant by RLS regardless of the selected context.
   `from('waitlist_entries')` select in `src/backend/supabase.ts` as a parent.
   My family reads a place marked ineligible from its `status` and shows it
   as inactive at that daycare, with no reason (§4.3).
+- **Priority answers per daycare** (00049, W-1): "sibling enrolled", "parent
+  works at" and "lives in the neighbourhood" are about one daycare, so they
+  live in `public.priority_answers` (child, daycare, three yes/no), written
+  only by `submit_application`, `reapply` and `rerank_application` for the
+  daycares they rank or add. Only the parent can read the table: its rows
+  name the family's other daycares, which no daycare may see (§5), so
+  they must never go in a table staff can read (staff can read whole
+  `children` rows). Daycares get their own answer through
+  `daycare_applicant()`. `criteria` in the RPCs is `{"indigenous": bool,
+  "sibling": [daycare ids], "staffChild": [...], "neighbourhood": [...]}`; a
+  plain `true` (the shape before 00049) means every daycare in that call.
 - Releases are indistinguishable: acceptance elsewhere, withdrawal, and
   holding-fee lapse all just advance the list (§4.2.3/§8).
 - **Lock order** (reproduced deadlocks fixed in `00035`, `00037`, `00039`,

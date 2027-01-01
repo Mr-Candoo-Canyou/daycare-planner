@@ -12,6 +12,7 @@ import type {
   GroupStatus,
   NotificationRecord,
   PolicyTemplate,
+  CriteriaAt,
   PriorityCriteria,
   Role,
   Settings,
@@ -218,7 +219,9 @@ export interface Applicant {
   // On the desired start date, or today once that has passed (§4.2.7).
   ageGroupNeeded: AgeGroup
   // Self-declared; they decide the tier. The daycare verifies offline.
-  criteria: PriorityCriteria
+  // Only what the family answered for this daycare (W-1): never a list
+  // that would name the others.
+  criteria: CriteriaAt
   // Answers to the form's own questions, keyed by field id.
   formData: Record<string, string | boolean>
   dateAdded: string
@@ -329,7 +332,9 @@ export interface Backend {
   // Resolves to the new application's id.
   reapply(childId: string, input: ReapplyInput): Promise<string>
   // The new order of an open application: every current list, plus any new.
-  rerankApplication(applicationId: string, daycareIds: string[]): Promise<void>
+  // `answers` are the family's priority answers for the daycares it adds
+  // (W-1); answers for daycares already ranked don't change.
+  rerankApplication(applicationId: string, daycareIds: string[], answers?: PriorityCriteria): Promise<void>
   acceptOffer(offerId: string, retainedEntryIds: string[]): Promise<void>
   declineOffer(offerId: string): Promise<void>
   withdraw(applicationId: string, daycareIds: string[] | null): Promise<void>

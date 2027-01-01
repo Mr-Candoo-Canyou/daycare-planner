@@ -22,7 +22,7 @@ import type {
   SessionGrant,
   SessionInfo,
 } from './types'
-import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, Settings, Tier } from '../domain/types'
+import type { AgeGroup, FormSchema, GroupStatus, NotificationRecord, PriorityCriteria, Settings, Tier } from '../domain/types'
 // Pure helper, the twin of SQL app.age_group_needed().
 import { ageGroupNeeded, feeGraceEnds, feeRenewable } from '../domain/waitlist'
 import { fetchWithTimeout } from './fetchTimeout'
@@ -32,6 +32,17 @@ import { forgetFailedRefresh } from './refreshCooldown'
 import type { AuditPage, AuditRow, WaitlistBand } from '../domain/waitlist'
 
 const GRANT_KEY = 'idn-active-grant'
+
+// The priority answers as the SQL takes them (00049): community membership
+// as a yes/no, the other three as the daycares each is true for.
+function criteriaParam(c: PriorityCriteria) {
+  return {
+    indigenous: !!c.indigenous,
+    sibling: c.sibling ?? [],
+    staffChild: c.staffChild ?? [],
+    neighbourhood: c.neighbourhood ?? [],
+  }
+}
 
 // The session copy (offlineCopy.ts) holds only the parent grant. These say
 // where that grant sat in the account's full list, so it's shown before the
@@ -388,18 +399,18 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async getFamily(): Promise<FamilyChild[]> {
       const me = await uid()
       if (!me) return []
-      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names, capacities, settings, familyPositions] =
+      const [children, applications, offerRows, places, holdingFees, feeEntries, enrolments, names, capacities, settings, familyPositions, answers] =
         await Promise.all([
           select<
             {
               id: string; name: string; dob: string; desired_start_date: string
-              criteria_sibling: boolean; criteria_indigenous: boolean; criteria_staff_child: boolean; criteria_neighbourhood: boolean
+              criteria_indigenous: boolean
               form_data: Record<string, string | boolean> | null
             }[]
           >(
             sb
               .from('children')
-              .select('id, name, dob, desired_start_date, criteria_sibling, criteria_indigenous, criteria_staff_child, criteria_neighbourhood, form_data')
+              .select('id, name, dob, desired_start_date, criteria_indigenous, form_data')
               .eq('parent_user_id', me)
           ),
           select<{ id: string; child_id: string; status: FamilyChild['applicationStatus']; submitted_at: string }[]>(
@@ -440,6 +451,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           rpc<
             { application_id: string; daycare_id: string; rank: number; entry_id: string; list_position: number; total_active: number; open_spots: number }[]
           >('family_positions'),
+          // Priority answers per daycare (00049). RLS: the parent's own
+          // children only; no daycare can read this table.
+          select<{ child_id: string; daycare_id: string; sibling: boolean; staff_child: boolean; neighbourhood: boolean }[]>(
+            sb.from('priority_answers').select('child_id, daycare_id, sibling, staff_child, neighbourhood')
+          ),
         ])
 
       const graceDays = settings[0]?.grace_days ?? 7
@@ -561,10 +577,10 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
             holdingFees.find((h) => h.child_id === child.id && h.status === 'paid' && new Date(h.term_end).getTime() > Date.now())
               ?.term_end ?? null,
           criteria: {
-            sibling: child.criteria_sibling,
             indigenous: child.criteria_indigenous,
-            staffChild: child.criteria_staff_child,
-            neighbourhood: child.criteria_neighbourhood,
+            sibling: answers.filter((a) => a.child_id === child.id && a.sibling).map((a) => a.daycare_id),
+            staffChild: answers.filter((a) => a.child_id === child.id && a.staff_child).map((a) => a.daycare_id),
+            neighbourhood: answers.filter((a) => a.child_id === child.id && a.neighbourhood).map((a) => a.daycare_id),
           },
           formData: child.form_data ?? {},
           leftDaycareIds: application
@@ -582,12 +598,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         p_name: input.name,
         p_dob: input.dob,
         p_desired_start: input.desiredStartDate,
-        p_criteria: {
-          sibling: !!input.criteria.sibling,
-          indigenous: !!input.criteria.indigenous,
-          staffChild: !!input.criteria.staffChild,
-          neighbourhood: !!input.criteria.neighbourhood,
-        },
+        p_criteria: criteriaParam(input.criteria),
         p_form_data: input.formData,
         p_ranked_daycares: input.rankedDaycareIds,
         p_request_key: input.requestKey ?? null,
@@ -599,12 +610,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const id = await rpc<string>('reapply', {
         p_child: childId,
         p_desired_start: input.desiredStartDate,
-        p_criteria: {
-          sibling: !!input.criteria.sibling,
-          indigenous: !!input.criteria.indigenous,
-          staffChild: !!input.criteria.staffChild,
-          neighbourhood: !!input.criteria.neighbourhood,
-        },
+        p_criteria: criteriaParam(input.criteria),
         p_form_data: input.formData,
         p_ranked_daycares: input.rankedDaycareIds,
         p_request_key: input.requestKey ?? null,
@@ -612,8 +618,8 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       bump()
       return id
     },
-    async rerankApplication(applicationId, daycareIds) {
-      await rpc('rerank_application', { p_application: applicationId, p_daycares: daycareIds })
+    async rerankApplication(applicationId, daycareIds, answers) {
+      await rpc('rerank_application', { p_application: applicationId, p_daycares: daycareIds, p_criteria: criteriaParam(answers ?? {}) })
       bump()
     },
     async acceptOffer(offerId, retainedEntryIds) {

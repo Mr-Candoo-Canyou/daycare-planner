@@ -20,11 +20,38 @@ export interface User {
   notificationPrefs: { sms: boolean; push: boolean; email: boolean }
 }
 
+// The family's priority answers (SPEC §4.2.1, §4.3). Community membership
+// is about the child, so it's one answer. The other three are about a
+// particular daycare (a sibling enrolled *there*, a parent working
+// *there*, living in *its* neighbourhood), so each lists the daycares it's
+// true for (W-1, 2027-01-01: one yes used to count at every daycare ranked).
+// SQL: children.criteria_indigenous and public.priority_answers (00049),
+// which only the parent can read: the lists name the other daycares.
 export interface PriorityCriteria {
-  sibling?: boolean
   indigenous?: boolean
-  staffChild?: boolean
-  neighbourhood?: boolean
+  sibling?: string[]
+  staffChild?: string[]
+  neighbourhood?: string[]
+}
+
+export type PerDaycareCriterion = 'sibling' | 'staffChild' | 'neighbourhood'
+export const PER_DAYCARE_CRITERIA: PerDaycareCriterion[] = ['sibling', 'staffChild', 'neighbourhood']
+
+// The answers as one daycare matches and sees them: nothing about the others.
+export interface CriteriaAt {
+  indigenous: boolean
+  sibling: boolean
+  staffChild: boolean
+  neighbourhood: boolean
+}
+
+export function criteriaAt(c: PriorityCriteria, daycareId: string): CriteriaAt {
+  return {
+    indigenous: !!c.indigenous,
+    sibling: !!c.sibling?.includes(daycareId),
+    staffChild: !!c.staffChild?.includes(daycareId),
+    neighbourhood: !!c.neighbourhood?.includes(daycareId),
+  }
 }
 
 export interface Child {

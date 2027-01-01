@@ -8,7 +8,9 @@ import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 import { LiveView } from '../../components/Freshness'
 import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, telHref, useToast } from '../../components/ui'
 import { ageGroupNeeded, iqaluitDate } from '../../domain/waitlist'
+import { PER_DAYCARE_CRITERIA } from '../../domain/types'
 import type { AgeGroup } from '../../domain/types'
+import { PriorityByDaycare, type PerDaycareAnswers } from '../../components/PriorityByDaycare'
 import { groupNameWithAges } from '../../components/Availability'
 import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
 import { usePageTitle } from '../../components/usePageTitle'
@@ -673,13 +675,22 @@ function GlobalView({ child, estimatesNote }: { child: FamilyChild; estimatesNot
 // Change the order of an open application, or add daycares (SPEC
 // §4.2.1(5), persona review #4). Places never change: daycares don't see
 // the ranking. It decides which lists an acceptance keeps (§4.2.3). New
-// daycares start a place today. Leaving a list stays under Manage.
+// daycares start a place today. Leaving a list stays under Manage. A
+// daycare added here is asked the per-daycare priority questions (W-1),
+// starting from what the family answered for it before, if ever.
 function RerankDialog({ child, onClose }: { child: FamilyChild; onClose: () => void }) {
   const { t } = useTranslation()
   const toast = useToast()
   const daycares = useQuery(() => backend.listDaycares())
+  const schema = useQuery(() => backend.getFormSchema())
   const start = child.positions.map((p) => p.daycareId)
   const [order, setOrder] = useState<string[]>(start)
+  const [answers, setAnswers] = useState<PerDaycareAnswers>(() => ({
+    sibling: child.criteria.sibling ?? [],
+    staffChild: child.criteria.staffChild ?? [],
+    neighbourhood: child.criteria.neighbourhood ?? [],
+  }))
+  const perDaycareFields = (schema.data?.fields ?? []).filter((f) => (PER_DAYCARE_CRITERIA as string[]).includes(f.id))
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const inFlight = useRef(false)
@@ -706,7 +717,8 @@ function RerankDialog({ child, onClose }: { child: FamilyChild; onClose: () => v
     setBusy(true)
     setFailed(false)
     try {
-      await backend.rerankApplication(child.applicationId!, order)
+      // Only the added daycares' answers are saved (both backends).
+      await backend.rerankApplication(child.applicationId!, order, answers)
     } catch {
       inFlight.current = false
       setBusy(false)
@@ -785,6 +797,21 @@ function RerankDialog({ child, onClose }: { child: FamilyChild; onClose: () => v
             ))}
           </div>
         </div>
+      )}
+      {order.some(isNew) && perDaycareFields.length > 0 && (
+        <section className="mt-4">
+          <h3 className="text-base font-semibold text-slate-900">{t('family.rerankPriority', 'Priority at the daycares you’re adding')}</h3>
+          <p className="mb-2 text-sm text-slate-700">
+            {t('family.rerankPriorityNote', 'Tick each one it’s true for. Each daycare sees only what you tick for it.')}
+          </p>
+          <PriorityByDaycare
+            fields={perDaycareFields}
+            daycares={order.filter(isNew).map((id) => ({ id, name: nameOf(id) }))}
+            answers={answers}
+            onChange={setAnswers}
+            disabled={busy}
+          />
+        </section>
       )}
       <Note className="mt-3">{t('family.rerankLeaveNote', 'To leave a waitlist, use “Leave” under Manage.')}</Note>
       {failed && (

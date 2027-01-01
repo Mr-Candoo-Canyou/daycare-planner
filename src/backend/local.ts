@@ -17,7 +17,7 @@ import type {
 } from './types'
 import { loadDB, mutate, nowIso, resetDemo } from '../domain/store'
 import { clearCopies } from './offlineCopy'
-import { AGE_GROUPS } from '../domain/types'
+import { AGE_GROUPS, criteriaAt } from '../domain/types'
 import type { DB, Tier, User } from '../domain/types'
 import {
   acceptOffer,
@@ -64,6 +64,7 @@ import {
   childrenWaitingShown,
   tierIndexFor,
   waitlistBand,
+  withAnswers,
   withdraw,
 } from '../domain/waitlist'
 
@@ -357,7 +358,8 @@ export function createLocalBackend(): Backend {
           name: input.name,
           dob: input.dob,
           desiredStartDate: input.desiredStartDate,
-          criteria: input.criteria,
+          // Answers only for the daycares ranked (W-1; SQL: 00049).
+          criteria: { ...withAnswers({}, input.criteria, input.rankedDaycareIds), indigenous: !!input.criteria.indigenous },
           formData: input.formData,
           formSchemaVersion: db.formSchema.version,
         }
@@ -404,12 +406,12 @@ export function createLocalBackend(): Backend {
         return reapplyFor(db, childId, input, u.id, nowIso())
       })
     },
-    async rerankApplication(applicationId, daycareIds) {
+    async rerankApplication(applicationId, daycareIds, answers) {
       change((db) => {
         const u = requireUser(db)
         const application = db.applications.find((a) => a.id === applicationId)
         if (!application || childById(db, application.childId).parentUserId !== u.id) throw new Error('not your application')
-        rerankApplication(db, applicationId, daycareIds, u.id, nowIso())
+        rerankApplication(db, applicationId, daycareIds, u.id, nowIso(), answers)
       })
     },
     async acceptOffer(offerId, retainedEntryIds) {
@@ -484,7 +486,8 @@ export function createLocalBackend(): Backend {
         desiredStartDate: child.desiredStartDate,
         ageGroupNow: ageGroupFor(child.dob, now),
         ageGroupNeeded: ageGroupNeeded(child, now),
-        criteria: { ...child.criteria },
+        // This daycare's answers only: the lists name the family's others.
+        criteria: criteriaAt(child.criteria, e.daycareId),
         formData: { ...child.formData },
         dateAdded: e.dateAdded,
       }

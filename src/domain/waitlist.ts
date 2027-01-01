@@ -3,12 +3,13 @@
 // inter-daycare rules (cascade on acceptance, holding fees, concurrent
 // offers) live in one tested place, independent of the storage backend.
 
-import { AGE_GROUPS, TIER_KINDS } from './types'
+import { AGE_GROUPS, PER_DAYCARE_CRITERIA, TIER_KINDS, criteriaAt } from './types'
 import type {
   AgeGroup,
   AuditEntry,
   Channel,
   Child,
+  CriteriaAt,
   DB,
   Daycare,
   GroupStatus,
@@ -103,16 +104,18 @@ export function daycareById(db: DB, daycareId: string): Daycare {
   return d
 }
 
-function tierMatches(tier: Tier, child: Child): boolean {
+// Sibling, staff and neighbourhood answers count only at the daycare they
+// were given for (W-1); community membership counts everywhere.
+function tierMatches(tier: Tier, at: CriteriaAt): boolean {
   switch (tier.kind) {
     case 'sibling':
-      return !!child.criteria.sibling
+      return at.sibling
     case 'indigenous':
-      return !!child.criteria.indigenous
+      return at.indigenous
     case 'staff_child':
-      return !!child.criteria.staffChild
+      return at.staffChild
     case 'neighbourhood':
-      return !!child.criteria.neighbourhood
+      return at.neighbourhood
     case 'general':
       return true
   }
@@ -120,9 +123,43 @@ function tierMatches(tier: Tier, child: Child): boolean {
 
 // First matching tier in the daycare's configured order wins; a 'general'
 // tier acts as the catch-all. Children matching no tier sort after all tiers.
+// SQL twin: app.tier_index() (00049).
 export function tierIndexFor(daycare: Daycare, child: Child): number {
-  const i = daycare.tiers.findIndex((t) => tierMatches(t, child))
+  const at = criteriaAt(child.criteria, daycare.id)
+  const i = daycare.tiers.findIndex((t) => tierMatches(t, at))
   return i === -1 ? daycare.tiers.length : i
+}
+
+// The per-daycare answers after a family answers for `daycareIds`: those
+// daycares take the new answers, every other daycare keeps what it had.
+// Answers for daycares outside `daycareIds` are ignored. SQL twin:
+// app.save_priority_answers() (00049).
+export function withAnswers(old: PriorityCriteria, input: PriorityCriteria, daycareIds: string[]): PriorityCriteria {
+  const out: PriorityCriteria = { indigenous: !!old.indigenous }
+  for (const k of PER_DAYCARE_CRITERIA) {
+    const kept = (old[k] ?? []).filter((id) => !daycareIds.includes(id))
+    const given = (input[k] ?? []).filter((id) => daycareIds.includes(id))
+    out[k] = [...new Set([...kept, ...given])]
+  }
+  return out
+}
+
+// Demo data saved before 2027-01-01 has one yes/no for each of the three:
+// a yes becomes every daycare the child has a place at, so nobody's order
+// changes (the SQL migration 00049 does the same). Returns how many
+// children changed.
+export function upgradeCriteria(db: DB): number {
+  let n = 0
+  for (const child of db.children) {
+    const c = child.criteria as Record<string, unknown>
+    if (!PER_DAYCARE_CRITERIA.some((k) => typeof c[k] === 'boolean')) continue
+    const daycares = [...new Set(db.entries.filter((e) => e.childId === child.id).map((e) => e.daycareId))]
+    const next: PriorityCriteria = { indigenous: !!c.indigenous }
+    for (const k of PER_DAYCARE_CRITERIA) next[k] = c[k] === true ? [...daycares] : Array.isArray(c[k]) ? (c[k] as string[]) : []
+    child.criteria = next
+    n += 1
+  }
+  return n
 }
 
 // Ordered active waitlist for one daycare: by tier, then admin manual order
@@ -677,8 +714,17 @@ export function withdraw(
 // Leaving a list is withdraw(), with its own confirmation, so a place can't
 // be dropped here by leaving it out. A daycare this application has already
 // left can't come back in it: "rejoining means reapplying" (§4.2.4).
-// SQL twin: public.rerank_application() (00015).
-export function rerankApplication(db: DB, applicationId: string, daycareIds: string[], actor: string, nowIso: string): void {
+// A daycare added here comes with the family's priority answers for it
+// (W-1); the answers for daycares already ranked don't change.
+// SQL twin: public.rerank_application() (00015, the answers 00049).
+export function rerankApplication(
+  db: DB,
+  applicationId: string,
+  daycareIds: string[],
+  actor: string,
+  nowIso: string,
+  answers: PriorityCriteria = {}
+): void {
   const application = db.applications.find((a) => a.id === applicationId)
   if (!application || application.status !== 'pending') throw new Error('application not open')
   if (daycareIds.length === 0 || new Set(daycareIds).size !== daycareIds.length) throw new Error('rank each daycare once')
@@ -690,6 +736,9 @@ export function rerankApplication(db: DB, applicationId: string, daycareIds: str
     if (entries.some((e) => e.daycareId === id && e.status !== 'active')) throw new Error('this application has already left that waitlist')
     if (markedIneligible(db, application.childId, id)) throw new Error('that daycare marked this child ineligible')
   }
+  const child = childById(db, application.childId)
+  const newIds = daycareIds.filter((id) => !active.some((e) => e.daycareId === id))
+  child.criteria = withAnswers(child.criteria, answers, newIds)
   let added = 0
   daycareIds.forEach((daycareId, i) => {
     const e = active.find((x) => x.daycareId === daycareId)
@@ -777,7 +826,8 @@ export function reapply(db: DB, childId: string, input: ReapplyInput, actor: str
   if (new Set(ranked).size !== ranked.length) throw new Error('rank each daycare once')
   if (ranked.some((id) => markedIneligible(db, childId, id))) throw new Error('that daycare marked this child ineligible')
   child.desiredStartDate = input.desiredStartDate
-  child.criteria = { ...input.criteria }
+  // New answers for the daycares ranked now; others keep theirs (W-1).
+  child.criteria = { ...withAnswers(child.criteria, input.criteria, ranked), indigenous: !!input.criteria.indigenous }
   child.formData = { ...input.formData }
   child.formSchemaVersion = db.formSchema.version
   const applicationId = newId('app')

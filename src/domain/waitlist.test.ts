@@ -40,6 +40,9 @@ import {
   renewHoldingFee,
   sweepHoldingFees,
   feeRenewable,
+  tierIndexFor,
+  upgradeCriteria,
+  withAnswers,
   FEE_NOTICE,
   remindExpiringOffers,
   DAYCARE_NOTICE,
@@ -146,6 +149,43 @@ describe('priority tiers (§4.3)', () => {
     const ids = orderedWaitlist(db, 'dc_tundra').map((e) => e.childId)
     expect(ids.indexOf('c_sila')).toBeLessThan(ids.indexOf('c_joanasie'))
     expect(ids.indexOf('c_sila')).toBeLessThan(ids.indexOf('c_nuka'))
+  })
+
+  it('sibling, staff and neighbourhood count only at the daycare they were answered for (W-1)', () => {
+    // Siula works at Aakuluk. Tundra's first tier is children of staff: Aput
+    // isn't in it there (he was, as #1, before 2027-01-01).
+    const tundra = db.daycares.find((d) => d.id === 'dc_tundra')!
+    const aput = db.children.find((c) => c.id === 'c_aput')!
+    expect(tundra.tiers[tierIndexFor(tundra, aput)].kind).toBe('general')
+    expect(orderedWaitlist(db, 'dc_tundra')[0].childId).not.toBe('c_aput')
+    // The same answer given for Tundra puts him there.
+    aput.criteria.staffChild = ['dc_aakuluk', 'dc_tundra']
+    expect(tundra.tiers[tierIndexFor(tundra, aput)].kind).toBe('staff_child')
+    // Nuka lives in Apex: Sikusiilaq's neighbourhood tier, no one else's.
+    const siku = db.daycares.find((d) => d.id === 'dc_sikusiilaq')!
+    const nuka = db.children.find((c) => c.id === 'c_nuka')!
+    expect(siku.tiers[tierIndexFor(siku, nuka)].kind).toBe('indigenous') // Sikusiilaq puts Inuit members before Apex residents
+    nuka.criteria.indigenous = false
+    expect(siku.tiers[tierIndexFor(siku, nuka)].kind).toBe('neighbourhood')
+    nuka.criteria.neighbourhood = ['dc_tundra']
+    expect(siku.tiers[tierIndexFor(siku, nuka)].kind).not.toBe('neighbourhood')
+    // Community membership is about the child: it counts everywhere.
+    nuka.criteria.indigenous = true
+    expect(siku.tiers[tierIndexFor(siku, nuka)].kind).toBe('indigenous')
+  })
+
+  it('answers for some daycares leave the others alone, and ignore daycares not asked about (W-1)', () => {
+    const old = { indigenous: true, sibling: ['a', 'b'], staffChild: ['a'], neighbourhood: [] }
+    const next = withAnswers(old, { sibling: ['c'], staffChild: [], neighbourhood: ['b', 'z'] }, ['b', 'c'])
+    expect(next).toEqual({ indigenous: true, sibling: ['a', 'c'], staffChild: ['a'], neighbourhood: ['b'] })
+  })
+
+  it('demo data saved before 2027-01-01 keeps its order: a yes counts at every daycare the child has a place at', () => {
+    const aput = db.children.find((c) => c.id === 'c_aput')!
+    ;(aput as unknown as { criteria: Record<string, unknown> }).criteria = { indigenous: true, staffChild: true, sibling: false }
+    expect(upgradeCriteria(db)).toBe(1)
+    expect(aput.criteria).toEqual({ indigenous: true, sibling: [], staffChild: ['dc_aakuluk', 'dc_tundra'], neighbourhood: [] })
+    expect(upgradeCriteria(db)).toBe(0)
   })
 
   it('manual reordering stays within a tier and is audited', () => {
@@ -582,7 +622,7 @@ describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
   it('applying again reuses the child, starts every place today, and leaves the closed application alone', () => {
     withdraw(db, 'app_sila', null, 'u_ben', nowIso)
     const later = '2026-07-20T12:00:00.000Z'
-    const appId = reapply(db, 'c_sila', { desiredStartDate: '2027-01-04', criteria: { sibling: true }, formData: { notes: 'x' }, rankedDaycareIds: ['dc_tundra', 'dc_nanuq'] }, 'u_ben', later)
+    const appId = reapply(db, 'c_sila', { desiredStartDate: '2027-01-04', criteria: { sibling: ['dc_nanuq', 'dc_aakuluk'] }, formData: { notes: 'x' }, rankedDaycareIds: ['dc_tundra', 'dc_nanuq'] }, 'u_ben', later)
     expect(db.children.filter((c) => c.parentUserId === 'u_ben')).toHaveLength(2) // no new child record
     expect(db.applications.find((a) => a.id === appId)!.status).toBe('pending')
     expect(entryOf(appId, 'dc_tundra')).toMatchObject({ rank: 1, dateAdded: later, status: 'active' })
@@ -590,6 +630,20 @@ describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
     expect(db.applications.find((a) => a.id === 'app_sila')!.status).toBe('withdrawn')
     expect(db.children.find((c) => c.id === 'c_sila')!.desiredStartDate).toBe('2027-01-04')
     expect(positionOf(db, 'dc_tundra', 'c_sila')).not.toBeNull()
+    // New answers for the daycares ranked now: no longer a sibling at Tundra,
+    // one at Nanuq; Aakuluk wasn't ranked, so its tick is ignored (W-1).
+    expect(db.children.find((c) => c.id === 'c_sila')!.criteria.sibling).toEqual(['dc_nanuq'])
+  })
+
+  it('a daycare added by re-ranking takes the answers given for it; the others keep theirs (W-1)', () => {
+    rerankApplication(db, 'app_aput', ['dc_aakuluk', 'dc_tundra', 'dc_nanuq'], 'u_siula', nowIso, {
+      staffChild: ['dc_nanuq', 'dc_tundra'],
+      sibling: ['dc_nanuq'],
+    })
+    const aput = db.children.find((c) => c.id === 'c_aput')!
+    // Tundra was already ranked: its answer doesn't change here.
+    expect(aput.criteria.staffChild).toEqual(['dc_aakuluk', 'dc_nanuq'])
+    expect(aput.criteria.sibling).toEqual(['dc_nanuq'])
   })
 
   it('applying again is refused while the child has an open application or a spot', () => {

@@ -6,14 +6,19 @@ import { newRequestKey } from '../../backend/requestKey'
 import { fingerprint, readCopy, removeCopy, writeCopy } from '../../backend/offlineCopy'
 import { useSession } from '../../auth'
 import type { FamilyChild } from '../../backend/types'
-import type { AgeGroup, FormField } from '../../domain/types'
+import { PER_DAYCARE_CRITERIA } from '../../domain/types'
+import type { AgeGroup, FormField, PerDaycareCriterion } from '../../domain/types'
 import { ageGroupNeeded } from '../../domain/waitlist'
 import { Badge, Button, Card, Checkbox, ErrorState, Field, inputClass, Loading, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
 import { formatDay } from '../../i18n/dates'
 import { AvailabilityStrip, groupName, groupNameWithAges } from '../../components/Availability'
 import { usePageTitle } from '../../components/usePageTitle'
+import { NO_ANSWERS, PriorityByDaycare, type PerDaycareAnswers } from '../../components/PriorityByDaycare'
 
 const SYSTEM_IDS = ['name', 'dob', 'desiredStartDate', 'indigenous', 'sibling', 'staffChild', 'neighbourhood']
+// Asked once per ranked daycare, in step 3 (W-1): a sibling enrolled, a
+// parent working, or living in the neighbourhood is about one daycare.
+const perDaycare = (id: string): id is PerDaycareCriterion => (PER_DAYCARE_CRITERIA as string[]).includes(id)
 
 /** Today's date ("2026-12-25") on Iqaluit's clock, for date-input limits. */
 function iqaluitToday(): string {
@@ -44,6 +49,8 @@ export function ApplyPage() {
   const daycaresQ = useQuery(() => backend.listDaycares())
   const familyQ = useQuery(() => backend.getFamily())
   const [values, setValues] = useState<Record<string, string | boolean>>({})
+  // The daycares each per-daycare question is ticked for.
+  const [answers, setAnswers] = useState<PerDaycareAnswers>(NO_ANSWERS)
   const fromDaycare = params.get('daycare')
   const childParam = params.get('child')
   // Which existing child this is for; null = a new child.
@@ -108,12 +115,14 @@ export function ApplyPage() {
         ? {
             desiredStartDate: c.desiredStartDate,
             indigenous: !!c.criteria.indigenous,
-            sibling: !!c.criteria.sibling,
-            staffChild: !!c.criteria.staffChild,
-            neighbourhood: !!c.criteria.neighbourhood,
             ...c.formData,
           }
         : {}
+    )
+    setAnswers(
+      c
+        ? { sibling: c.criteria.sibling ?? [], staffChild: c.criteria.staffChild ?? [], neighbourhood: c.criteria.neighbourhood ?? [] }
+        : NO_ANSWERS
     )
   }
   // Arriving from a child's "Apply again": fill the form once it's loaded.
@@ -144,6 +153,7 @@ export function ApplyPage() {
   const notForChild = new Set(existing?.ineligibleDaycareIds ?? [])
   const available = daycares.filter((d) => !rankedIds.includes(d.id) && !notForChild.has(d.id))
   const today = iqaluitToday()
+  const perDaycareFields = schema.fields.filter((f) => perDaycare(f.id))
 
   const childName = existing ? existing.name : String(values.name ?? '').trim()
   const dob = existing ? existing.dob : String(values.dob ?? '')
@@ -176,6 +186,8 @@ export function ApplyPage() {
     for (const f of schema.fields) {
       // An existing child's name and birthday come from their record.
       if (existing && (f.id === 'name' || f.id === 'dob')) continue
+      // Ticking none is an answer too.
+      if (perDaycare(f.id)) continue
       if (f.required && !values[f.id]) {
         out[f.id] =
           f.type === 'checkbox'
@@ -252,11 +264,13 @@ export function ApplyPage() {
       navigate('/family', { state: { newApplicationId: applicationId } })
     }
     try {
+      // Answers only for the daycares still ranked.
+      const onList = (ids: string[]) => ids.filter((id) => rankedIds.includes(id))
       const criteria = {
         indigenous: !!values.indigenous,
-        sibling: !!values.sibling,
-        staffChild: !!values.staffChild,
-        neighbourhood: !!values.neighbourhood,
+        sibling: onList(answers.sibling),
+        staffChild: onList(answers.staffChild),
+        neighbourhood: onList(answers.neighbourhood),
       }
       const formData = Object.fromEntries(Object.entries(values).filter(([k]) => !SYSTEM_IDS.includes(k)))
       const applicationId = existing
@@ -359,7 +373,7 @@ export function ApplyPage() {
           </p>
         )}
         <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
-          {schema.fields.filter((f) => !(existing && (f.id === 'name' || f.id === 'dob'))).map((f: FormField) =>
+          {schema.fields.filter((f) => !(existing && (f.id === 'name' || f.id === 'dob')) && !perDaycare(f.id)).map((f: FormField) =>
             f.type === 'checkbox' ? (
               <div key={f.id} className="sm:col-span-2">
                 <Checkbox
@@ -382,10 +396,10 @@ export function ApplyPage() {
             )
           )}
         </div>
-        <p className="mt-3 text-xs text-slate-500">
+        <p className="mt-3 text-sm text-slate-600">
           {t(
             'apply.criteriaNote',
-            'Priority information (community membership, siblings) is self-declared and shared only with the daycares you apply to — never with funders or other daycares. Each daycare applies its own verification offline.'
+            'Priority information is self-declared and shared only with the daycares you apply to — never with funders. Each daycare applies its own verification offline.'
           )}
         </p>
       </Card>
@@ -491,6 +505,28 @@ export function ApplyPage() {
           </div>
         )}
       </Card>
+
+      {perDaycareFields.length > 0 && (
+        <Card className="mt-4">
+          <h2 className="mb-1 font-semibold text-arctic-800">{t('apply.priorityByDaycare', '3. Priority at each daycare')}</h2>
+          <p className="mb-3 text-sm text-slate-700">
+            {t(
+              'apply.priorityByDaycareNote',
+              'Some daycares give priority to a child with a brother or sister there, a parent who works there, or a family in their neighbourhood. Tick each daycare it’s true for. Each daycare sees only what you tick for it, never your answers for the others.'
+            )}
+          </p>
+          {rankedIds.length === 0 ? (
+            <p className="text-sm text-slate-600">{t('apply.priorityRankFirst', 'Add daycares to your ranking first; they’ll be listed here.')}</p>
+          ) : (
+            <PriorityByDaycare
+              fields={perDaycareFields}
+              daycares={rankedIds.map((id) => daycares.find((x) => x.id === id)!)}
+              answers={answers}
+              onChange={setAnswers}
+            />
+          )}
+        </Card>
+      )}
 
       {failed && (
         <Note tone="error" className="mt-3">

@@ -279,7 +279,8 @@ export function buildSeed(now = Date.now()): DB {
       name: 'Aput Ipeelie',
       dob: monthsAgoDate(20, now),
       desiredStartDate: monthsAgoDate(-1, now),
-      criteria: { indigenous: true, staffChild: true },
+      // Siula works at Aakuluk, so that's where it counts (W-1).
+      criteria: { indigenous: true, staffChild: ['dc_aakuluk'] },
       formData: {},
       formSchemaVersion: 1,
     },
@@ -289,7 +290,8 @@ export function buildSeed(now = Date.now()): DB {
       name: 'Nuka Alainga',
       dob: monthsAgoDate(26, now),
       desiredStartDate: monthsAgoDate(-2, now),
-      criteria: { indigenous: true, neighbourhood: true },
+      // The family lives in Apex, Sikusiilaq's neighbourhood.
+      criteria: { indigenous: true, neighbourhood: ['dc_sikusiilaq'] },
       formData: {},
       formSchemaVersion: 1,
     },
@@ -332,7 +334,8 @@ export function buildSeed(now = Date.now()): DB {
       name: 'Sila Kilabuk',
       dob: monthsAgoDate(11, now),
       desiredStartDate: monthsAgoDate(-3, now),
-      criteria: { indigenous: true, sibling: true },
+      // Taqqiq is enrolled at Tundra Buds.
+      criteria: { indigenous: true, sibling: ['dc_tundra'] },
       formData: {},
       formSchemaVersion: 1,
     },

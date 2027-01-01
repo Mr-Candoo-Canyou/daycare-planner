@@ -24,8 +24,8 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { PGlite } from '@electric-sql/pglite'
 import { buildSeed } from '../../src/domain/seed'
-import { availabilityByGroup, groupCounts, nextEligible, offerDeadlineText } from '../../src/domain/waitlist'
-import { AGE_GROUPS } from '../../src/domain/types'
+import { availabilityByGroup, groupCounts, nextEligible, offerDeadlineText, orderedWaitlist, tierIndexFor } from '../../src/domain/waitlist'
+import { AGE_GROUPS, PER_DAYCARE_CRITERIA } from '../../src/domain/types'
 import type { DB, GroupStatus } from '../../src/domain/types'
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'supabase', 'migrations')
@@ -67,12 +67,20 @@ async function load(pg: PGlite, db: DB): Promise<void> {
     d.tiers.forEach((t, i) => sql.push(row('daycare_tiers', { daycare_id: uuid(d.id), kind: t.kind, label: t.label, sort_order: i })))
   }
   const flag = (b?: boolean) => (b ? 'true' : 'false')
-  for (const c of db.children)
+  for (const c of db.children) {
     sql.push(row('children', {
       id: uuid(c.id), parent_user_id: uuid(c.parentUserId), name: c.name, dob: c.dob, desired_start_date: c.desiredStartDate,
-      criteria_sibling: flag(c.criteria.sibling), criteria_indigenous: flag(c.criteria.indigenous),
-      criteria_staff_child: flag(c.criteria.staffChild), criteria_neighbourhood: flag(c.criteria.neighbourhood),
+      criteria_indigenous: flag(c.criteria.indigenous),
     }))
+    // Per-daycare answers (00049): one row for each daycare answered for.
+    const answered = new Set(PER_DAYCARE_CRITERIA.flatMap((k) => c.criteria[k] ?? []))
+    for (const d of answered)
+      sql.push(row('priority_answers', {
+        child_id: uuid(c.id), daycare_id: uuid(d),
+        sibling: flag(c.criteria.sibling?.includes(d)), staff_child: flag(c.criteria.staffChild?.includes(d)),
+        neighbourhood: flag(c.criteria.neighbourhood?.includes(d)),
+      }))
+  }
   for (const a of db.applications) sql.push(row('applications', { id: uuid(a.id), child_id: uuid(a.childId), status: a.status }))
   for (const e of db.entries)
     sql.push(row('waitlist_entries', {
@@ -90,6 +98,9 @@ const seen: Record<GroupStatus, number> = { open: 0, waitlist: 0, not_offered: 0
 // How often the next-eligible comparison exercised each case.
 const nextSeen = { compared: 0, nobody: 0, passedOver: 0, offeredAgain: 0 }
 const groupNextSeen = { compared: 0, nobody: 0, offeredAgain: 0 }
+// Whole lists in order (W-1, 00049), and how often a per-daycare answer made
+// a child's tier differ between two daycares with the same rules.
+const orderSeen = { lists: 0, children: 0, answeredElsewhere: 0 }
 
 async function compare(pg: PGlite, db: DB, label: string): Promise<number> {
   const now = new Date().toISOString()
@@ -111,6 +122,21 @@ async function compare(pg: PGlite, db: DB, label: string): Promise<number> {
         mismatches += 1
         console.log(`MISMATCH ${label} ${d.name} ${g}: sql ${JSON.stringify(sqlView)} engine ${JSON.stringify(engineView)}`)
       }
+    }
+
+    // The whole list, in order: tiers, manual order, date added.
+    const engineOrder = orderedWaitlist(db, d.id).map((e) => uuid(e.id))
+    const sqlOrder = (await pg.query<{ entry_id: string }>(`select entry_id from app.ordered_entries(${lit(uuid(d.id))}) order by list_position`)).rows.map((r) => r.entry_id)
+    orderSeen.lists += 1
+    orderSeen.children += engineOrder.length
+    if (JSON.stringify(engineOrder) !== JSON.stringify(sqlOrder)) {
+      mismatches += 1
+      console.log(`MISMATCH ${label} ${d.name} order: sql ${sqlOrder.length} entries, engine ${engineOrder.length}; first difference at ${engineOrder.findIndex((x, i) => x !== sqlOrder[i])}`)
+    }
+    for (const c of db.children) {
+      if (!db.entries.some((e) => e.childId === c.id && e.daycareId === d.id && e.status === 'active')) continue
+      const other = db.daycares.find((o) => o.id !== d.id && JSON.stringify(o.tiers) === JSON.stringify(d.tiers))
+      if (other && tierIndexFor(d, c) !== tierIndexFor(other, c)) orderSeen.answeredElsewhere += 1
     }
 
     const engineNext = nextEligible(db, d.id)
@@ -159,7 +185,9 @@ function randomDb(run: number): DB {
       name: `Daycare ${i}`,
       capacity: { infant: pick([0, 1, 2, 3]), toddler: pick([0, 1, 2, 3]), preschool: pick([0, 1, 2, 4]) },
       // Sometimes without a catch-all, so some children match no tier.
-      tiers: pick([...seedTiers, seedTiers[0].filter((t) => t.kind !== 'general')]),
+      // Daycares 0 and 1 share rules, so a per-daycare answer shows as a
+      // different tier for the same child at the two (W-1).
+      tiers: i === 1 ? db.daycares[0].tiers : pick([...seedTiers, seedTiers[0].filter((t) => t.kind !== 'general')]),
     })
   }
   const openEntries = new Set<string>()
@@ -169,7 +197,10 @@ function randomDb(run: number): DB {
     const start = new Date(today.getTime() + pick([-200, -1, 0, 1, 15, 40, 120, 300]) * 86400000)
     const childId = id(`c${i}`)
     const appId = id(`a${i}`)
-    const criteria = { sibling: rnd() < 0.2, indigenous: rnd() < 0.5, staffChild: rnd() < 0.15, neighbourhood: rnd() < 0.2 }
+    // Per-daycare answers (W-1): each true for some daycares, not others,
+    // and sometimes for a daycare the child isn't on (it must not count).
+    const some = (p: number) => db.daycares.filter(() => rnd() < p).map((d) => d.id)
+    const criteria = { indigenous: rnd() < 0.5, sibling: some(0.2), staffChild: some(0.15), neighbourhood: some(0.2) }
     db.children.push({ id: childId, parentUserId: id('parent'), name: childId, dob: day(dob), desiredStartDate: day(start), criteria, formData: {}, formSchemaVersion: 1 })
     db.applications.push({ id: appId, childId, submittedAt: today.toISOString(), status: 'pending', rankedDaycareIds: [] })
     db.daycares
@@ -252,9 +283,10 @@ mismatches += deadlineMismatches
 console.log(`${compared} age-group statuses compared (${JSON.stringify(seen)})`)
 console.log(`${nextSeen.compared} next-eligible picks compared (${JSON.stringify(nextSeen)})`)
 console.log(`${groupNextSeen.compared} per-age-group picks compared (${JSON.stringify(groupNextSeen)})`)
+console.log(`${orderSeen.lists} whole lists compared in order (${JSON.stringify(orderSeen)})`)
 console.log(`${mismatches} mismatches`)
 const allStatusesCovered = Object.values(seen).every((n) => n > 0)
 if (!allStatusesCovered) console.log('FAIL: the scenarios did not exercise every status')
-const allPicksCovered = Object.values(nextSeen).every((n) => n > 0)
+const allPicksCovered = Object.values(nextSeen).every((n) => n > 0) && orderSeen.answeredElsewhere > 0
 if (!allPicksCovered) console.log('FAIL: the scenarios did not exercise every next-eligible case')
 process.exit(mismatches === 0 && allStatusesCovered && allPicksCovered ? 0 : 1)

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { AgeGroup, FormField, FormFieldType, PolicyTemplate, Role, Settings, Tier, TierKind } from '../../domain/types'
-import { AGE_GROUPS, TIER_KINDS } from '../../domain/types'
+import { AGE_GROUPS, PER_DAYCARE_CRITERIA, TIER_KINDS } from '../../domain/types'
 import { AUDIT_PAGE_SIZE, iqaluitDate, MAX_GROUP_CAPACITY, MAX_TEMPLATE_TIERS, type AuditFilter, type AuditRow, type DaycareProfile } from '../../domain/waitlist'
 import { downloadCsv } from '../../components/csv'
 import { formatDate, formatTime, iqaluitStamp } from '../../i18n/dates'
@@ -275,7 +275,8 @@ function FormTab() {
             </Field>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="flex flex-wrap items-center gap-1.5">
-                <Badge>{typeLabel[f.type]}</Badge>
+                {/* Sibling, staff and neighbourhood are asked once per ranked daycare (W-1). */}
+                <Badge>{(PER_DAYCARE_CRITERIA as string[]).includes(f.id) ? t('it.typePerDaycare', 'Tick per daycare') : typeLabel[f.type]}</Badge>
                 {f.system && <Badge tone="blue">{t('it.builtIn', 'Built in')}</Badge>}
                 {ALWAYS_REQUIRED.has(f.id) && <span className="text-sm text-slate-600">{t('it.alwaysRequired', 'Always required')}</span>}
               </span>

@@ -887,8 +887,9 @@ await test('applying again reuses the child, starts places now, and refuses an o
   const places = (await as(PAUL, `select daycare_id, rank, status from waitlist_entries where application_id = '${app2}' order by rank`)).rows
   assert(places.length === 2 && places[0].daycare_id === SIKU && places.every((p) => p.status === 'active'), JSON.stringify(places))
   assert((await status('waitlist_entries', bea.entry[SIKU])) === 'released', 'the old place stays released')
-  const crit = (await as(PAUL, `select criteria_sibling from children where id = '${beaChild}'`)).rows[0]
-  assert(crit.criteria_sibling === true, 'answers updated')
+  // The old shape, a plain true, counts at every daycare ranked in the call (00049).
+  const crit = (await as(PAUL, `select daycare_id, sibling from priority_answers where child_id = '${beaChild}' order by daycare_id`)).rows
+  assert(crit.length === 2 && crit.every((a) => a.sibling), `answers updated: ${JSON.stringify(crit)}`)
   await expectError(as(PAUL, `select public.reapply('${beaChild}', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`), 'open application')
   await expectError(as(U.marc, `select public.reapply('${beaChild}', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`), 'not your child')
   // Kim holds a spot at Ukiuq (accepted earlier): no new application.
@@ -1947,7 +1948,7 @@ await test('every call that changes a child’s places locks application, fee, o
     'public.lapse_holding_fee(uuid)': [APP, FEE, PLACE],
     'public.mark_ineligible(uuid, text)': [APP, OFFER, PLACE],
     'public.expire_offers()': [APP, OFFER, PLACE],
-    'public.rerank_application(uuid, uuid[])': [APP, PLACE],
+    'public.rerank_application(uuid, uuid[], jsonb)': [APP, PLACE],
   }
   for (const [sig, locks] of Object.entries(order)) {
     const d = await def(sig)
@@ -2091,6 +2092,141 @@ await test('nothing in an auth event’s payload can stop it, and 00048 can be r
   assert(triggers === 1, `triggers ${triggers}`)
   await pg.query(`insert into auth.audit_log_entries (id, payload) values (gen_random_uuid(), $1::json)`, [JSON.stringify({ action: 'login', actor_id: U.leah })])
   assert((await pg.query(`select count(*)::int n from public.audit_log where id > $1 and action = 'auth.login'`, [before])).rows[0].n === 1, 'still copied after the rerun')
+})
+
+// --- priority answers per daycare (00049; W-1, 2027-01-01) ---------------------
+// "Sibling enrolled", "parent works at" and "lives in the neighbourhood" were
+// one yes/no per child, and every daycare's tier matched it. Miki and Panik
+// put staff children first, then siblings, then neighbours.
+const MIKI = '10000000-0000-4000-8000-0000000000b1'
+const PANIK = '10000000-0000-4000-8000-0000000000b2'
+const MIKI_STAFF = '00000000-0000-4000-8000-0000000000b3'
+await pg.exec(`
+  insert into public.profiles (id, name, email) values ('${MIKI_STAFF}', 'Mia Staff', 'mia@miki.example');
+  insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values
+    ('${MIKI}', 'Miki Test Centre', 4, 4, 4), ('${PANIK}', 'Panik Test Centre', 4, 4, 4);
+  insert into public.daycare_tiers (daycare_id, kind, label, sort_order)
+    select d, k, k::text, o from unnest(array['${MIKI}', '${PANIK}']::uuid[]) d,
+      unnest(array['staff_child', 'sibling', 'neighbourhood', 'general']::app.tier_kind[]) with ordinality as t(k, o);
+  insert into public.role_grants (user_id, role, daycare_id) values
+    ('${MIKI_STAFF}', 'staff', '${MIKI}'), ('${U.will}', 'daycare_admin', '${PANIK}');
+`)
+async function applyWithAnswers(name, criteria, daycares) {
+  const app = (await as(PAUL, `select public.submit_application($1, ${TODDLER_DOB}, ${PAST_START}, $2::jsonb, '{}', $3::uuid[]) as id`,
+    [name, JSON.stringify(criteria), daycares])).rows[0].id
+  const rows = (await as(PAUL, `select id, child_id, daycare_id from waitlist_entries where application_id = $1`, [app])).rows
+  return { app, child: rows[0].child_id, entry: Object.fromEntries(rows.map((r) => [r.daycare_id, r.id])) }
+}
+const answersOf = async (child) =>
+  Object.fromEntries((await as(PAUL, `select daycare_id, sibling, staff_child, neighbourhood from priority_answers where child_id = $1`, [child])).rows
+    .map((r) => [r.daycare_id, [r.sibling, r.staff_child, r.neighbourhood].map(Number).join('')]))
+const tierAt = async (daycare, child) => (await pg.query(`select app.tier_index($1, $2) t`, [daycare, child])).rows[0].t
+
+await test('sibling, staff and neighbourhood answers count only at the daycare they were given for (00049)', async () => {
+  // Works at Miki, a sibling at Panik; Aakuluk isn't ranked, so its tick is ignored.
+  const ivy = await applyWithAnswers('Ivy Akavak', { indigenous: true, staffChild: [MIKI], sibling: [PANIK, AAKULUK] }, [MIKI, PANIK])
+  assert((await tierAt(MIKI, ivy.child)) === 0 && (await tierAt(PANIK, ivy.child)) === 1, 'staff at Miki, sibling at Panik')
+  assert(JSON.stringify(await answersOf(ivy.child)) === JSON.stringify({ [MIKI]: '010', [PANIK]: '100' }), JSON.stringify(await answersOf(ivy.child)))
+  // The daycare's own list and applicant view say the same, and nothing about the other.
+  const list = (await as(MIKI_STAFF, `select child_name, tier_index from public.daycare_waitlist('${MIKI}')`)).rows
+  assert(list.some((r) => r.child_name === 'Ivy Akavak' && r.tier_index === 0), JSON.stringify(list))
+  const atMiki = (await as(MIKI_STAFF, `select criteria_staff_child s, criteria_sibling b, criteria_indigenous i from public.daycare_applicant('${ivy.entry[MIKI]}')`)).rows[0]
+  assert(atMiki.s === true && atMiki.b === false && atMiki.i === true, `Miki sees ${JSON.stringify(atMiki)}`)
+  const atPanik = (await as(U.will, `select criteria_staff_child s, criteria_sibling b from public.daycare_applicant('${ivy.entry[PANIK]}')`)).rows[0]
+  assert(atPanik.s === false && atPanik.b === true, `Panik sees ${JSON.stringify(atPanik)}`)
+  // The old shape, a plain true, is every daycare ranked in that call.
+  const jo = await applyWithAnswers('Jo Akavak', { neighbourhood: true }, [MIKI, PANIK])
+  assert(JSON.stringify(await answersOf(jo.child)) === JSON.stringify({ [MIKI]: '001', [PANIK]: '001' }), 'old shape')
+})
+
+await test('only the parent reads priority answers; nobody writes them directly (00049)', async () => {
+  const pauls = (await pg.query(`select id from public.children where parent_user_id = $1`, [PAUL])).rows.map((r) => r.id)
+  const n = async (uid) => (await as(uid, `select count(*)::int n from public.priority_answers where child_id = any($1::uuid[])`, [pauls])).rows[0].n
+  assert((await n(PAUL)) > 0, 'Paul reads his children’s')
+  for (const [who, uid] of [['Miki staff', MIKI_STAFF], ['a daycare admin', U.rhoda], ['a funder', U.meeka], ['IT', U.will], ['another parent', U.marc]])
+    assert((await n(uid)) === 0, `${who} reads none of Paul’s`)
+  const child = (await as(PAUL, `select child_id from public.priority_answers limit 1`)).rows[0].child_id
+  await expectError(as(PAUL, `update public.priority_answers set sibling = true where child_id = '${child}'`), 'permission denied')
+  await expectError(as(PAUL, `insert into public.priority_answers (child_id, daycare_id, sibling) values ('${child}', '${AAKULUK}', true)`), 'permission denied')
+  await expectError(as(PAUL, `select app.save_priority_answers('${child}', '{"sibling": true}', array['${AAKULUK}']::uuid[])`), 'permission denied')
+  await pg.exec('set role anon')
+  try {
+    await expectError(pg.query('select * from public.priority_answers'), 'permission denied')
+  } finally {
+    await pg.exec('reset role')
+  }
+  const cols = (await pg.query(`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'children' and column_name like 'criteria%'`)).rows
+  assert(JSON.stringify(cols.map((c) => c.column_name)) === '["criteria_indigenous"]', `children keeps only ${JSON.stringify(cols)}`)
+  // The adapter's reads of both tables, as written in its source, run for a parent.
+  const src = readFileSync(join(here, '..', '..', 'src', 'backend', 'supabase.ts'), 'utf8')
+  for (const table of ['children', 'priority_answers']) {
+    const selects = [...src.matchAll(new RegExp(`from\\('${table}'\\)\\s*\\.select\\('([^']*)'\\)`, 'g'))].map((m) => m[1])
+    assert(selects.length >= 1, `no ${table} read in the adapter`)
+    for (const c of selects) assert((await as(PAUL, `select ${c} from public.${table}`)).rows.length > 0, `select ${c} from ${table}`)
+  }
+})
+
+await test('applying again and re-ranking answer for the daycares they rank or add; the others keep theirs (00049)', async () => {
+  const kai = await applyWithAnswers('Kai Akavak', { staffChild: [MIKI] }, [MIKI])
+  // Re-rank: Panik added with its answers; Miki's answer isn't touched, whatever is sent for it.
+  await as(PAUL, `select public.rerank_application($1, $2::uuid[], $3::jsonb)`, [kai.app, [MIKI, PANIK], JSON.stringify({ sibling: [PANIK, MIKI], staffChild: [] })])
+  assert(JSON.stringify(await answersOf(kai.child)) === JSON.stringify({ [MIKI]: '010', [PANIK]: '100' }), `after re-rank ${JSON.stringify(await answersOf(kai.child))}`)
+  assert((await tierAt(PANIK, kai.child)) === 1, 'a sibling at Panik')
+  // Without answers (an older client), an added daycare gets none.
+  const lea = await applyWithAnswers('Lea Akavak', {}, [MIKI])
+  await as(PAUL, `select public.rerank_application($1, $2::uuid[])`, [lea.app, [MIKI, PANIK]])
+  assert((await tierAt(PANIK, lea.child)) === 3, 'general at Panik')
+  // Apply again for Panik only: Panik's answers change, Miki's stay.
+  await as(PAUL, `select public.withdraw_application($1, null)`, [kai.app])
+  await as(PAUL, `select public.reapply($1, ${PAST_START}, $2::jsonb, '{}', $3::uuid[])`, [kai.child, JSON.stringify({ neighbourhood: [PANIK] }), [PANIK]])
+  assert(JSON.stringify(await answersOf(kai.child)) === JSON.stringify({ [MIKI]: '010', [PANIK]: '001' }), `after applying again ${JSON.stringify(await answersOf(kai.child))}`)
+})
+
+await test('existing answers move to every daycare the child has a place at, so no list changes order (00049)', async () => {
+  const old = new PGlite()
+  try {
+    await old.exec(`
+      create role anon nologin; create role authenticated nologin; create role service_role nologin;
+      create schema auth;
+      create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+      grant usage on schema auth to anon, authenticated, service_role;
+      grant execute on function auth.uid() to anon, authenticated, service_role;
+      create publication supabase_realtime;
+      create table auth.audit_log_entries (instance_id uuid, id uuid not null primary key, payload json, created_at timestamptz default now(), ip_address varchar(64) not null default '');
+    `)
+    const files = readdirSync(dir).sort()
+    for (const f of files.filter((f) => f < '00049')) await old.exec(readFileSync(join(dir, f), 'utf8'))
+    const A = '20000000-0000-4000-8000-000000000001'
+    const B = '20000000-0000-4000-8000-000000000002'
+    await old.exec(`
+      insert into public.profiles (id, name, email) values ('${PAUL}', 'Paul', 'p@example.com');
+      insert into public.daycares (id, name, capacity_infant, capacity_toddler, capacity_preschool) values ('${A}', 'A', 4, 4, 4), ('${B}', 'B', 4, 4, 4);
+      insert into public.daycare_tiers (daycare_id, kind, label, sort_order)
+        select d, k, k::text, o from unnest(array['${A}', '${B}']::uuid[]) d,
+          unnest(array['staff_child', 'sibling', 'general']::app.tier_kind[]) with ordinality as t(k, o);
+      insert into public.children (id, parent_user_id, name, dob, desired_start_date, criteria_staff_child, criteria_sibling)
+        values ('30000000-0000-4000-8000-000000000001', '${PAUL}', 'Staff kid', '2025-06-01', '2026-09-01', true, false),
+               ('30000000-0000-4000-8000-000000000002', '${PAUL}', 'Sibling kid', '2025-06-01', '2026-09-01', false, true),
+               ('30000000-0000-4000-8000-000000000003', '${PAUL}', 'Plain kid', '2025-06-01', '2026-09-01', false, false);
+      insert into public.applications (id, child_id) select ('40000000-0000-4000-8000-00000000000' || right(c.id::text, 1))::uuid, c.id from public.children c;
+      insert into public.waitlist_entries (application_id, child_id, daycare_id, rank, status, date_added)
+        select a.id, a.child_id, d.id, 1, case when d.id = '${B}' and a.child_id::text like '%1' then 'released' else 'active' end::app.entry_status,
+          now() - (right(a.child_id::text, 1)::int * interval '1 day')
+        from public.applications a, public.daycares d;
+    `)
+    const order = async () => (await old.query(`select d.name, string_agg(c.name, ', ' order by o.list_position) l from public.daycares d cross join lateral app.ordered_entries(d.id) o join public.children c on c.id = o.child_id group by d.name order by d.name`)).rows
+    const before = await order()
+    await old.exec(readFileSync(join(dir, files.find((f) => f.startsWith('00049'))), 'utf8'))
+    const after = await order()
+    assert(JSON.stringify(before) === JSON.stringify(after), `order changed: ${JSON.stringify(before)} → ${JSON.stringify(after)}`)
+    assert(after[0].l === 'Staff kid, Sibling kid, Plain kid', `A: ${after[0].l}`)
+    const rows = (await old.query(`select c.name, pa.daycare_id = '${A}' at_a, pa.sibling, pa.staff_child from public.priority_answers pa join public.children c on c.id = pa.child_id order by 1, 2 desc`)).rows
+    // The staff kid's place at B was released: the answer still moves there, as it counted there before.
+    assert(JSON.stringify(rows.map((r) => `${r.name}@${r.at_a ? 'A' : 'B'}:${Number(r.sibling)}${Number(r.staff_child)}`)) ===
+      JSON.stringify(['Sibling kid@A:10', 'Sibling kid@B:10', 'Staff kid@A:01', 'Staff kid@B:01']), JSON.stringify(rows))
+  } finally {
+    await old.close()
+  }
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

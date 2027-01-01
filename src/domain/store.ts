@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react'
 import type { DB } from './types'
 import { buildSeed } from './seed'
-import { expireOffers, notifyAgeOuts, remindExpiringOffers, sweepHoldingFees } from './waitlist'
+import { expireOffers, notifyAgeOuts, remindExpiringOffers, sweepHoldingFees, upgradeCriteria } from './waitlist'
 
 const KEY = 'idn-db-v1'
 
@@ -43,6 +43,8 @@ export function loadDB(): DB {
     db = buildSeed()
     persist()
   }
+  // Priority answers per daycare since 2027-01-01 (W-1).
+  if (upgradeCriteria(db) > 0) persist()
   // Offer-expiry sweep, deadline reminders, the holding-fee sweep and
   // age-out notices on load — stand in for the scheduled server job (§7.3),
   // in the same order.

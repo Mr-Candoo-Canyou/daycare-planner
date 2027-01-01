@@ -799,7 +799,15 @@ function ApplicantDialog({ row, tierName, onClose }: { row: WaitlistRow; tierNam
 
   let body = queryFallback(q)
   if (!body && a) {
-    const declared = CRITERIA.filter((c) => a.criteria[c.id]).map((c) => label(c.id, c.fallback))
+    // Community membership reads as the form asks it. The other three were
+    // answered for this daycare alone (W-1), so they say so, in the
+    // daycare's words rather than the parent's.
+    const here: Record<string, string> = {
+      sibling: t('applicant.siblingHere', 'A brother or sister is enrolled at your daycare'),
+      staffChild: t('applicant.staffHere', 'A parent works at your daycare'),
+      neighbourhood: t('applicant.neighbourhoodHere', 'Lives in your daycare’s neighbourhood'),
+    }
+    const declared = CRITERIA.filter((c) => a.criteria[c.id]).map((c) => here[c.id] ?? label(c.id, c.fallback))
     // Answers to the form's own questions; one whose question was later
     // removed from the form still shows, under a plain heading.
     const answers = Object.entries(a.formData)
