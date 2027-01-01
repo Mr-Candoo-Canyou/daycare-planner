@@ -7,7 +7,7 @@ import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } 
 import { withFamilyDefaults } from '../../backend/familyDefaults'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 import { LiveView } from '../../components/Freshness'
-import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, telHref, useToast } from '../../components/ui'
+import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Loading, Modal, Note, queryFallback, SectionTitle, SheetAction, telHref, useToast } from '../../components/ui'
 import { ageGroupNeeded, iqaluitDate } from '../../domain/waitlist'
 import { PER_DAYCARE_CRITERIA } from '../../domain/types'
 import type { AgeGroup } from '../../domain/types'
@@ -790,6 +790,15 @@ function RerankDialog({ child, add, onClose }: { child: FamilyChild; add?: strin
   const close = () => {
     if (!inFlight.current) onClose()
   }
+
+  // Opened to add a daycare (W-3's link): until its name and the questions
+  // for it have loaded, the row would read "#4" with nothing after it.
+  if (add && order.includes(add) && ((!daycares.data && !daycares.error) || (!schema.data && !schema.error)))
+    return (
+      <Modal title={t('family.rerankTitle', 'Your ranking for {{child}}', { child: child.name })} onClose={close}>
+        <Loading />
+      </Modal>
+    )
 
   return (
     <Modal title={t('family.rerankTitle', 'Your ranking for {{child}}', { child: child.name })} onClose={close}>

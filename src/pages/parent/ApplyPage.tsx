@@ -164,6 +164,12 @@ export function ApplyPage() {
     const wait = queryFallback(familyQ)
     if (wait) return wait
   }
+  // Otherwise wait for My family too, unless it can't load: on a slow
+  // connection the form used to come first and "Who is this application
+  // for?" (children already applying, W-3) pop in 2 s later, above a name a
+  // parent may already be typing (2027-01-01). If it fails, the form goes on
+  // without the choices; the server still refuses a second record.
+  if (!familyQ.data && !familyQ.error) return <Loading />
   const daycares = daycaresQ.data
   // A ?daycare= that isn't one of ours is just ignored.
   const rankedIds = ranked.filter((id) => daycares.some((d) => d.id === id))

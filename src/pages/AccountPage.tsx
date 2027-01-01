@@ -20,6 +20,9 @@ export function AccountPage() {
   const q = useQuery(() => backend.getMyDetails())
   const toast = useToast()
   const [draft, setDraft] = useState<Draft | null>(null)
+  // What's saved: from the server, or just now from this page (ahead of the
+  // server's copy, which catches up in the background).
+  const [base, setBase] = useState<Draft | null>(null)
   const [errors, setErrors] = useState<{ name?: string; mobile?: string }>({})
   const [failed, setFailed] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -29,7 +32,9 @@ export function AccountPage() {
   const loaded = q.data
   const start = (d: MyDetails): Draft => ({ name: d.name, mobile: d.mobile ? formatMobile(d.mobile) : '', notify: { ...d.notify } })
   useEffect(() => {
-    if (loaded && !draft) setDraft(start(loaded))
+    if (!loaded) return
+    setBase(start(loaded))
+    if (!draft) setDraft(start(loaded))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded])
   useEffect(() => {
@@ -38,9 +43,9 @@ export function AccountPage() {
 
   const wait = queryFallback(q)
   if (wait) return wait
-  if (!loaded || !draft) return null
+  if (!loaded || !draft || !base) return null
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(start(loaded))
+  const dirty = JSON.stringify(draft) !== JSON.stringify(base)
   const hasMobile = normalizeMobile(draft.mobile)
   const set = (patch: Partial<Draft>) => {
     setDraft({ ...draft, ...patch })
@@ -72,11 +77,16 @@ export function AccountPage() {
       return
     }
     setBusy(false)
-    // Show what was stored (the number in one format).
-    const fresh = await backend.getMyDetails().catch(() => null)
-    if (fresh) setDraft(start(fresh))
-    q.reload()
+    // Say so at once, and show the number as it was stored (one format),
+    // worked out here rather than read back: on a slow connection a second
+    // round trip kept "saved" waiting 2 s more (2027-01-01). The page's
+    // copy catches up in the background.
+    const stored = normalizeMobile(draft.mobile)
+    const saved = { ...draft, name: draft.name.trim(), mobile: stored.ok && stored.value ? formatMobile(stored.value) : '' }
+    setDraft(saved)
+    setBase(saved)
     toast.success(t('account.saved', 'Your details are saved.'))
+    q.reload()
   }
 
   return (
@@ -158,7 +168,7 @@ export function AccountPage() {
                 type="button"
                 variant="ghost"
                 onClick={() => {
-                  setDraft(start(loaded))
+                  setDraft(base)
                   setErrors({})
                   setFailed(null)
                 }}
