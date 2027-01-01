@@ -1488,7 +1488,7 @@ const remindedAt = async (id) => (await pg.query(`select reminded_at from public
 const paulsReminders = async () =>
   (await as(PAUL, `select body from notifications where event = 'offer_reminder' order by created_at, id`)).rows.map((r) => r.body)
 
-const eva = await paulApplies('Eva Akavak', [UKIUQ])
+const eva = await paulApplies('Evie Akavak', [UKIUQ]) // not 'Eva': one record per child (00050)
 let evaOffer
 await test('the reminder sweep is for the scheduled job only', async () => {
   await expectError(as(PAUL, 'select public.remind_expiring_offers()'), 'permission denied')
@@ -1506,7 +1506,7 @@ await test('a deadline reminder goes out once, when less than a day is left', as
   const sent = await paulsReminders()
   assert(sent.length === 1, `one reminder: ${sent.length}`)
   assert(sent[0] === `Reminder: you have less than a day to answer your daycare offer. Sign in to respond by ${deadline}`, `wording: ${sent[0]}`)
-  assert(!/Eva|Akavak|Ukiuq/.test(sent[0]), 'no names in the body')
+  assert(!/Evie|Akavak|Ukiuq/.test(sent[0]), 'no names in the body')
   await remindSweep()
   assert((await paulsReminders()).length === 1, 'not sent twice')
   const doubled = (await pg.query(`select body from public.notifications where body like '%..%'`)).rows
@@ -1533,7 +1533,7 @@ await test('reminder boundaries: exactly a day left and a day old, yes; a 1-day 
   await as(PAUL, `select public.decline_offer('${o}')`)
   await remindSweep()
   assert((await remindedAt(o)) === null, 'a declined offer gets no reminder')
-  const gus = await paulApplies('Gus Akavak', [UKIUQ])
+  const gus = await paulApplies('Gil Akavak', [UKIUQ])
   const late = await offer(gus.entry[UKIUQ])
   await pg.exec(`update public.offers set created_at = now() - interval '8 days', expires_at = now() - interval '1 minute' where id = '${late}'`)
   await remindSweep()
@@ -1618,7 +1618,7 @@ await test('once the grace period is over the fee lapses: the kept place is rele
 })
 
 await test('fee boundaries match the engine: exactly 30 days left reminds, exactly the grace period lapses', async () => {
-  const kim = await feeFor('Kim Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
+  const kim = await feeFor('Kit Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
   // One transaction, so now() is the same moment on both sides.
   const inTx = async (sql, check) => {
     await pg.exec('begin')
@@ -1642,7 +1642,7 @@ await test('fee boundaries match the engine: exactly 30 days left reminds, exact
 })
 
 await test('renewing adds a year to the old end; too early, too late, or keeping nothing is refused', async () => {
-  const ivy = await feeFor('Ivy Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
+  const ivy = await feeFor('Ida Akavak', [SIKU, UKIUQ], UKIUQ, [SIKU])
   await expectError(as(PAUL, `select public.renew_holding_fee('${ivy.fee}')`), 'too early')
   await setFee(ivy.fee, `term_end = now() + interval '10 days', reminded_at = now()`)
   const before = (await feeRow(ivy.fee)).term_end
@@ -1878,9 +1878,9 @@ await test('a submission sent again with its request key answers with the first 
   // Another parent's key of the same value is theirs: a new application.
   const ida = (await submitWithKey(NUKA2, 'Ane Kilabuk', '2024-05-01', [SIKU], KEY1)).rows[0].id
   assert(ida !== first, 'keys are per person')
-  // No key: as before, a second child record.
-  await as(NUKA, `select public.submit_application('Ane Kilabuk', '2024-05-01', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`)
-  assert((await nukaCounts()).c === 2, 'no key, no guard')
+  // No key: still one record, since the child already has an open application (00050).
+  await expectError(as(NUKA, `select public.submit_application('Ane Kilabuk', '2024-05-01', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`), 'already has an open application')
+  assert((await nukaCounts()).c === 1, 'no second record without a key either')
 })
 
 await test('a submission that failed leaves its key unused, so the retry goes through', async () => {
@@ -2124,18 +2124,18 @@ const tierAt = async (daycare, child) => (await pg.query(`select app.tier_index(
 
 await test('sibling, staff and neighbourhood answers count only at the daycare they were given for (00049)', async () => {
   // Works at Miki, a sibling at Panik; Aakuluk isn't ranked, so its tick is ignored.
-  const ivy = await applyWithAnswers('Ivy Akavak', { indigenous: true, staffChild: [MIKI], sibling: [PANIK, AAKULUK] }, [MIKI, PANIK])
+  const ivy = await applyWithAnswers('Iris Akavak', { indigenous: true, staffChild: [MIKI], sibling: [PANIK, AAKULUK] }, [MIKI, PANIK])
   assert((await tierAt(MIKI, ivy.child)) === 0 && (await tierAt(PANIK, ivy.child)) === 1, 'staff at Miki, sibling at Panik')
   assert(JSON.stringify(await answersOf(ivy.child)) === JSON.stringify({ [MIKI]: '010', [PANIK]: '100' }), JSON.stringify(await answersOf(ivy.child)))
   // The daycare's own list and applicant view say the same, and nothing about the other.
   const list = (await as(MIKI_STAFF, `select child_name, tier_index from public.daycare_waitlist('${MIKI}')`)).rows
-  assert(list.some((r) => r.child_name === 'Ivy Akavak' && r.tier_index === 0), JSON.stringify(list))
+  assert(list.some((r) => r.child_name === 'Iris Akavak' && r.tier_index === 0), JSON.stringify(list))
   const atMiki = (await as(MIKI_STAFF, `select criteria_staff_child s, criteria_sibling b, criteria_indigenous i from public.daycare_applicant('${ivy.entry[MIKI]}')`)).rows[0]
   assert(atMiki.s === true && atMiki.b === false && atMiki.i === true, `Miki sees ${JSON.stringify(atMiki)}`)
   const atPanik = (await as(U.will, `select criteria_staff_child s, criteria_sibling b from public.daycare_applicant('${ivy.entry[PANIK]}')`)).rows[0]
   assert(atPanik.s === false && atPanik.b === true, `Panik sees ${JSON.stringify(atPanik)}`)
   // The old shape, a plain true, is every daycare ranked in that call.
-  const jo = await applyWithAnswers('Jo Akavak', { neighbourhood: true }, [MIKI, PANIK])
+  const jo = await applyWithAnswers('Joy Akavak', { neighbourhood: true }, [MIKI, PANIK])
   assert(JSON.stringify(await answersOf(jo.child)) === JSON.stringify({ [MIKI]: '001', [PANIK]: '001' }), 'old shape')
 })
 
@@ -2227,6 +2227,29 @@ await test('existing answers move to every daycare the child has a place at, so 
   } finally {
     await old.close()
   }
+})
+
+// --- one record per child (00050; W-3, 2027-01-01) ---------------------------
+await test('a child who already has an application or a spot isn’t made twice (00050)', async () => {
+  const kids = async () => Number((await as(PAUL, `select count(*) from children`)).rows[0].count)
+  const moe = await paulApplies('Moe Akavak', [SIKU])
+  const n = await kids()
+  // The same child typed again, spaces and case aside, even for another daycare: refused, nothing made.
+  await expectError(paulApplies('  moe AKAVAK ', [UKIUQ]), 'already has an open application')
+  assert((await kids()) === n, 'no second record')
+  // A child with a spot (Kim, enrolled at Ukiuq earlier): refused too.
+  await expectError(paulApplies('Kim Akavak', [SIKU]), 'already enrolled')
+  // Another birthday, or another family, is another child.
+  await as(PAUL, `select public.submit_application('Moe Akavak', '2023-01-01', ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`)
+  await as(U.marc, `select public.submit_application('Moe Akavak', ${TODDLER_DOB}, ${PAST_START}, '{}', '{}', array['${SIKU}']::uuid[])`)
+  // Once the application closes, typing the child again still works (the page offers "apply again").
+  await as(PAUL, `select public.withdraw_application($1, null)`, [moe.app])
+  await paulApplies('Moe Akavak', [UKIUQ])
+  // The check comes after the request key (a resend still gets its first
+  // application) and before the child is made, under the caller's own lock.
+  const d = (await pg.query(`select prosrc from pg_proc where proname = 'submit_application'`)).rows[0].prosrc
+  const key = d.indexOf('request key already used'), lock = d.indexOf('pg_advisory_xact_lock'), check = d.indexOf("'already has an open application'"), make = d.indexOf('insert into public.children')
+  assert(key > 0 && key < lock && lock < check && check < make, `order ${key} ${lock} ${check} ${make}`)
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

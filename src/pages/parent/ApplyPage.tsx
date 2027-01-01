@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { backend, useQuery } from '../../backend'
 import { newRequestKey } from '../../backend/requestKey'
@@ -9,7 +9,7 @@ import type { FamilyChild } from '../../backend/types'
 import { PER_DAYCARE_CRITERIA } from '../../domain/types'
 import type { AgeGroup, FormField, PerDaycareCriterion } from '../../domain/types'
 import { ageGroupNeeded } from '../../domain/waitlist'
-import { Badge, Button, Card, Checkbox, ErrorState, Field, inputClass, Loading, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
+import { Badge, Button, buttonClass, Card, Checkbox, ErrorState, Field, inputClass, Loading, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
 import { formatDay } from '../../i18n/dates'
 import { AvailabilityStrip, groupName, groupNameWithAges } from '../../components/Availability'
 import { usePageTitle } from '../../components/usePageTitle'
@@ -108,6 +108,14 @@ export function ApplyPage() {
     request.current?.again ?? (request.current?.againId ? ((familyQ.data ?? []).find((c) => c.childId === request.current?.againId) ?? null) : null)
   const eligible = pending && !closed.some((c) => c.childId === pending.childId) ? [...closed, pending] : closed
   const existing = eligible.find((c) => c.childId === forChild) ?? null
+  // Children already applying (W-3): a new application would be a second
+  // record on the same lists, so picking one leads to their ranking on My
+  // family, with this daycare added. A child whose resend is unresolved is
+  // the one case above, not here.
+  const applying = (familyQ.data ?? []).filter(
+    (c) => c.applicationStatus === 'pending' && c.applicationId && !eligible.some((e) => e.childId === c.childId)
+  )
+  const openChild = applying.find((c) => c.childId === forChild) ?? null
   const fillFrom = (c: FamilyChild | null) => {
     setErrors({})
     setValues(
@@ -196,6 +204,18 @@ export function ApplyPage() {
               ? t('apply.mustChoose', 'Choose one.')
               : t('apply.mustFill', 'Fill this in.')
       }
+    }
+    // The same child typed again (W-3): name and birthday match one on file.
+    // Not one the first try of this submission made, so a resend still goes.
+    if (!existing && childName && dob) {
+      const mine = request.current?.child === fingerprint(`new:${childName.toLowerCase()}|${dob}`) ? request.current.before : null
+      const same = (familyQ.data ?? []).find(
+        (c) => c.name.trim().toLowerCase() === childName.toLowerCase() && c.dob === dob && !(mine && c.applicationId && !mine.has(c.applicationId))
+      )
+      if (same)
+        out.name = same.enrolledDaycareName && same.applicationStatus !== 'pending'
+          ? t('apply.sameChildEnrolled', '{{child}}, born {{date}}, already has a spot at {{daycare}}.', { child: same.name, date: formatDay(same.dob, lang), daycare: same.enrolledDaycareName })
+          : t('apply.sameChild', '{{child}}, born {{date}}, is already on file. Choose them under “Who is this application for?” above.', { child: same.name, date: formatDay(same.dob, lang) })
     }
     if (dob && dob > today) out.dob = t('apply.dobFuture', 'The date of birth can’t be in the future.')
     if (dob && start && start < dob) out.desiredStartDate = t('apply.startBeforeDob', 'The start date can’t be before the date of birth.')
@@ -339,10 +359,10 @@ export function ApplyPage() {
 
       <Card>
         <h2 className="mb-3 font-semibold text-arctic-800">{t('apply.childSection', '1. About your child')}</h2>
-        {eligible.length > 0 && (
+        {eligible.length + applying.length > 0 && (
           <fieldset className="mb-4">
             <legend className="mb-1 text-sm font-medium text-slate-800">{t('apply.forWho', 'Who is this application for?')}</legend>
-            {[...eligible, null].map((c) => (
+            {[...eligible, ...applying, null].map((c) => (
               <label key={c?.childId ?? 'new'} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-slate-800">
                 <input
                   type="radio"
@@ -357,6 +377,7 @@ export function ApplyPage() {
                 {c ? (
                   <span>
                     {c.name} <span className="text-slate-600">· {t('apply.bornOn', 'born {{date}}', { date: formatDay(c.dob, lang) })}</span>
+                    {applying.includes(c) && <span className="text-slate-600"> · {t('apply.alreadyApplyingShort', 'already applying')}</span>}
                   </span>
                 ) : (
                   t('apply.anotherChild', 'Another child')
@@ -365,183 +386,236 @@ export function ApplyPage() {
             ))}
           </fieldset>
         )}
-        {existing && (
+        {openChild && <AlreadyApplying child={openChild} daycare={fromDaycare ? (daycares.find((d) => d.id === fromDaycare) ?? null) : null} />}
+        {!openChild && existing && (
           <p className="mb-3 text-sm text-slate-700">
             {t('apply.againNote', 'A new application for {{child}}: every waitlist counts from today. Check the start date and answers below; they’re from last time.', {
               child: existing.name,
             })}
           </p>
         )}
-        <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
-          {schema.fields.filter((f) => !(existing && (f.id === 'name' || f.id === 'dob')) && !perDaycare(f.id)).map((f: FormField) =>
-            f.type === 'checkbox' ? (
-              <div key={f.id} className="sm:col-span-2">
-                <Checkbox
-                  label={f.label}
-                  checked={!!values[f.id]}
-                  onChange={(e) => setValue(f.id, e.target.checked)}
-                  aria-invalid={errors[f.id] ? true : undefined}
-                  aria-describedby={errors[f.id] ? `apply-error-${f.id}` : undefined}
-                />
-                {errors[f.id] && (
-                  <p id={`apply-error-${f.id}`} className="text-sm font-medium text-rose-700">
-                    {errors[f.id]}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <Field key={f.id} label={f.label} required={f.required} error={errors[f.id]}>
-                {fieldControl(f)}
-              </Field>
-            )
-          )}
-        </div>
-        <p className="mt-3 text-sm text-slate-600">
-          {t(
-            'apply.criteriaNote',
-            'Priority information is self-declared and shared only with the daycares you apply to — never with funders. Each daycare applies its own verification offline.'
-          )}
-        </p>
-      </Card>
-
-      <Card className="mt-4">
-        <h2 className="mb-3 font-semibold text-arctic-800">{t('apply.rankSection', '2. Rank your daycares')}</h2>
-        {needed && (
-          <p className="mb-3 text-sm text-slate-700">
-            {t('apply.needsGroup', 'On the start date you chose, {{child}} will need a spot in the {{group}} group. It’s outlined on each daycare below.', {
-              child: who,
-              group: groupNameWithAges(t, needed),
-            })}
-          </p>
-        )}
-        {fromDaycare && rankedIds[0] === fromDaycare && rankedIds.length === 1 && (
-          <p className="mb-3 text-sm text-slate-700">
-            {t('apply.fromDaycare', '{{daycare}} is your first choice. Add any others you’d like, in order of preference.', {
-              daycare: daycares.find((d) => d.id === fromDaycare)!.name,
-            })}
-          </p>
-        )}
-        {existing && notForChild.size > 0 && (
-          <p className="mb-3 text-sm text-slate-700">
-            {t('apply.notForChild', 'Not available for {{child}}: {{daycares}}, which marked their place inactive.', {
-              child: existing.name,
-              daycares: new Intl.ListFormat(lang, { type: 'conjunction' }).format(daycares.filter((d) => notForChild.has(d.id)).map((d) => d.name)),
-            })}
-          </p>
-        )}
-        {rankedIds.length === 0 && !rankError && (
-          <p className="mb-2 text-sm text-slate-500">{t('apply.rankEmpty', 'Add daycares below — your first pick is choice #1.')}</p>
-        )}
-        {rankError && (
-          <p data-error-focus tabIndex={-1} className="mb-2 text-sm font-medium text-rose-700 focus:outline-none">
-            {rankError}
-          </p>
-        )}
-        <ol className="space-y-2">
-          {rankedIds.map((id, i) => {
-            const d = daycares.find((x) => x.id === id)!
-            return (
-              <li key={id} className="rounded-lg border border-slate-200 p-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Badge tone="arctic">#{i + 1}</Badge>
-                    <span className="text-sm font-medium">
-                      <span aria-hidden="true">{d.photoEmoji} </span>
-                      {d.name}
-                    </span>
+        {!openChild && (
+          <>
+            <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2">
+              {schema.fields.filter((f) => !(existing && (f.id === 'name' || f.id === 'dob')) && !perDaycare(f.id)).map((f: FormField) =>
+                f.type === 'checkbox' ? (
+                  <div key={f.id} className="sm:col-span-2">
+                    <Checkbox
+                      label={f.label}
+                      checked={!!values[f.id]}
+                      onChange={(e) => setValue(f.id, e.target.checked)}
+                      aria-invalid={errors[f.id] ? true : undefined}
+                      aria-describedby={errors[f.id] ? `apply-error-${f.id}` : undefined}
+                    />
+                    {errors[f.id] && (
+                      <p id={`apply-error-${f.id}`} className="text-sm font-medium text-rose-700">
+                        {errors[f.id]}
+                      </p>
+                    )}
                   </div>
-                  <div className="flex shrink-0 gap-1">
-                    <Button
-                      variant="secondary"
-                      size="icon"
-                      onClick={() => move(id, -1)}
-                      disabled={i === 0}
-                      aria-label={t('apply.moveUp', 'Move {{daycare}} up', { daycare: d.name })}
-                    >
-                      ↑
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="icon"
-                      onClick={() => move(id, 1)}
-                      disabled={i === rankedIds.length - 1}
-                      aria-label={t('apply.moveDown', 'Move {{daycare}} down', { daycare: d.name })}
-                    >
-                      ↓
-                    </Button>
-                    <Button
-                      variant="danger"
-                      size="icon"
-                      onClick={() => setRanked(rankedIds.filter((x) => x !== id))}
-                      aria-label={t('apply.remove', 'Remove {{daycare}}', { daycare: d.name })}
-                    >
-                      ✕
-                    </Button>
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <AvailabilityStrip availability={d.availability} highlight={needed ?? undefined} />
-                </div>
-                {needed && d.availability[needed] === 'not_offered' && (
-                  <Note tone="warning" className="mt-2">
-                    {t('apply.notOfferedWarn', '{{daycare}} doesn’t take children in the {{group}} group, so it can’t offer {{child}} a spot for that start date.', {
-                      daycare: d.name,
-                      group: groupName(t, needed),
-                      child: who,
-                    })}
-                  </Note>
-                )}
-              </li>
-            )
-          })}
-        </ol>
-        {available.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {available.map((d) => (
-              <Button key={d.id} variant="secondary" onClick={() => add(d.id)}>
-                + <span aria-hidden="true">{d.photoEmoji}</span> {d.name}
-              </Button>
-            ))}
-          </div>
+                ) : (
+                  <Field key={f.id} label={f.label} required={f.required} error={errors[f.id]}>
+                    {fieldControl(f)}
+                  </Field>
+                )
+              )}
+            </div>
+            <p className="mt-3 text-sm text-slate-600">
+              {t(
+                'apply.criteriaNote',
+                'Priority information is self-declared and shared only with the daycares you apply to — never with funders. Each daycare applies its own verification offline.'
+              )}
+            </p>
+          </>
         )}
       </Card>
 
-      {perDaycareFields.length > 0 && (
-        <Card className="mt-4">
-          <h2 className="mb-1 font-semibold text-arctic-800">{t('apply.priorityByDaycare', '3. Priority at each daycare')}</h2>
-          <p className="mb-3 text-sm text-slate-700">
-            {t(
-              'apply.priorityByDaycareNote',
-              'Some daycares give priority to a child with a brother or sister there, a parent who works there, or a family in their neighbourhood. Tick each daycare it’s true for. Each daycare sees only what you tick for it, never your answers for the others.'
+      {!openChild && (
+        <>
+          <Card className="mt-4">
+            <h2 className="mb-3 font-semibold text-arctic-800">{t('apply.rankSection', '2. Rank your daycares')}</h2>
+            {needed && (
+              <p className="mb-3 text-sm text-slate-700">
+                {t('apply.needsGroup', 'On the start date you chose, {{child}} will need a spot in the {{group}} group. It’s outlined on each daycare below.', {
+                  child: who,
+                  group: groupNameWithAges(t, needed),
+                })}
+              </p>
             )}
-          </p>
-          {rankedIds.length === 0 ? (
-            <p className="text-sm text-slate-600">{t('apply.priorityRankFirst', 'Add daycares to your ranking first; they’ll be listed here.')}</p>
-          ) : (
-            <PriorityByDaycare
-              fields={perDaycareFields}
-              daycares={rankedIds.map((id) => daycares.find((x) => x.id === id)!)}
-              answers={answers}
-              onChange={setAnswers}
-            />
-          )}
-        </Card>
-      )}
+            {fromDaycare && rankedIds[0] === fromDaycare && rankedIds.length === 1 && (
+              <p className="mb-3 text-sm text-slate-700">
+                {t('apply.fromDaycare', '{{daycare}} is your first choice. Add any others you’d like, in order of preference.', {
+                  daycare: daycares.find((d) => d.id === fromDaycare)!.name,
+                })}
+              </p>
+            )}
+            {existing && notForChild.size > 0 && (
+              <p className="mb-3 text-sm text-slate-700">
+                {t('apply.notForChild', 'Not available for {{child}}: {{daycares}}, which marked their place inactive.', {
+                  child: existing.name,
+                  daycares: new Intl.ListFormat(lang, { type: 'conjunction' }).format(daycares.filter((d) => notForChild.has(d.id)).map((d) => d.name)),
+                })}
+              </p>
+            )}
+            {rankedIds.length === 0 && !rankError && (
+              <p className="mb-2 text-sm text-slate-500">{t('apply.rankEmpty', 'Add daycares below — your first pick is choice #1.')}</p>
+            )}
+            {rankError && (
+              <p data-error-focus tabIndex={-1} className="mb-2 text-sm font-medium text-rose-700 focus:outline-none">
+                {rankError}
+              </p>
+            )}
+            <ol className="space-y-2">
+              {rankedIds.map((id, i) => {
+                const d = daycares.find((x) => x.id === id)!
+                return (
+                  <li key={id} className="rounded-lg border border-slate-200 p-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Badge tone="arctic">#{i + 1}</Badge>
+                        <span className="text-sm font-medium">
+                          <span aria-hidden="true">{d.photoEmoji} </span>
+                          {d.name}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 gap-1">
+                        <Button
+                          variant="secondary"
+                          size="icon"
+                          onClick={() => move(id, -1)}
+                          disabled={i === 0}
+                          aria-label={t('apply.moveUp', 'Move {{daycare}} up', { daycare: d.name })}
+                        >
+                          ↑
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="icon"
+                          onClick={() => move(id, 1)}
+                          disabled={i === rankedIds.length - 1}
+                          aria-label={t('apply.moveDown', 'Move {{daycare}} down', { daycare: d.name })}
+                        >
+                          ↓
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="icon"
+                          onClick={() => setRanked(rankedIds.filter((x) => x !== id))}
+                          aria-label={t('apply.remove', 'Remove {{daycare}}', { daycare: d.name })}
+                        >
+                          ✕
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="mt-2">
+                      <AvailabilityStrip availability={d.availability} highlight={needed ?? undefined} />
+                    </div>
+                    {needed && d.availability[needed] === 'not_offered' && (
+                      <Note tone="warning" className="mt-2">
+                        {t('apply.notOfferedWarn', '{{daycare}} doesn’t take children in the {{group}} group, so it can’t offer {{child}} a spot for that start date.', {
+                          daycare: d.name,
+                          group: groupName(t, needed),
+                          child: who,
+                        })}
+                      </Note>
+                    )}
+                  </li>
+                )
+              })}
+            </ol>
+            {available.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {available.map((d) => (
+                  <Button key={d.id} variant="secondary" onClick={() => add(d.id)}>
+                    + <span aria-hidden="true">{d.photoEmoji}</span> {d.name}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </Card>
 
-      {failed && (
-        <Note tone="error" className="mt-3">
-          <p role="alert">{failed}</p>
-        </Note>
+          {perDaycareFields.length > 0 && (
+            <Card className="mt-4">
+              <h2 className="mb-1 font-semibold text-arctic-800">{t('apply.priorityByDaycare', '3. Priority at each daycare')}</h2>
+              <p className="mb-3 text-sm text-slate-700">
+                {t(
+                  'apply.priorityByDaycareNote',
+                  'Some daycares give priority to a child with a brother or sister there, a parent who works there, or a family in their neighbourhood. Tick each daycare it’s true for. Each daycare sees only what you tick for it, never your answers for the others.'
+                )}
+              </p>
+              {rankedIds.length === 0 ? (
+                <p className="text-sm text-slate-600">{t('apply.priorityRankFirst', 'Add daycares to your ranking first; they’ll be listed here.')}</p>
+              ) : (
+                <PriorityByDaycare
+                  fields={perDaycareFields}
+                  daycares={rankedIds.map((id) => daycares.find((x) => x.id === id)!)}
+                  answers={answers}
+                  onChange={setAnswers}
+                />
+              )}
+            </Card>
+          )}
+
+          {failed && (
+            <Note tone="error" className="mt-3">
+              <p role="alert">{failed}</p>
+            </Note>
+          )}
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+            <Button onClick={submit} busy={submitting} className="w-full sm:w-auto">
+              {t('apply.submit', 'Submit application — free')}
+            </Button>
+            {/* All three live under "Manage…" on My family (since 2026-12-25). */}
+            <span className="text-sm text-slate-600">
+              {t('apply.submitNoteManage', 'Afterwards you can change your ranking, leave individual waitlists, or withdraw, from My family.')}
+            </span>
+          </div>
+        </>
       )}
-      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-        <Button onClick={submit} busy={submitting} className="w-full sm:w-auto">
-          {t('apply.submit', 'Submit application — free')}
-        </Button>
-        {/* All three live under "Manage…" on My family (since 2026-12-25). */}
-        <span className="text-sm text-slate-600">
-          {t('apply.submitNoteManage', 'Afterwards you can change your ranking, leave individual waitlists, or withdraw, from My family.')}
-        </span>
-      </div>
+    </div>
+  )
+}
+
+// A child who already has an open application (W-3): more daycares go on
+// that application, through its ranking on My family (dates kept, one
+// record), not on a second one. Arriving from a daycare's Apply button,
+// that daycare is added for them there.
+function AlreadyApplying({ child, daycare }: { child: FamilyChild; daycare: { id: string; name: string } | null }) {
+  const { t } = useTranslation()
+  const on = daycare && child.positions.find((p) => p.daycareId === daycare.id)
+  const left = daycare && child.leftDaycareIds.includes(daycare.id)
+  const inactive = daycare && child.ineligibleDaycareIds.includes(daycare.id)
+  return (
+    <div className="space-y-3">
+      <Note tone="info">
+        {t(
+          'apply.alreadyApplying',
+          '{{child}} already has an application. Add more daycares to it instead of applying again: {{child}} keeps their place on every list, and you keep one application.',
+          { child: child.name }
+        )}
+      </Note>
+      {daycare && on && (
+        <p className="text-base text-slate-700">{t('apply.alreadyOnList', '{{child}} is already on {{daycare}}’s waitlist.', { child: child.name, daycare: daycare.name })}</p>
+      )}
+      {daycare && !on && inactive && (
+        <p className="text-base text-slate-700">
+          {t('apply.cantAddInactive', '{{daycare}} marked {{child}}’s place inactive, so it can’t be added.', { child: child.name, daycare: daycare.name })}
+        </p>
+      )}
+      {daycare && !on && !inactive && left && (
+        <p className="text-base text-slate-700">
+          {t('apply.cantAddLeft', '{{child}} left {{daycare}}’s waitlist on this application, so it can’t be added to it again.', { child: child.name, daycare: daycare.name })}
+        </p>
+      )}
+      {daycare && !on && !inactive && !left ? (
+        <Link className={buttonClass('primary') + ' w-full sm:w-auto'} to={`/family?rerank=${encodeURIComponent(child.childId)}&add=${encodeURIComponent(daycare.id)}`}>
+          {t('apply.addToRanking', 'Add {{daycare}} to {{child}}’s ranking', { child: child.name, daycare: daycare.name })}
+        </Link>
+      ) : (
+        <Link className={buttonClass(daycare ? 'secondary' : 'primary') + ' w-full sm:w-auto'} to={`/family?rerank=${encodeURIComponent(child.childId)}`}>
+          {t('apply.changeRanking', 'Add daycares to {{child}}’s ranking', { child: child.name })}
+        </Link>
+      )}
     </div>
   )
 }

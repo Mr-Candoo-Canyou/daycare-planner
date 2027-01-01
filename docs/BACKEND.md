@@ -27,7 +27,7 @@ staging deploy (docs/DEPLOYMENT.md) before inviting users.
 
 | Frontend (src/domain) | Database (RPC / view) | Access enforced |
 |---|---|---|
-| `submit_application` (local adapter; a request key sent again answers with its first application: `replayedApplication`) | `public.submit_application(name, dob, start, criteria, form_data, ranked[], request_key?)` (key since 00041) | signed-in parent; a key is the caller's own and stands for one child |
+| `submit_application` (local adapter; a request key sent again answers with its first application: `replayedApplication`; the same child already applying or with a spot is refused: `alreadyApplying`) | `public.submit_application(name, dob, start, criteria, form_data, ranked[], request_key?)` (key since 00041; one record per child since 00050) | signed-in parent; a key is the caller's own and stands for one child; not the caller's child with the same name and birthday who has an open application or a spot (the apply page leads to that application's ranking instead) |
 | `globalView` / `positionOf`; open spots in the child's age group (`openSpotsByGroup` at `ageGroupNeeded`, 00012) | `public.application_positions(application_id)`; My family reads every child's at once through `public.family_positions()` (00036), which gathers the same rows | parent of the application (`family_positions`: the caller's own children only) |
 | `orderedWaitlist` + tier labels and tier index (00009) | `public.daycare_waitlist(daycare_id)`; open offers' `expires_at` read from `offers` under `offers_select_daycare` | staff/admin of that daycare; **rank never exposed** |
 | `makeOffer` | `public.make_offer(entry_id)` | daycare admin of the entry's daycare |

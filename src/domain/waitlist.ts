@@ -808,6 +808,21 @@ export function sameNewChild(db: DB, userId: string, name: string, dob: string):
   }
 }
 
+// The parent's child with this name and date of birth (the test above) who
+// already has an open application or a spot (W-3, 2027-01-01). A new
+// application for them would make a second record on the same lists; the
+// way to add daycares is the open application's ranking, and a child with a
+// spot applies again only once it ends. SQL twin: submit_application (00050).
+export function alreadyApplying(db: DB, userId: string, name: string, dob: string): 'open' | 'enrolled' | null {
+  const same = sameNewChild(db, userId, name, dob)
+  for (const c of db.children) {
+    if (!same(c.id)) continue
+    if (activeEnrolment(db, c.id)) return 'enrolled'
+    if (db.applications.some((a) => a.childId === c.id && a.status === 'pending')) return 'open'
+  }
+  return null
+}
+
 // Apply again for a child whose application closed (persona review #4):
 // a new application on the same child record, so nothing is typed twice.
 // Every place starts from today; places from the closed application stay

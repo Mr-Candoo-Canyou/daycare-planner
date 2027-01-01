@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
@@ -247,7 +247,8 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
 
 // One pending consequential action per child card, confirmed in a dialog.
 type Pending =
-  | { kind: 'rerank' }
+  // `add`: a daycare to add, from the apply page (W-3).
+  | { kind: 'rerank'; add?: string }
   | { kind: 'decline'; offer: OfferView }
   | { kind: 'leave'; position: PositionRow }
   | { kind: 'withdraw' }
@@ -261,7 +262,7 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
 
   switch (pending.kind) {
     case 'rerank':
-      return <RerankDialog child={child} onClose={onClose} />
+      return <RerankDialog child={child} add={pending.add} onClose={onClose} />
     case 'renewFee':
       return <RenewFeeDialog child={child} onClose={onClose} />
     case 'decline': {
@@ -678,13 +679,22 @@ function GlobalView({ child, estimatesNote }: { child: FamilyChild; estimatesNot
 // daycares start a place today. Leaving a list stays under Manage. A
 // daycare added here is asked the per-daycare priority questions (W-1),
 // starting from what the family answered for it before, if ever.
-function RerankDialog({ child, onClose }: { child: FamilyChild; onClose: () => void }) {
+function RerankDialog({ child, add, onClose }: { child: FamilyChild; add?: string; onClose: () => void }) {
   const { t } = useTranslation()
   const toast = useToast()
   const daycares = useQuery(() => backend.listDaycares())
   const schema = useQuery(() => backend.getFormSchema())
   const start = child.positions.map((p) => p.daycareId)
-  const [order, setOrder] = useState<string[]>(start)
+  // From the apply page, the daycare the parent came from is added at the end,
+  // unless it's already ranked or can't come back on this application.
+  const [order, setOrder] = useState<string[]>(() =>
+    add && !start.includes(add) && !child.leftDaycareIds.includes(add) && !child.ineligibleDaycareIds.includes(add) ? [...start, add] : start
+  )
+  // An address with a daycare that doesn't exist adds nothing.
+  useEffect(() => {
+    if (daycares.data) setOrder((o) => o.filter((id) => start.includes(id) || daycares.data!.some((d) => d.id === id)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [daycares.data])
   const [answers, setAnswers] = useState<PerDaycareAnswers>(() => ({
     sibling: child.criteria.sibling ?? [],
     staffChild: child.criteria.staffChild ?? [],
@@ -887,12 +897,31 @@ function ManageSheet({ child, onPick, onClose }: { child: FamilyChild; onPick: (
   )
 }
 
-function ChildCard({ child, highlighted = false, estimatesNote = false }: { child: FamilyChild; highlighted?: boolean; estimatesNote?: boolean }) {
+function ChildCard({
+  child,
+  highlighted = false,
+  estimatesNote = false,
+  openRerank,
+  onRerankOpened,
+}: {
+  child: FamilyChild
+  highlighted?: boolean
+  estimatesNote?: boolean
+  // Open the ranking dialog at once, adding this daycare ('' for none) (W-3).
+  openRerank?: string
+  onRerankOpened?: () => void
+}) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language
   const deadlineWhen = useDeadlineWhen()
   const [offerModal, setOfferModal] = useState<OfferView | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
+  useEffect(() => {
+    if (openRerank === undefined) return
+    setPending({ kind: 'rerank', add: openRerank || undefined })
+    onRerankOpened?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRerank])
   const [managing, setManaging] = useState(false)
   const held = child.positions.filter((p) => p.heldByFee).map((p) => p.daycareName)
   const canManage = child.positions.length > 0 || !!child.holdingFee
@@ -1139,6 +1168,15 @@ export function FamilyPage() {
   usePageTitle(t('family.title', 'My family'))
   const location = useLocation()
   const navigate = useNavigate()
+  // From the apply page for a child who already has an application (W-3):
+  // /family?rerank=<child>&add=<daycare> opens that child's ranking with the
+  // daycare added. Taken once; the address is tidied straight away.
+  const [params] = useSearchParams()
+  const [rerankFor, setRerankFor] = useState(() => (params.get('rerank') ? { child: params.get('rerank')!, add: params.get('add') ?? '' } : null))
+  useEffect(() => {
+    if (params.has('rerank')) navigate(location.pathname, { replace: true, state: location.state })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // Arriving from the apply page: bring the new child into view, move focus
   // to their name, and outline the card for a few seconds (UX-7).
   const [highlight, setHighlight] = useState<string | null>(
@@ -1186,6 +1224,8 @@ export function FamilyPage() {
             child={c}
             highlighted={!!highlight && c.applicationId === highlight}
             estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
+            openRerank={rerankFor?.child === c.childId && c.applicationStatus === 'pending' ? rerankFor.add : undefined}
+            onRerankOpened={() => setRerankFor(null)}
           />
         ))}
       </LiveView>

@@ -205,7 +205,8 @@ async function walk(browser, vp) {
     await shot(page, vp, '13-parent-apply-empty')
     await page.getByRole('button', { name: /Submit application/ }).click()
     await shot(page, vp, '14-parent-apply-validation', 'Submitted an empty form')
-    await page.locator('main input').nth(0).fill('Test Child')
+    // Leah's children already applying come first as choices (W-3, 2027-01-01).
+    await page.locator('main input:not([type=radio])').nth(0).fill('Test Child')
     await page.locator('main input[type=date]').nth(0).fill('2025-06-01')
     await page.locator('main input[type=date]').nth(1).fill('2027-01-05')
     await page.getByRole('button', { name: /Tundra Buds/ }).click()

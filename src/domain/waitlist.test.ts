@@ -41,6 +41,7 @@ import {
   sweepHoldingFees,
   feeRenewable,
   tierIndexFor,
+  alreadyApplying,
   upgradeCriteria,
   withAnswers,
   FEE_NOTICE,
@@ -633,6 +634,18 @@ describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
     // New answers for the daycares ranked now: no longer a sibling at Tundra,
     // one at Nanuq; Aakuluk wasn't ranked, so its tick is ignored (W-1).
     expect(db.children.find((c) => c.id === 'c_sila')!.criteria.sibling).toEqual(['dc_nanuq'])
+  })
+
+  it('a child already applying or with a spot is found by name and birthday, so no second record is made (W-3)', () => {
+    const maata = db.children.find((c) => c.id === 'c_maata')!
+    expect(alreadyApplying(db, 'u_leah', '  maata QANATSIAQ ', maata.dob)).toBe('open')
+    expect(alreadyApplying(db, 'u_leah', 'Maata Qanatsiaq', '2020-01-01')).toBeNull()
+    expect(alreadyApplying(db, 'u_marc', 'Maata Qanatsiaq', maata.dob)).toBeNull()
+    const taqqiq = db.children.find((c) => c.id === 'c_taqqiq')!
+    expect(alreadyApplying(db, 'u_ben', 'Taqqiq Kilabuk', taqqiq.dob)).toBe('enrolled')
+    // Closed: typing them again is allowed (the page offers "apply again").
+    withdraw(db, 'app_maata', null, 'u_leah', nowIso)
+    expect(alreadyApplying(db, 'u_leah', 'Maata Qanatsiaq', maata.dob)).toBeNull()
   })
 
   it('a daycare added by re-ranking takes the answers given for it; the others keep theirs (W-1)', () => {

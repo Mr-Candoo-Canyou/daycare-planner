@@ -23,6 +23,7 @@ import {
   acceptOffer,
   activeEnrolment,
   ageGroupFor,
+  alreadyApplying,
   ageGroupNeeded,
   audit,
   availabilityByGroup,
@@ -351,6 +352,10 @@ export function createLocalBackend(): Backend {
         // Sent before with this key: its application, nothing new (00041).
         const replayed = replayedApplication(db, u.id, input.requestKey, sameNewChild(db, u.id, input.name, input.dob))
         if (replayed) return replayed
+        // One record per child (W-3; SQL: 00050).
+        const applying = alreadyApplying(db, u.id, input.name, input.dob)
+        if (applying === 'open') throw new Error('already has an open application')
+        if (applying === 'enrolled') throw new Error('already enrolled')
         const now = nowIso()
         const child = {
           id: newId('c'),
