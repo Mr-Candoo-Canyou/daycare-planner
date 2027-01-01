@@ -309,21 +309,23 @@ async function walk(browser, vp) {
       await page.waitForSelector('[role="alertdialog"]', { state: 'detached' })
       await shot(page, vp, '31-admin-after-offer')
     }
-    // Phones keep each child's actions in a "⋯" sheet (2026-12-22); the 4th
-    // row is last in its tier, so the sheet shows a disabled "Move down" and why.
+    // Each child's actions are in a "⋯" sheet (phones since 2026-12-22, the
+    // table too since 2027-01-01); the 4th row is last in its tier, so the
+    // sheet shows a disabled "Move down" and why.
     const openRowActions = async () => {
-      if (vp !== 'phone') return
       await page.getByRole('button', { name: /^Actions for / }).nth(3).click({ timeout: 4000 })
       await page.waitForSelector('[role="dialog"]')
     }
+    await tryStep(vp, '30a-admin-waitlist-filtered', async () => {
+      // Only the children who need an infant spot (W-8).
+      await page.getByRole('button', { name: /^Infant \(/ }).click({ timeout: 4000 })
+      await shot(page, vp, '30a-admin-waitlist-filtered')
+      await page.getByRole('button', { name: /^Any age group/ }).click()
+    })
     await tryStep(vp, '32-admin-note-modal', async () => {
-      if (vp === 'phone') {
-        await openRowActions()
-        await shot(page, vp, '32a-admin-row-sheet')
-        await page.getByRole('button', { name: 'Add a note' }).click()
-      } else {
-        await page.getByRole('button', { name: 'Note' }).first().click({ timeout: 4000 })
-      }
+      await openRowActions()
+      await shot(page, vp, '32a-admin-row-sheet')
+      await page.getByRole('button', { name: 'Add a note' }).click()
       await page.waitForSelector('[role="dialog"]')
       await shot(page, vp, '32-admin-note-modal')
       await page.getByRole('button', { name: 'Cancel' }).click()

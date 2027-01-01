@@ -63,6 +63,9 @@ export function WaitlistPage() {
   const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
   const [ineligibleFor, setIneligibleFor] = useState<WaitlistRow | null>(null)
   const [applicantFor, setApplicantFor] = useState<WaitlistRow | null>(null)
+  // Only the children who need one age group (W-8): spots are offered per
+  // age group, and a real list is long. Null: everyone.
+  const [only, setOnly] = useState<AgeGroup | null>(null)
 
   // One reorder or flag change at a time, and the next waits until the list
   // has reloaded. On a slow connection the request can finish well before
@@ -155,6 +158,8 @@ export function WaitlistPage() {
   // a neighbour with another tier index is a boundary.
   const blockedReason = (i: number, dir: Direction): string | null => {
     const row = rows[i]
+    // The neighbour a move would pass may be hidden by the filter.
+    if (only) return t('waitlist.filteredNoMove', 'To move {{child}}, show every age group: a move passes the child next on the whole list.', { child: row.childName })
     const j = i + dir
     if (j < 0) return t('waitlist.atTop', '{{child}} is already first on your list.', { child: row.childName })
     if (j >= rows.length) return t('waitlist.atBottom', '{{child}} is already last on your list.', { child: row.childName })
@@ -230,9 +235,15 @@ export function WaitlistPage() {
     return 'done'
   }
 
+  // The rows shown, with their place on the whole list (numbers never change
+  // with the filter).
+  const shown = rows.map((row, i) => ({ row, i })).filter(({ row }) => !only || row.groupNeeded === only)
+  const needing = (g: AgeGroup) => rows.filter((r) => r.groupNeeded === g).length
+  const filterGroups = AGE_GROUPS.filter((g) => data.groups[g].capacity > 0 || needing(g) > 0)
+
   // Consecutive rows with the same tier, for the phone layout's headings.
   const groups: { tierIndex: number; label: string; rows: { row: WaitlistRow; i: number }[] }[] = []
-  rows.forEach((row, i) => {
+  shown.forEach(({ row, i }) => {
     const last = groups[groups.length - 1]
     if (last && last.tierIndex === row.tierIndex) last.rows.push({ row, i })
     else groups.push({ tierIndex: row.tierIndex, label: tierName(row), rows: [{ row, i }] })
@@ -354,6 +365,33 @@ export function WaitlistPage() {
         <>
           {/* The tier headings below sit under this one. */}
           <h2 className="sr-only">{t('waitlist.listTitle', 'Children waiting')}</h2>
+          {/* Who needs which room (W-8): offers go per age group. */}
+          {filterGroups.length > 1 && (
+            <div className="mb-3">
+              <div role="group" aria-label={t('waitlist.filterLabel', 'Show children who need a spot in')} className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-sm text-slate-700">{t('waitlist.filterLead', 'Needs a spot in:')}</span>
+                {[null, ...filterGroups].map((g) => (
+                  <Button
+                    key={g ?? 'all'}
+                    variant={only === g ? 'primary' : 'secondary'}
+                    aria-pressed={only === g}
+                    onClick={() => setOnly(g)}
+                  >
+                    {g ? `${ageLabel[g]} (${needing(g)})` : t('waitlist.filterAll', 'Any age group ({{count}})', { count: rows.length })}
+                  </Button>
+                ))}
+              </div>
+              {only && (
+                <p className="mt-2 text-sm text-slate-600" role="status">
+                  {t('waitlist.filterShowing', 'Showing {{shown}} of {{total}}, numbered by their place on the whole list. Moving children up or down needs the whole list.', {
+                    shown: shown.length,
+                    total: rows.length,
+                  })}
+                </p>
+              )}
+            </div>
+          )}
+          {only && shown.length === 0 && <EmptyState>{t('waitlist.filterNobody', 'Nobody on your list needs a spot in this age group.')}</EmptyState>}
           {/* Phones and tablets: one card per child, grouped by priority tier.
               The table needs about 900 px, more with touch-sized controls. */}
           <div className="space-y-4 lg:hidden">
@@ -412,7 +450,7 @@ export function WaitlistPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row, i) => (
+                  {shown.map(({ row, i }) => (
                     <tr
                       key={row.entryId}
                       className={`border-b border-slate-100 align-top transition-colors duration-700 ${justMoved === row.entryId ? 'bg-arctic-50' : ''}`}
@@ -439,6 +477,7 @@ export function WaitlistPage() {
                         <div className="inline-flex items-center gap-1">
                           {isAdmin &&
                             rows.length > 1 &&
+                            !only &&
                             ([-1, 1] as const).map((dir) => {
                               const reason = blockedReason(i, dir)
                               const label =
@@ -470,23 +509,20 @@ export function WaitlistPage() {
                                 </Button>
                               )
                             })}
-                          <Button variant="secondary" className="ml-1" onClick={() => setNoteFor(row)}>
-                            {t('waitlist.note', 'Note')}
-                          </Button>
+                          {/* Note, flag, details and "ineligible" in the same sheet as on
+                              phones (W-8): a red button on every row was the loudest
+                              thing in the table. */}
                           <Button
                             variant="secondary"
-                            busy={busy === `${row.entryId}:flag`}
-                            onClick={async () => {
-                              if ((await setFlag(row, !row.flagged)) === 'failed') toast.error(flagFailed(row))
-                            }}
+                            size="icon"
+                            className="ml-1"
+                            aria-haspopup="dialog"
+                            aria-label={t('waitlist.actionsFor', 'Actions for {{child}}', { child: row.childName })}
+                            title={t('waitlist.actionsFor', 'Actions for {{child}}', { child: row.childName })}
+                            onClick={() => setSheetFor(row.entryId)}
                           >
-                            {row.flagged ? t('waitlist.unflag', 'Unflag') : t('waitlist.flag', 'Flag')}
+                            <MoreIcon className="size-5" />
                           </Button>
-                          {isAdmin && (
-                            <Button variant="danger" className="ml-2" onClick={() => setIneligibleFor(row)}>
-                              {t('waitlist.ineligibleOpen', 'Ineligible…')}
-                            </Button>
-                          )}
                         </div>
                       </td>
                     </tr>
