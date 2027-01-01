@@ -57,8 +57,10 @@ export function DaycareDetailPage() {
           className={`${buttonClass('primary')} mt-4 w-full sm:w-auto`}
           to={grant?.role === 'parent' ? `/apply?daycare=${daycare.id}` : loginFor(`/apply?daycare=${daycare.id}`)}
         >
-          {t('daycare.applyCta', 'Apply through the unified application')}
+          {t('daycare.applyTo', 'Apply to {{daycare}}', { daycare: daycare.name })}
         </Link>
+        {/* "Unified application" was our word, not a parent's (W-7). */}
+        <p className="mt-2 text-sm text-slate-600">{t('daycare.applyOnce', 'One free application covers every daycare you choose.')}</p>
         <p className="mt-4 text-sm text-slate-700">{daycare.description}</p>
         <dl className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
           <div>

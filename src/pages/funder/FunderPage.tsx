@@ -195,7 +195,9 @@ export function FunderPage() {
             </Field>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm text-slate-600">
-                {t('funder.broadcastCount', 'Will reach {{count}} parent(s) via their preferred channels.', { count: flagged.length })}
+                {flagged.length === 1
+                  ? t('funder.broadcastCountOne', 'Will reach 1 parent, the ways they chose.')
+                  : t('funder.broadcastCountMany', 'Will reach {{count}} parents, the ways each chose.', { count: flagged.length })}
               </span>
               <Button disabled={!message.trim() || flagged.length === 0} onClick={() => setToSend(message.trim())}>
                 {t('funder.broadcastSend', 'Send broadcast')}

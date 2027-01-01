@@ -197,12 +197,19 @@ export function ApplyPage() {
       // Ticking none is an answer too.
       if (perDaycare(f.id)) continue
       if (f.required && !values[f.id]) {
+        // Say what's missing, not just that something is (W-7).
         out[f.id] =
-          f.type === 'checkbox'
-            ? t('apply.mustTick', 'Tick this box to apply.')
-            : f.type === 'select'
-              ? t('apply.mustChoose', 'Choose one.')
-              : t('apply.mustFill', 'Fill this in.')
+          f.id === 'name'
+            ? t('apply.needName', 'Enter your child’s full name.')
+            : f.id === 'dob'
+              ? t('apply.needDob', 'Enter your child’s date of birth.')
+              : f.id === 'desiredStartDate'
+                ? t('apply.needStart', 'Enter the date you’d like your child to start.')
+                : f.type === 'checkbox'
+                  ? t('apply.mustTick', 'Tick this box to apply.')
+                  : f.type === 'select'
+                    ? t('apply.mustChoose', 'Choose one.')
+                    : t('apply.needAnswer', 'Answer this question to apply.')
       }
     }
     // The same child typed again (W-3): name and birthday match one on file.

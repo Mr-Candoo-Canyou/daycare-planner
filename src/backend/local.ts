@@ -346,6 +346,11 @@ export function createLocalBackend(): Backend {
             leftDaycareIds: application
               ? db.entries.filter((e) => e.applicationId === application.id && e.status === 'released').map((e) => e.daycareId)
               : [],
+            leftPlaces: application
+              ? db.entries
+                  .filter((e) => e.applicationId === application.id && e.status === 'released')
+                  .map((e) => ({ daycareId: e.daycareId, daycareName: daycareById(db, e.daycareId).name }))
+              : [],
             ineligibleDaycareIds: db.entries.filter((e) => e.childId === child.id && e.status === 'ineligible').map((e) => e.daycareId),
           }
         })

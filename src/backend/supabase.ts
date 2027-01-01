@@ -611,6 +611,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           leftDaycareIds: application
             ? places.filter((p) => p.application_id === application.id && p.status === 'released').map((p) => p.daycare_id)
             : [],
+          leftPlaces: application
+            ? places
+                .filter((p) => p.application_id === application.id && p.status === 'released')
+                .map((p) => ({ daycareId: p.daycare_id, daycareName: names.get(p.daycare_id) ?? '' }))
+            : [],
           ineligibleDaycareIds: places.filter((p) => p.child_id === child.id && p.status === 'ineligible').map((p) => p.daycare_id),
         })
       }

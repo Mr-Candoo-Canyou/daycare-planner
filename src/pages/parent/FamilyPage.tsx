@@ -16,6 +16,13 @@ import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/d
 import { usePageTitle } from '../../components/usePageTitle'
 
 /** "A, B and C" in the UI language. */
+// In the card's own sentences, the child's first name: the card's heading
+// already says who (W-7: "Maata Qanatsiaq" came four times in one card).
+// Dialogs and toasts, read on their own, keep the full name.
+function firstName(child: FamilyChild): string {
+  return child.name.trim().split(/\s+/)[0] || child.name
+}
+
 function listOf(lang: string, items: string[]): string {
   return new Intl.ListFormat(lang, { type: 'conjunction' }).format(items)
 }
@@ -456,7 +463,7 @@ function FeeNote({ child, held, onRenew }: { child: FamilyChild; held: string[];
           {t('family.feeDue', 'The holding fee year ended on {{date}}. Renew it by {{deadline}}, or {{child}} comes off the waitlist at {{daycares}}.', {
             date: formatDate(fee.termEnd, lang),
             deadline: deadlineWhen(fee.graceEnds),
-            child: child.name,
+            child: firstName(child),
             daycares,
           })}
         </p>
@@ -468,7 +475,7 @@ function FeeNote({ child, held, onRenew }: { child: FamilyChild; held: string[];
       <p>
         {t('family.feeLine', 'Holding fee paid until {{date}}. It keeps {{child}} on the waitlist at {{daycares}}.', {
           date: formatDate(fee.termEnd, lang),
-          child: child.name,
+          child: firstName(child),
           daycares,
         })}
         {fee.renewable && <> {t('family.feeRenewNow', 'You can renew it now for another year.')}</>}
@@ -483,7 +490,7 @@ function FeeNote({ child, held, onRenew }: { child: FamilyChild; held: string[];
 // shown, and isn't guessed at here either.
 function InactiveNote({ child }: { child: FamilyChild }) {
   const { t, i18n } = useTranslation()
-  const name = child.name
+  const name = firstName(child)
   const places = child.inactivePlaces
   return (
     <Note tone="info" className="mt-3 space-y-1">
@@ -518,7 +525,7 @@ function NoRoomNote({ child }: { child: FamilyChild }) {
   const places = child.positions.filter((p) => !p.groupOffered)
   if (places.length === 0) return null
   const group = groupNameWithAges(t, places[0].groupNeeded)
-  const name = child.name
+  const name = firstName(child)
   return (
     <Note tone="warning" className="mt-3">
       {places.length === 1
@@ -554,7 +561,7 @@ function EnrolledNext({ child }: { child: FamilyChild }) {
         {upcoming
           ? t('family.enrolledNextStart', 'Next: contact {{daycare}} to arrange when {{child}} starts. You asked for {{date}}.', {
               daycare,
-              child: child.name,
+              child: firstName(child),
               date: formatDay(child.desiredStartDate, i18n.language),
             })
           : t('family.enrolledContact', 'To reach {{daycare}}:', { daycare })}
@@ -582,7 +589,7 @@ function EnrolledNext({ child }: { child: FamilyChild }) {
 // detail: the offer if there is one, else their best-ranked list.
 function LeadSentence({ child }: { child: FamilyChild }) {
   const { t, i18n } = useTranslation()
-  const name = child.name
+  const name = firstName(child)
   const choice = (rank: number) => (rank === 1 ? t('family.yourFirstChoice', 'your first choice') : t('family.yourChoiceN', 'your choice #{{rank}}', { rank }))
   let text: string | null = null
   if (!child.applicationId) return null
@@ -599,8 +606,8 @@ function LeadSentence({ child }: { child: FamilyChild }) {
   } else if (child.applicationStatus === 'withdrawn') {
     text = t('family.leadClosed', '{{child}} isn’t on any waitlist now.', { child: name })
   } else if (child.offers.length > 0) {
-    const o = child.offers[0]
-    text = t('family.leadOffer', '{{daycare}}, {{choice}}, has offered {{child}} a spot.', { daycare: o.daycareName, choice: choice(o.rank), child: name })
+    // The offer's own box, right under, says it (W-7).
+    return null
   } else if (child.positions.length > 0) {
     const p = child.positions[0]
     const lead =
@@ -636,7 +643,7 @@ function PlacesList({ child }: { child: FamilyChild }) {
     ...child.inactivePlaces.map((place): PlaceRow => ({ kind: 'inactive', place })),
   ].sort((a, b) => a.place.rank - b.place.rank)
   return (
-    <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200" aria-label={t('family.placesLabel', '{{child}}’s waitlists', { child: child.name })}>
+    <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200" aria-label={t('family.placesLabel', '{{child}}’s waitlists', { child: firstName(child) })}>
       {rows.map((row) => {
         const p = row.place
         const held = row.kind === 'active' && row.place.heldByFee
@@ -1017,14 +1024,14 @@ function ChildCard({
               {!offer.lastChance && (
                 <p className="text-sm text-emerald-800">
                   {t('offer.bannerIfUnanswered', 'If you don’t answer by then, the spot goes to the next family and {{child}} keeps their place on the list.', {
-                    child: child.name,
+                    child: firstName(child),
                   })}
                 </p>
               )}
               {offer.lastChance && (
                 <p className="mt-1 text-sm font-medium text-amber-900">
                   {t('offer.bannerLastChance', 'You didn’t answer an earlier offer from {{daycare}}, so if this one isn’t answered by then, {{child}} comes off {{daycare}}’s waitlist.', {
-                    child: child.name,
+                    child: firstName(child),
                     daycare: offer.daycareName,
                   })}
                 </p>
@@ -1047,7 +1054,7 @@ function ChildCard({
             {p.missedOffer!.passedOver ? (
               <p>
                 {t('family.missedPassedOver', 'You missed {{daycare}}’s offer for {{child}}: it ran out on {{date}}. They kept their place, but the next spot there goes to the next family. After that, they’re back in line as usual.', {
-                  child: child.name,
+                  child: firstName(child),
                   daycare: p.daycareName,
                   date: formatWeekdayDate(p.missedOffer!.expiredAt, lang),
                 })}
@@ -1055,14 +1062,14 @@ function ChildCard({
             ) : (
               <p>
                 {t('family.missedEarlier', 'You missed an earlier offer from {{daycare}} for {{child}}. They kept their place.', {
-                  child: child.name,
+                  child: firstName(child),
                   daycare: p.daycareName,
                 })}
               </p>
             )}
             <p className="font-medium">
               {t('family.missedWarning', 'If another offer from {{daycare}} goes unanswered, {{child}} comes off its waitlist.', {
-                child: child.name,
+                child: firstName(child),
                 daycare: p.daycareName,
               })}
             </p>
@@ -1075,6 +1082,15 @@ function ChildCard({
       {child.applicationId && (child.positions.length > 0 || child.inactivePlaces.length > 0) && (
         <div className="mt-4">
           <PlacesList child={child} />
+          {/* A list left by declining or leaving used to vanish without a trace (W-7). */}
+          {child.applicationStatus === 'pending' && !child.enrolledDaycareName && child.leftPlaces.length > 0 && (
+            <p className="mt-2 text-sm text-slate-600">
+              {t('family.leftLists', '{{child}} is no longer on the waitlist at {{daycares}}.', {
+                child: firstName(child),
+                daycares: listOf(lang, child.leftPlaces.map((p) => p.daycareName)),
+              })}
+            </p>
+          )}
           {child.positions.length > 0 && <GlobalView child={child} estimatesNote={estimatesNote} />}
         </div>
       )}

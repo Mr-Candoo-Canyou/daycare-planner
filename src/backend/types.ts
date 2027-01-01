@@ -162,6 +162,8 @@ export interface FamilyChild {
   // Daycares that can't be added by re-ranking: places this application
   // has left (rejoining means a new application, §4.2.4)...
   leftDaycareIds: string[]
+  // The same places with names, for My family's "no longer on" line (W-7).
+  leftPlaces: { daycareId: string; daycareName: string }[]
   // ...and, for any application, daycares that marked the child ineligible.
   ineligibleDaycareIds: string[]
   // End of a paid holding-fee term still running, even if it keeps no list
