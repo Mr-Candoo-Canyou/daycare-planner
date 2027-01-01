@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
 import { backend, useQuery } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
+import { withFamilyDefaults } from '../../backend/familyDefaults'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 import { LiveView } from '../../components/Freshness'
 import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Modal, Note, queryFallback, SectionTitle, SheetAction, telHref, useToast } from '../../components/ui'
@@ -254,8 +255,9 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
 
 // One pending consequential action per child card, confirmed in a dialog.
 type Pending =
-  // `add`: a daycare to add, from the apply page (W-3).
-  | { kind: 'rerank'; add?: string }
+  // `add`: a daycare to add, from the apply page (W-3); `fromLink`: opened
+  // by that page's link, so closing it puts focus on the child's card.
+  | { kind: 'rerank'; add?: string; fromLink?: boolean }
   | { kind: 'decline'; offer: OfferView }
   | { kind: 'leave'; position: PositionRow }
   | { kind: 'withdraw' }
@@ -950,6 +952,7 @@ function ChildCard({
   estimatesNote = false,
   openRerank,
   onRerankOpened,
+  twinApplying = false,
 }: {
   child: FamilyChild
   highlighted?: boolean
@@ -957,6 +960,9 @@ function ChildCard({
   // Open the ranking dialog at once, adding this daycare ('' for none) (W-3).
   openRerank?: string
   onRerankOpened?: () => void
+  // Another record for the same child is applying or has a spot: no "apply
+  // again" on this one (both backends refuse it since 00052).
+  twinApplying?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language
@@ -965,7 +971,7 @@ function ChildCard({
   const [pending, setPending] = useState<Pending | null>(null)
   useEffect(() => {
     if (openRerank === undefined) return
-    setPending({ kind: 'rerank', add: openRerank || undefined })
+    setPending({ kind: 'rerank', add: openRerank || undefined, fromLink: true })
     onRerankOpened?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRerank])
@@ -1097,7 +1103,7 @@ function ChildCard({
 
       {child.holdingFee && held.length > 0 && <FeeNote child={child} held={held} onRenew={() => setPending({ kind: 'renewFee' })} />}
 
-      {child.applicationStatus === 'withdrawn' && !child.enrolledDaycareName && (
+      {child.applicationStatus === 'withdrawn' && !child.enrolledDaycareName && !twinApplying && (
         <div className="mt-3">
           {/* Persona review #4: reuses this child's record; every place starts from today. */}
           <Link to={`/apply?child=${child.childId}`} className={buttonClass('primary')}>
@@ -1133,7 +1139,17 @@ function ChildCard({
         />
       )}
       {offerModal && <OfferModal offer={offerModal} child={child} onClose={() => setOfferModal(null)} />}
-      {pending && <ChildConfirm child={child} pending={pending} onClose={() => setPending(null)} />}
+      {pending && (
+        <ChildConfirm
+          child={child}
+          pending={pending}
+          onClose={() => {
+            // Opened from a link, there's no button to return focus to.
+            if (pending.kind === 'rerank' && pending.fromLink) document.getElementById(`child-${child.childId}`)?.focus()
+            setPending(null)
+          }}
+        />
+      )}
     </Card>
   )
 }
@@ -1234,6 +1250,17 @@ export function FamilyPage() {
     if (params.has('rerank')) navigate(location.pathname, { replace: true, state: location.state })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  // The link named a child whose application has closed since: say so,
+  // rather than nothing (review of 2027-01-01).
+  const toast = useToast()
+  useEffect(() => {
+    if (!rerankFor || !family.data) return
+    const c = family.data.find((x) => x.childId === rerankFor.child)
+    if (c && c.applicationStatus !== 'pending') {
+      toast.info(t('family.rerankClosed', '{{child}}’s application isn’t open, so there’s no ranking to change.', { child: c.name }))
+      setRerankFor(null)
+    }
+  }, [rerankFor, family.data, toast, t])
   // Arriving from the apply page: bring the new child into view, move focus
   // to their name, and outline the card for a few seconds (UX-7).
   const [highlight, setHighlight] = useState<string | null>(
@@ -1258,7 +1285,8 @@ export function FamilyPage() {
   }, [shown])
 
   if (!session) return null
-  const children = family.data ?? []
+  // A copy kept by an older build lacks newer fields (familyDefaults.ts).
+  const children = (family.data ?? []).map(withFamilyDefaults)
   const wait = queryFallback(family)
 
   return (
@@ -1292,6 +1320,13 @@ export function FamilyPage() {
             estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
             openRerank={rerankFor?.child === c.childId && c.applicationStatus === 'pending' ? rerankFor.add : undefined}
             onRerankOpened={() => setRerankFor(null)}
+            twinApplying={children.some(
+              (x) =>
+                x.childId !== c.childId &&
+                x.name.trim().toLowerCase() === c.name.trim().toLowerCase() &&
+                x.dob === c.dob &&
+                (x.applicationStatus === 'pending' || !!x.enrolledDaycareName)
+            )}
           />
         ))}
       </LiveView>

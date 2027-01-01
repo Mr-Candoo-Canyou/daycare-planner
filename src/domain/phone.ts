@@ -1,6 +1,7 @@
 // Mobile numbers (W-2): texts need one number format (E.164, "+18672220001"),
 // whatever the person typed ("867-222-0001", "(867) 222 0001", "1 867 …").
-// SQL twin: app.normalize_mobile() (00051), which a trigger runs on every
+// Any Unicode space counts as a space (trim() and \s), as in SQL since 00052.
+// SQL twin: app.normalize_mobile() (00051, 00052), which a trigger runs on every
 // profile change, so a number saved any way is stored the same.
 
 export type MobileInput = { ok: true; value: string | null } | { ok: false }
@@ -11,7 +12,9 @@ export function normalizeMobile(input: string): MobileInput {
   if (!/^[0-9+()\s.-]+$/.test(raw)) return { ok: false }
   const digits = raw.replace(/[^0-9]/g, '')
   if (raw.startsWith('+')) {
-    // Any country: 8 to 15 digits, no leading zero (E.164).
+    // North America (+1): exactly 11 digits, area code 2–9 (00052).
+    if (digits[0] === '1') return /^1[2-9]\d{9}$/.test(digits) ? { ok: true, value: `+${digits}` } : { ok: false }
+    // Any other country: 8 to 15 digits, no leading zero (E.164).
     return digits.length >= 8 && digits.length <= 15 && digits[0] !== '0' ? { ok: true, value: `+${digits}` } : { ok: false }
   }
   // Canada and the rest of North America: an area code can't start with 0 or 1.

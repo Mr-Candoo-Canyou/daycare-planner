@@ -2260,6 +2260,10 @@ await test('mobile numbers are stored one way, and what isn’t one is refused (
     ['+1 867.222.0001', '+18672220001'], ['+44 7700 900123', '+447700900123'], ['  ', null], ['', null],
     ['222 0001', false], ['067 222 0001', false], ['2 867 222 0001', false], ['+0 867 222 0001', false],
     ['867 222 0001 ext 4', false], ['+1234567', false],
+    // 00052: +1 needs exactly 11 digits; Unicode spaces are spaces.
+    ['+1 867 222 000', false], ['+1 867 222 00011', false], ['+1 067 222 0001', false],
+    ['\t', null], ['\u00a0', null], ['867\u00a0222\u00a00001', '+18672220001'],
+    ['867\u202f222\u202f0001', '+18672220001'], ['\ufeff867-222-0001', '+18672220001'],
   ]
   for (const [input, want] of cases) {
     if (want === false) await expectError(pg.query('select app.normalize_mobile($1)', [input]), 'mobile number not valid')
@@ -2286,6 +2290,58 @@ await test('mobile numbers are stored one way, and what isn’t one is refused (
   assert(cols.length === 1, `found ${cols.length} details reads`)
   const mine = (await as(PAUL, `select ${cols[0]} from public.profiles where id = '${PAUL}'`)).rows
   assert(mine.length === 1 && mine[0].mobile === '+18672220099', JSON.stringify(mine))
+})
+
+// --- fixes from the review of 00049–00051 (00052) --------------------------------
+await test('applying again is refused while another record for the same child is applying or has a spot (00052)', async () => {
+  // Typed in again while the first record was closed: the second record applies.
+  const first = await paulApplies('Nia Akavak', [SIKU])
+  await as(PAUL, `select public.withdraw_application($1, null)`, [first.app])
+  const second = await paulApplies('Nia Akavak', [SIKU])
+  const firstChild = (await as(PAUL, `select child_id from waitlist_entries where application_id = $1`, [first.app])).rows[0].child_id
+  await expectError(as(PAUL, `select public.reapply($1, ${PAST_START}, '{}', '{}', $2::uuid[])`, [firstChild, [SIKU]]), 'already has an open application')
+  const open = (await pg.query(`select count(*)::int n from waitlist_entries e join children c on c.id = e.child_id where c.name = 'Nia Akavak' and e.status = 'active'`)).rows[0].n
+  assert(open === 1, `one place, not ${open}`)
+  // Once the other record closes, the first can apply again.
+  await as(PAUL, `select public.withdraw_application($1, null)`, [second.app])
+  await as(PAUL, `select public.reapply($1, ${PAST_START}, '{}', '{}', $2::uuid[])`, [firstChild, [SIKU]])
+  // Same per-caller lock as submit_application, before the child's row.
+  const d = (await pg.query(`select prosrc from pg_proc where proname = 'reapply'`)).rows[0].prosrc
+  const lock = d.indexOf('pg_advisory_xact_lock'), row = d.indexOf('from public.children where id = p_child for update')
+  assert(lock > 0 && lock < row, `lock ${lock}, row ${row}`)
+})
+
+await test('priority answers match a daycare id whatever its case or braces (00052)', async () => {
+  const id = '10000000-0000-4000-8000-0000000000b1'
+  for (const form of [id, id.toUpperCase(), `{${id}}`])
+    assert((await pg.query(`select app.answer_for($1::jsonb, $2::uuid) a`, [JSON.stringify([form]), id])).rows[0].a === true, form)
+  assert((await pg.query(`select app.answer_for('["10000000-0000-4000-8000-0000000000b2"]'::jsonb, $1::uuid) a`, [id])).rows[0].a === false, 'another id')
+})
+
+await test('numbers stored before 00051 are put in one format where they can be (00052)', async () => {
+  const old = new PGlite()
+  try {
+    await old.exec(`
+      create role anon nologin; create role authenticated nologin; create role service_role nologin;
+      create schema auth;
+      create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+      grant usage on schema auth to anon, authenticated, service_role;
+      grant execute on function auth.uid() to anon, authenticated, service_role;
+      create publication supabase_realtime;
+      create table auth.audit_log_entries (instance_id uuid, id uuid not null primary key, payload json, created_at timestamptz default now(), ip_address varchar(64) not null default '');
+    `)
+    const files = readdirSync(dir).sort()
+    for (const f of files.filter((f) => f < '00051')) await old.exec(readFileSync(join(dir, f), 'utf8'))
+    await old.exec(`insert into public.profiles (id, name, email, mobile) values
+      ('50000000-0000-4000-8000-000000000001', 'A', 'a@example.com', '+1 867 222 0001'),
+      ('50000000-0000-4000-8000-000000000002', 'B', 'b@example.com', '867-222-0001 ext 4'),
+      ('50000000-0000-4000-8000-000000000003', 'C', 'c@example.com', null)`)
+    for (const f of files.filter((f) => f >= '00051')) await old.exec(readFileSync(join(dir, f), 'utf8'))
+    const rows = (await old.query(`select name, mobile from public.profiles order by name`)).rows.map((r) => `${r.name}:${r.mobile}`)
+    assert(JSON.stringify(rows) === JSON.stringify(['A:+18672220001', 'B:867-222-0001 ext 4', 'C:null']), rows.join(', '))
+  } finally {
+    await old.close()
+  }
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

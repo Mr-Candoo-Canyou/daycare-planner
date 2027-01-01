@@ -160,14 +160,16 @@ function SupabaseLogin({ next }: { next: string | null }) {
       if (mode === 'signin') {
         await backend.signInPassword(address, password)
         const now = await backend.getSession()
-        navigate(next ?? landingFor(now ? (now.grants[now.grantIndex] ?? null) : null))
+        // Replace: Back from where they land shouldn't return to a sign-in
+        // page that sends a signed-in visitor straight on again.
+        navigate(next ?? landingFor(now ? (now.grants[now.grantIndex] ?? null) : null), { replace: true })
         return
       }
       if (mode === 'signup') {
         const given = normalizeMobile(mobile)
         const { signedIn } = await backend.signUp(address, password, name.trim(), given.ok ? (given.value ?? undefined) : undefined, next ?? undefined)
         if (signedIn) {
-          navigate(next ?? '/family')
+          navigate(next ?? '/family', { replace: true })
           return
         }
         setSent(t('login.signupSent', 'Account created. We sent a link to {{email}}: open it to confirm your address, and you’ll come back here signed in.', { email: address }))

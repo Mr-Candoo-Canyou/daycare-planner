@@ -83,6 +83,13 @@ Secrets (`supabase secrets set`): `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
 `EMAIL_FROM`. Unset credentials degrade gracefully: that channel records
 `skipped` and the next channel is attempted (§4.2.3).
 
+Deploy the app together with migration `00049` (or later): it drops
+`children.criteria_sibling`, `criteria_staff_child` and
+`criteria_neighbourhood`, which the app before 2027-01-01 reads for My
+family, so an old copy of the app still open on a phone shows My family
+from its kept copy ("couldn't be brought up to date") until it reloads and
+gets the new one.
+
 `notify` imports `supabase/functions/_shared/channels.ts` (the CLI bundles
 `_shared` with the function). Channels follow each person's choice in "Your
 details", except a spot offer (`offer`) and its deadline reminder

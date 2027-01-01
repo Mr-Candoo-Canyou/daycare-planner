@@ -17,6 +17,15 @@ export const MOBILE_CASES: [string, string | null | false][] = [
   ['+0 867 222 0001', false],
   ['867 222 0001 ext 4', false],
   ['+1234567', false],
+  // 00052: +1 needs exactly 11 digits; Unicode spaces are spaces.
+  ['+1 867 222 000', false],
+  ['+1 867 222 00011', false],
+  ['+1 067 222 0001', false],
+  ['\t', null],
+  ['\u00a0', null],
+  ['867\u00a0222\u00a00001', '+18672220001'],
+  ['867\u202f222\u202f0001', '+18672220001'],
+  ['\ufeff867-222-0001', '+18672220001'],
 ]
 
 describe('mobile numbers (W-2)', () => {

@@ -154,12 +154,19 @@ export function WaitlistPage() {
   }
   const tierName = (r: WaitlistRow) => r.tierLabel || t('waitlist.noTier', 'Unmatched')
 
+  const needing = (g: AgeGroup) => rows.filter((r) => r.groupNeeded === g).length
+  const filterGroups = AGE_GROUPS.filter((g) => data.groups[g].capacity > 0 || needing(g) > 0)
+  // The filter in force: one that no longer applies (the last child needing
+  // that group left the list) is off, so it can't hide everyone with no
+  // control left to undo it (review of 2027-01-01).
+  const filter = only && filterGroups.includes(only) ? only : null
+
   // Manual reordering stays inside a tier (§4.3). Rows come in list order, so
   // a neighbour with another tier index is a boundary.
   const blockedReason = (i: number, dir: Direction): string | null => {
     const row = rows[i]
     // The neighbour a move would pass may be hidden by the filter.
-    if (only) return t('waitlist.filteredNoMove', 'To move {{child}}, show every age group: a move passes the child next on the whole list.', { child: row.childName })
+    if (filter) return t('waitlist.filteredNoMove', 'To move {{child}}, show every age group: a move passes the child next on the whole list.', { child: row.childName })
     const j = i + dir
     if (j < 0) return t('waitlist.atTop', '{{child}} is already first on your list.', { child: row.childName })
     if (j >= rows.length) return t('waitlist.atBottom', '{{child}} is already last on your list.', { child: row.childName })
@@ -237,9 +244,7 @@ export function WaitlistPage() {
 
   // The rows shown, with their place on the whole list (numbers never change
   // with the filter).
-  const shown = rows.map((row, i) => ({ row, i })).filter(({ row }) => !only || row.groupNeeded === only)
-  const needing = (g: AgeGroup) => rows.filter((r) => r.groupNeeded === g).length
-  const filterGroups = AGE_GROUPS.filter((g) => data.groups[g].capacity > 0 || needing(g) > 0)
+  const shown = rows.map((row, i) => ({ row, i })).filter(({ row }) => !filter || row.groupNeeded === filter)
 
   // Consecutive rows with the same tier, for the phone layout's headings.
   const groups: { tierIndex: number; label: string; rows: { row: WaitlistRow; i: number }[] }[] = []
@@ -366,22 +371,22 @@ export function WaitlistPage() {
           {/* The tier headings below sit under this one. */}
           <h2 className="sr-only">{t('waitlist.listTitle', 'Children waiting')}</h2>
           {/* Who needs which room (W-8): offers go per age group. */}
-          {filterGroups.length > 1 && (
+          {(filterGroups.length > 1 || filter) && (
             <div className="mb-3">
               <div role="group" aria-label={t('waitlist.filterLabel', 'Show children who need a spot in')} className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-sm text-slate-700">{t('waitlist.filterLead', 'Needs a spot in:')}</span>
                 {[null, ...filterGroups].map((g) => (
                   <Button
                     key={g ?? 'all'}
-                    variant={only === g ? 'primary' : 'secondary'}
-                    aria-pressed={only === g}
+                    variant={filter === g ? 'primary' : 'secondary'}
+                    aria-pressed={filter === g}
                     onClick={() => setOnly(g)}
                   >
                     {g ? `${ageLabel[g]} (${needing(g)})` : t('waitlist.filterAll', 'Any age group ({{count}})', { count: rows.length })}
                   </Button>
                 ))}
               </div>
-              {only && (
+              {filter && (
                 <p className="mt-2 text-sm text-slate-600" role="status">
                   {t('waitlist.filterShowing', 'Showing {{shown}} of {{total}}, numbered by their place on the whole list. Moving children up or down needs the whole list.', {
                     shown: shown.length,
@@ -391,7 +396,7 @@ export function WaitlistPage() {
               )}
             </div>
           )}
-          {only && shown.length === 0 && <EmptyState>{t('waitlist.filterNobody', 'Nobody on your list needs a spot in this age group.')}</EmptyState>}
+          {filter && shown.length === 0 && <EmptyState>{t('waitlist.filterNobody', 'Nobody on your list needs a spot in this age group.')}</EmptyState>}
           {/* Phones and tablets: one card per child, grouped by priority tier.
               The table needs about 900 px, more with touch-sized controls. */}
           <div className="space-y-4 lg:hidden">
@@ -435,7 +440,7 @@ export function WaitlistPage() {
           {/* Wider screens: the table, with every action on the row. It scrolls
               inside its card if a long name or translation still won't fit:
               a page wider than the screen drags every dialog off-screen with it. */}
-          <Card className="hidden lg:block">
+          <Card className={shown.length === 0 ? 'hidden' : 'hidden lg:block'}>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
@@ -477,7 +482,7 @@ export function WaitlistPage() {
                         <div className="inline-flex items-center gap-1">
                           {isAdmin &&
                             rows.length > 1 &&
-                            !only &&
+                            !filter &&
                             ([-1, 1] as const).map((dir) => {
                               const reason = blockedReason(i, dir)
                               const label =

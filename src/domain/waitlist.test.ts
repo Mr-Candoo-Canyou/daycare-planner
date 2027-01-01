@@ -648,6 +648,18 @@ describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
     expect(alreadyApplying(db, 'u_leah', 'Maata Qanatsiaq', maata.dob)).toBeNull()
   })
 
+  it('applying again is refused while another record for the same child is applying (00052)', () => {
+    // Maata typed in again as a new child while her first record was closed.
+    withdraw(db, 'app_maata', null, 'u_leah', nowIso)
+    const maata = db.children.find((c) => c.id === 'c_maata')!
+    db.children.push({ ...maata, id: 'c_maata2', criteria: {}, formData: {} })
+    db.applications.push({ id: 'app_maata2', childId: 'c_maata2', submittedAt: nowIso, status: 'pending', rankedDaycareIds: ['dc_aakuluk'] })
+    const input = { desiredStartDate: '2027-01-04', criteria: {}, formData: {}, rankedDaycareIds: ['dc_aakuluk'] }
+    expect(() => reapply(db, 'c_maata', input, 'u_leah', nowIso)).toThrow('already has an open application')
+    db.applications.find((a) => a.id === 'app_maata2')!.status = 'withdrawn'
+    expect(reapply(db, 'c_maata', input, 'u_leah', nowIso)).toBeTruthy()
+  })
+
   it('a daycare added by re-ranking takes the answers given for it; the others keep theirs (W-1)', () => {
     rerankApplication(db, 'app_aput', ['dc_aakuluk', 'dc_tundra', 'dc_nanuq'], 'u_siula', nowIso, {
       staffChild: ['dc_nanuq', 'dc_tundra'],

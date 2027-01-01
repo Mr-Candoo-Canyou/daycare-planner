@@ -101,8 +101,18 @@ export function ApplyPage() {
     form.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-error-focus]')?.focus()
   }, [attempt])
 
-  // Children who can apply again: their last application closed, no spot.
-  const closed = (familyQ.data ?? []).filter((c) => c.applicationStatus === 'withdrawn' && !c.enrolledDaycareName)
+  // Children who can apply again: their last application closed, no spot,
+  // and no other record for the same child applying or with a spot (00052).
+  const family = familyQ.data ?? []
+  const twinBusy = (c: FamilyChild) =>
+    family.some(
+      (x) =>
+        x.childId !== c.childId &&
+        x.name.trim().toLowerCase() === c.name.trim().toLowerCase() &&
+        x.dob === c.dob &&
+        (x.applicationStatus === 'pending' || !!x.enrolledDaycareName)
+    )
+  const closed = family.filter((c) => c.applicationStatus === 'withdrawn' && !c.enrolledDaycareName && !twinBusy(c))
   // A child whose application to apply again is still unresolved stays a choice.
   const pending =
     request.current?.again ?? (request.current?.againId ? ((familyQ.data ?? []).find((c) => c.childId === request.current?.againId) ?? null) : null)
@@ -328,6 +338,21 @@ export function ApplyPage() {
       }
       inFlight.current = false
       setSubmitting(false)
+      // The server found the child already applying or with a spot (00050,
+      // 00052) while this page's copy of My family didn't show it yet (another
+      // device, say). Refused, not lost: nothing to resend. Refresh, so the
+      // child shows as "already applying" above (review of 2027-01-01).
+      if (/already has an open application|already enrolled/.test(message ?? '')) {
+        if (keptAs) removeCopy(keptAs)
+        request.current = null
+        familyQ.reload()
+        setFailed(
+          /already enrolled/.test(message)
+            ? t('apply.serverSameEnrolled', '{{child}} already has a spot at a daycare, so there’s no new application to make.', { child: childName })
+            : t('apply.serverSameOpen', '{{child}} already has an application. Choose them under “Who is this application for?” above to add daycares to it.', { child: childName })
+        )
+        return
+      }
       setFailed(message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
     }
   }

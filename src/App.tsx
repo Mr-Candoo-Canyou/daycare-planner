@@ -15,6 +15,7 @@ import { FunderPage } from './pages/funder/FunderPage'
 import { ItAdminPage } from './pages/it/ItAdminPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { AccountPage } from './pages/AccountPage'
+import { PageErrorBoundary } from './components/PageErrorBoundary'
 
 function RequireRole({ roles, children }: { roles: Role[]; children: React.ReactNode }) {
   const { grant, loading, error, reload } = useSession()
@@ -36,6 +37,7 @@ function RequireRole({ roles, children }: { roles: Role[]; children: React.React
 export default function App() {
   return (
     <Layout>
+      <PageErrorBoundary>
       <Routes>
         <Route path="/" element={<DirectoryPage />} />
         <Route path="/daycare/:id" element={<DaycareDetailPage />} />
@@ -107,6 +109,7 @@ export default function App() {
         />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
+      </PageErrorBoundary>
     </Layout>
   )
 }
