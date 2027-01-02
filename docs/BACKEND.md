@@ -170,8 +170,9 @@ enforced per-grant by RLS regardless of the selected context.
   (`src/backend/sessionLookup.test.ts`, 2027-01-02).
 - A page's first reads go out with the session lookup, not after it
   (`startFirstReads()` in `src/backend/index.ts`, called from `main.tsx`;
-  `src/backend/prefetch.ts`): on opening My family, notifications or Your
-  details, and the header's unread count on any page, for the person
+  `src/backend/prefetch.ts`): on opening My family (with the settings),
+  notifications, Your details or the funder's dashboard, and the header's
+  unread count on any page, for the person
   stored as signed in on the device. The page still mounts only once the
   session has answered and the role allows it; its `useQuery` then takes
   the read (`prefetched`) instead of asking again, once, only under a key

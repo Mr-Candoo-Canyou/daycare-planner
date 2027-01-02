@@ -25,6 +25,11 @@ export const firstRead = {
   details: (userId: string) => `details:${userId}`,
   // Not anyone's: the network's settings (the holding fee, for My family).
   settings: () => 'settings',
+  // The funder's dashboard: role-checked on the server, so for anyone else
+  // they're refused or empty, and never taken (the page isn't theirs).
+  funderOverview: (userId: string) => `funder-overview:${userId}`,
+  flaggedParents: (userId: string) => `funder-flagged:${userId}`,
+  broadcasts: (userId: string) => `funder-broadcasts:${userId}`,
 }
 
 // Called once, as the app opens at `pathname` (main.tsx). Production only,
@@ -50,6 +55,11 @@ export function startFirstReads(pathname: string): void {
   }
   else if (pathname === '/notifications') prefetch(firstRead.notifications(who), () => backend.listMyNotifications())
   else if (pathname === '/account') prefetch(firstRead.details(who), () => backend.getMyDetails())
+  else if (pathname === '/funder') {
+    prefetch(firstRead.funderOverview(who), () => backend.funderOverview())
+    prefetch(firstRead.flaggedParents(who), () => backend.listFlaggedParents())
+    prefetch(firstRead.broadcasts(who), () => backend.listBroadcasts())
+  }
 }
 
 export interface Query<T> {

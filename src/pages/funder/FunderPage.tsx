@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
-import { backend, useQuery } from '../../backend'
+import { backend, firstRead, useQuery } from '../../backend'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, queryFallback, SectionTitle, Stat, inputClass, useToast } from '../../components/ui'
 import { downloadCsv } from '../../components/csv'
 import { formatDate, formatTime, formatWeekdayDate } from '../../i18n/dates'
@@ -15,10 +15,17 @@ import { usePageTitle } from '../../components/usePageTitle'
 export function FunderPage() {
   const { t, i18n } = useTranslation()
   const { session } = useSession()
-  const overviewQ = useQuery(() => backend.funderOverview(), [session?.userId])
+  // Started as the app opens, on /funder (startFirstReads).
+  const overviewQ = useQuery(() => backend.funderOverview(), [session?.userId], {
+    prefetched: session ? firstRead.funderOverview(session.userId) : undefined,
+  })
   usePageTitle(t('funder.title', 'System-wide overview'))
-  const flaggedQ = useQuery(() => backend.listFlaggedParents(), [session?.userId])
-  const broadcastsQ = useQuery(() => backend.listBroadcasts(), [session?.userId])
+  const flaggedQ = useQuery(() => backend.listFlaggedParents(), [session?.userId], {
+    prefetched: session ? firstRead.flaggedParents(session.userId) : undefined,
+  })
+  const broadcastsQ = useQuery(() => backend.listBroadcasts(), [session?.userId], {
+    prefetched: session ? firstRead.broadcasts(session.userId) : undefined,
+  })
   const [message, setMessage] = useState('')
   // The message as it was when Send was tapped: the preview must match what goes out.
   const [toSend, setToSend] = useState<string | null>(null)

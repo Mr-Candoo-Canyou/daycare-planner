@@ -191,6 +191,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] Fix what an independent review of tonight's two commits found. Done 2027-01-02 (see the log).
 - [x] **Answering an offer on a slow connection** (production; found 2027-01-02 by walking it with every answer 2 s late). Done 2027-01-02 (see the log).
 - [x] **The director's waitlist actions on a slow connection** (production; found 2027-01-02). Done 2027-01-02 (see the log): the offer card no longer offers the same spot twice.
+- [x] **The funder's dashboard in one round trip** (production; 2027-01-02). Done 2027-01-02 (see the log).
 ## Later
 
 - Narrow staff's direct read of `public.children` once Will answers the retention question. `children_select` lets staff read whole rows (every criterion, `form_data`, `parent_user_id`) for any child ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Since 2026-12-25 the page reads applicants only through `daycare_applicant()` (`00013`, active places only), and the adapter has no daycare-side `from('children')`, so dropping `app.daycare_knows_child(id)` from the policy (or limiting it to active places, or to a retention window) breaks nothing on the page. `npm run test:db` must pass.
@@ -226,6 +227,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2027-01-02, The funder's dashboard in one round trip** (production build only) (end-of-week).
+  - The funder is one of the Goal's three people ("a clear picture fast"), and the dashboard's three reads (the overview, the flagged parents, the broadcast history) need nothing from the grants, so they join the first reads on `/funder` (`firstRead.funderOverview/flaggedParents/broadcasts`). They're role-checked on the server, so for anyone else they're refused or empty, and never taken, since the page isn't theirs.
+  - **Measured** (every answer 2 s late): **6.5 s** at the start of the night, 4.5 s after the session lookup became one round trip, **2.4 s** now; same 9 requests. The "Figures as of" time is the server's, so it stays honest.
+  - **Left:** the daycare waitlist (about 4.5 s), whose reads all take the daycare's id, which comes from the grants; keeping it on the device would go against the 2026-12-26 decision that daycare accounts' grants aren't kept there. A server call that answers for "my daycare" would do it; not worth a new SQL surface on its own.
+  - **Checks:** `npm test` 148, `npm ci`, demo and Supabase builds; the slow harness for `/funder` on the original, pushed and new builds (figures above, no page errors); the edge harness (32) and the reviewer's basic, expired-token and offline-start scripts on the new build: all as before.
 
 - **2027-01-02, The director's waitlist actions on a slow connection** (production build only) (end-of-week).
   - **How:** a daycare admin at Aakuluk (four children over three tiers, one toddler spot open, Nuka next for it), production build at 390 px and 1280 px against a stateful fake Supabase (`make_offer`, `move_entry`, flags and notes change what the list returns; a second offer to the same child is refused, as `make_offer` does), every answer 2 s late.
