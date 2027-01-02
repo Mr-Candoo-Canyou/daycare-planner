@@ -183,21 +183,26 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     }
   }
 
-  // The session of the user the server says is signed in (getSession()
-  // below asks, and adds the kept copy for when it can't be reached).
-  async function sessionFor(user: User): Promise<SessionInfo> {
-    // Profile, grants and daycare names together: one round trip, not
-    // three. The names (a small public table) are only needed for daycare
-    // grants, but asking anyway costs a parent nothing in waiting.
-    const [profiles, grantRows, names] = await Promise.all([
+  // Profile, grants and daycare names together: one round trip, not
+  // three. The names (a small public table) are only needed for daycare
+  // grants, but asking anyway costs a parent nothing in waiting.
+  function sessionRows(userId: string) {
+    return Promise.all([
       select<{ id: string; name: string; email: string; mobile: string | null; willing_to_start_daycare: string | null }[]>(
-        sb.from('profiles').select('id, name, email, mobile, willing_to_start_daycare').eq('id', user.id)
+        sb.from('profiles').select('id, name, email, mobile, willing_to_start_daycare').eq('id', userId)
       ),
       select<{ role: SessionGrant['role']; daycare_id: string | null }[]>(
-        sb.from('role_grants').select('role, daycare_id').eq('user_id', user.id)
+        sb.from('role_grants').select('role, daycare_id').eq('user_id', userId)
       ),
       daycareNames(),
     ])
+  }
+
+  // The session of the user the server says is signed in (getSession()
+  // below asks, and adds the kept copy for when it can't be reached).
+  // `rows`: that user's rows, if already asked for.
+  async function sessionFor(user: User, rows = sessionRows(user.id)): Promise<SessionInfo> {
+    const [profiles, grantRows, names] = await rows
     // Ensure the profile row exists (first sign-in), with the mobile number
     // given at sign-up if it's a real one (W-4; 00051 stores it as E.164).
     let profile = profiles[0]
@@ -251,11 +256,30 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     // those pages say they can't load, as before. The copy is used only for
     // the person signed in: the one the server just named, if it answered,
     // or else the one the latest auth event named.
+    //
+    // The auth server's answer and the profile and grants come in one round
+    // trip, not two (2027-01-02: about 2 s sooner on every signed-in page on
+    // a slow connection). The rows are asked for the person stored on this
+    // device while the server says whether that sign-in still holds; nothing
+    // is returned until it has, and then only for the person it named. With
+    // the token passed in, getUser() asks the server directly rather than
+    // through supabase-js's session handling, which the stored session above
+    // has already been through (refreshed first if it had expired).
     async getSession(): Promise<SessionInfo | null> {
       const since = copyGeneration()
       let confirmed: string | undefined
       try {
-        const { data, error } = await sb.auth.getUser()
+        const { data: stored, error: storedError } = await sb.auth.getSession()
+        throwUnlessSignedOut(storedError)
+        if (!stored.session) {
+          clearCopies()
+          return null
+        }
+        const storedUser = stored.session.user.id
+        const early = sessionRows(storedUser)
+        // Handled below if it's used; not an unhandled rejection if it isn't.
+        early.catch(() => {})
+        const { data, error } = await sb.auth.getUser(stored.session.access_token)
         throwUnlessSignedOut(error)
         if (!data.user) {
           clearCopies()
@@ -263,7 +287,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         }
         confirmed = data.user.id
         copiesBelongTo(confirmed)
-        const session = await sessionFor(data.user)
+        const session = await sessionFor(data.user, confirmed === storedUser ? early : undefined)
         const parent = session.grants.filter((g) => g.role === 'parent')
         const kept: SessionCopy = {
           ...session,

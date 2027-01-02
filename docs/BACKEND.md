@@ -159,6 +159,15 @@ enforced per-grant by RLS regardless of the selected context.
   again" (`Backend.tryAgain()`, the only way on Wi-Fi with no internet,
   where the browser never says so). Its test runs the installed supabase-js
   and fails if the field or the cooldown changes: recheck on every upgrade.
+- The session lookup (`getSession()` in `src/backend/supabase.ts`) is one
+  round trip: it reads the sign-in stored on the device (refreshing an
+  expired token first), then asks the auth server whether it still holds
+  (`auth.getUser(token)`) while reading that person's profile, grants and
+  the daycare names. It returns nothing until the auth server has answered,
+  and uses the rows only if the server named the same person; a first
+  sign-in's profile row is created only after that answer. Reads are still
+  made with the stored token and checked by RLS, as every read is
+  (`src/backend/sessionLookup.test.ts`, 2027-01-02).
 - API answers are never cached by the service worker (`public/sw.js` caches
   only the app shell), and a failed connection is never read as "signed
   out" or "no data": the adapter throws, so live views keep the last copy
