@@ -684,11 +684,11 @@ export function createLocalBackend(): Backend {
         grants: u.grants.map((g) => grantView(db, g)),
       }))
     },
-    async saveDaycare(id, profile) {
-      return change((db) => saveDaycareIn(db, id, profile, requireUser(db).id, nowIso()))
+    async saveDaycare(id, profile, basedOn) {
+      return change((db) => saveDaycareIn(db, id, profile, requireUser(db).id, nowIso(), basedOn))
     },
-    async saveTemplate(id, draft) {
-      return change((db) => saveTemplateIn(db, id, draft, requireUser(db).id, nowIso()))
+    async saveTemplate(id, draft, basedOn) {
+      return change((db) => saveTemplateIn(db, id, draft, requireUser(db).id, nowIso(), basedOn))
     },
     async removeTemplate(id) {
       change((db) => removeTemplateIn(db, id, requireUser(db).id, nowIso()))

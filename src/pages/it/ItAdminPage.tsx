@@ -537,6 +537,38 @@ function TemplatesTab() {
 
 type TierDraft = Omit<Tier, 'id'>
 
+// A dialog's save refused because someone else saved the same daycare or
+// template after it opened (00055). Their changes to fields this dialog
+// hadn't touched are taken into it; where both changed a field, what was
+// typed here stays and theirs is named. The next save is based on theirs.
+interface Conflict {
+  taken: string[]
+  kept: { field: string; theirs: string }[]
+}
+const changedElsewhere = (e: unknown) => e instanceof Error && /changed since this dialog was opened/.test(e.message)
+
+function ConflictNote({ conflict, what }: { conflict: Conflict; what: string }) {
+  const { t } = useTranslation()
+  return (
+    <Note tone="warning">
+      <div role="alert" className="space-y-1">
+        <p className="font-medium">
+          {t('it.dialogChangedElsewhere', 'Not saved: {{what}} was saved by someone else after you opened this (another IT administrator, or on another device).', { what })}
+        </p>
+        {conflict.taken.length > 0 && (
+          <p>{t('it.dialogTheirsTaken', 'Their changes are in the form now: {{fields}}.', { fields: conflict.taken.join(', ') })}</p>
+        )}
+        {conflict.kept.map((k) => (
+          <p key={k.field}>
+            {t('it.dialogBothChanged', 'You both changed {{field}}. Yours is in the form; theirs is “{{theirs}}”.', k)}
+          </p>
+        ))}
+        <p>{t('it.dialogSaveAgain', 'Check the form, then save again.')}</p>
+      </div>
+    </Note>
+  )
+}
+
 function defaultTierLabel(t: TFunction, kind: TierKind): string {
   switch (kind) {
     case 'sibling':
@@ -563,6 +595,10 @@ function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTem
   const [showErrors, setShowErrors] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The template as saved when the dialog opened (or when a refusal read it
+  // again): what an edit says it was built on.
+  const [base, setBase] = useState(template)
+  const [conflict, setConflict] = useState<Conflict | null>(null)
   const inFlight = useRef(false)
   const formRef = useRef<HTMLFormElement>(null)
 
@@ -599,12 +635,14 @@ function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTem
     inFlight.current = true
     setBusy(true)
     setError(null)
+    setConflict(null)
     try {
-      await backend.saveTemplate(template?.id ?? null, { name, description, tiers })
+      await backend.saveTemplate(template?.id ?? null, { name, description, tiers }, base && { name: base.name, description: base.description, tiers: base.tiers })
     } catch (err) {
+      if (base && changedElsewhere(err)) await takeTheirs(base)
+      else setError((err as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
       inFlight.current = false
       setBusy(false)
-      setError((err as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
       return
     }
     toast.success(
@@ -616,6 +654,30 @@ function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTem
   }
   const close = () => {
     if (!inFlight.current) onClose()
+  }
+  const tierText = (list: TierDraft[]) => list.map((x) => x.label).join(' › ')
+  const sameTiers = (a: TierDraft[], b: TierDraft[]) =>
+    JSON.stringify(a.map((x) => [x.kind, x.label, x.description ?? ''])) === JSON.stringify(b.map((x) => [x.kind, x.label, x.description ?? '']))
+  const takeTheirs = async (was: PolicyTemplate) => {
+    const now = (await backend.listTemplates().catch(() => null))?.find((x) => x.id === was.id)
+    if (!now) {
+      setError(t('it.templateGoneOrUnread', 'Not saved: someone else changed or removed this template after you opened it, and it couldn’t be read again. Close this and open it again.'))
+      return
+    }
+    const next: Conflict = { taken: [], kept: [] }
+    const merge = <T,>(field: string, mine: T, old: T, theirs: T, same: (a: T, b: T) => boolean, show: (v: T) => string, set: (v: T) => void) => {
+      if (same(theirs, old)) return
+      if (same(mine, old)) {
+        set(theirs)
+        next.taken.push(field)
+      } else if (!same(mine, theirs)) next.kept.push({ field, theirs: show(theirs) })
+    }
+    const eq = (a: string, b: string) => a === b
+    merge(t('it.templateName', 'Name'), name, was.name, now.name, eq, (v) => v, setName)
+    merge(t('it.templateDescription', 'Description'), description, was.description, now.description, eq, (v) => v, setDescription)
+    merge(t('it.templateTiersShort', 'Tiers'), tiers, was.tiers, now.tiers, sameTiers, tierText, (v) => setTiers(v.map((x) => ({ ...x }))))
+    setBase(now)
+    setConflict(next)
   }
 
   return (
@@ -675,6 +737,7 @@ function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTem
             <p className="mt-2 text-sm text-slate-600">{t('it.tiersMax', 'A template can have up to {{max}} tiers.', { max: MAX_TEMPLATE_TIERS })}</p>
           )}
         </fieldset>
+        {conflict && <ConflictNote conflict={conflict} what={t('it.thisTemplate', 'this template')} />}
         {error && (
           <Note tone="error">
             <p role="alert">{error}</p>
@@ -812,6 +875,20 @@ const toDaycareDraft = (d: DaycareCard | null): DaycareDraft => ({
   },
 })
 
+// What an edit says it was built on: the daycare as the dialog had it.
+const profileOf = (d: DaycareCard): DaycareProfile => ({
+  name: d.name,
+  description: d.description,
+  address: d.address,
+  phone: d.phone,
+  email: d.email,
+  hours: d.hours,
+  fees: d.fees,
+  languages: d.languages,
+  photoEmoji: d.photoEmoji,
+  capacity: { ...d.capacity },
+})
+
 const capacityOk = (s: string) => /^\d+$/.test(s.trim()) && Number(s) <= MAX_GROUP_CAPACITY
 
 function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onClose: () => void }) {
@@ -821,6 +898,10 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
   const [showErrors, setShowErrors] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The daycare as saved when the dialog opened (or when a refusal read it
+  // again): what an edit says it was built on.
+  const [base, setBase] = useState(daycare)
+  const [conflict, setConflict] = useState<Conflict | null>(null)
   const inFlight = useRef(false)
   const formRef = useRef<HTMLFormElement>(null)
   const set = (k: Exclude<keyof DaycareDraft, 'capacity'>) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value })
@@ -852,19 +933,21 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
       fees: draft.fees,
       description: draft.description,
       languages: draft.languages.split(',').map((l) => l.trim()).filter(Boolean),
-      photoEmoji: daycare?.photoEmoji ?? '🏠',
+      photoEmoji: base?.photoEmoji ?? '🏠',
       capacity: {
         infant: Number(draft.capacity.infant),
         toddler: Number(draft.capacity.toddler),
         preschool: Number(draft.capacity.preschool),
       },
     }
+    setConflict(null)
     try {
-      await backend.saveDaycare(daycare?.id ?? null, profile)
+      await backend.saveDaycare(daycare?.id ?? null, profile, base && profileOf(base))
     } catch (err) {
+      if (base && changedElsewhere(err)) await takeTheirs(base)
+      else setError((err as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
       inFlight.current = false
       setBusy(false)
-      setError((err as Error).message || t('ui.actionFailed', 'That didn’t go through. Check your connection and try again.'))
       return
     }
     toast.success(
@@ -876,6 +959,42 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
   }
   const close = () => {
     if (!inFlight.current) onClose()
+  }
+  const takeTheirs = async (was: DaycareCard) => {
+    const now = (await backend.listDaycares().catch(() => null))?.find((x) => x.id === was.id)
+    if (!now) {
+      setError(t('it.daycareUnread', 'Not saved: someone else saved this daycare after you opened it, and it couldn’t be read again. Close this and open it again.'))
+      return
+    }
+    const old = toDaycareDraft(was)
+    const theirs = toDaycareDraft(now)
+    const next: DaycareDraft = { ...draft, capacity: { ...draft.capacity } }
+    const found: Conflict = { taken: [], kept: [] }
+    const merge = (field: string, mine: string, before: string, after: string, set: (v: string) => void) => {
+      if (after === before) return
+      if (mine === before) {
+        set(after)
+        found.taken.push(field)
+      } else if (mine !== after) found.kept.push({ field, theirs: after })
+    }
+    const labels: Record<Exclude<keyof DaycareDraft, 'capacity'>, string> = {
+      name: t('it.daycareName', 'Name'),
+      address: t('it.daycareAddress', 'Address'),
+      phone: t('it.daycarePhone', 'Phone'),
+      email: t('it.daycareEmail', 'Email'),
+      hours: t('it.daycareHours', 'Hours'),
+      fees: t('it.daycareFees', 'Fees'),
+      languages: t('it.daycareLanguages', 'Languages'),
+      description: t('it.daycareDescription', 'Description'),
+    }
+    for (const k of Object.keys(labels) as (keyof typeof labels)[]) merge(labels[k], draft[k], old[k], theirs[k], (v) => (next[k] = v))
+    for (const g of AGE_GROUPS) {
+      const field = t('it.capacityOf', '{{group}} spaces', { group: groupName(t, g) })
+      merge(field, draft.capacity[g], old.capacity[g], theirs.capacity[g], (v) => (next.capacity[g] = v))
+    }
+    setDraft(next)
+    setBase(now)
+    setConflict(found)
   }
 
   return (
@@ -924,6 +1043,7 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
             ))}
           </div>
         </fieldset>
+        {conflict && <ConflictNote conflict={conflict} what={base?.name ?? ''} />}
         {error && (
           <Note tone="error">
             <p role="alert">{error}</p>

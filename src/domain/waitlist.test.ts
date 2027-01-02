@@ -48,6 +48,8 @@ import {
   remindExpiringOffers,
   replaceTiers,
   TIERS_CHANGED,
+  DAYCARE_CHANGED,
+  TEMPLATE_CHANGED,
   DAYCARE_NOTICE,
   suppressSmall,
   waitlistBand,
@@ -1062,5 +1064,32 @@ describe('priority rules saved on the list they were built from (00053)', () => 
 
   it('still needs at least one tier', () => {
     expect(() => replaceTiers(db, 'dc_aakuluk', [], daycare().tiers.map((x) => x.id))).toThrow('at least one tier')
+  })
+})
+
+describe('IT dialogs saved on what they opened with (00055)', () => {
+  const asOpened = (id: string) => {
+    const d = db.daycares.find((x) => x.id === id)!
+    return { name: d.name, description: d.description, address: d.address, phone: d.phone, email: d.email, hours: d.hours, fees: d.fees, languages: [...d.languages], photoEmoji: d.photoEmoji, capacity: { ...d.capacity } }
+  }
+  it('refuses a daycare edit built before another, and saves one built on the current profile', () => {
+    const opened = asOpened('dc_aakuluk')
+    saveDaycare(db, 'dc_aakuluk', { ...opened, capacity: { ...opened.capacity, toddler: opened.capacity.toddler + 2 } }, 'u_it1', nowIso, opened)
+    expect(() => saveDaycare(db, 'dc_aakuluk', { ...opened, phone: '867-000-0000' }, 'u_it1', nowIso, opened)).toThrow(DAYCARE_CHANGED)
+    expect(() => saveDaycare(db, 'dc_aakuluk', { ...opened, phone: '867-000-0000' }, 'u_it1', nowIso, null)).toThrow(DAYCARE_CHANGED)
+    expect(db.daycares.find((x) => x.id === 'dc_aakuluk')!.capacity.toddler).toBe(opened.capacity.toddler + 2)
+    const now = asOpened('dc_aakuluk')
+    saveDaycare(db, 'dc_aakuluk', { ...now, phone: '867-000-0000' }, 'u_it1', nowIso, now)
+    expect(asOpened('dc_aakuluk')).toMatchObject({ phone: '867-000-0000', capacity: { toddler: opened.capacity.toddler + 2 } })
+    // Adding one names nothing.
+    expect(saveDaycare(db, null, { ...now, name: 'New One' }, 'u_it1', nowIso, null)).toMatch(/^dc_/)
+  })
+  it('refuses a template edit built before another', () => {
+    const tpl = db.templates[0]
+    const opened = { name: tpl.name, description: tpl.description, tiers: tpl.tiers.map((x) => ({ ...x })) }
+    saveTemplate(db, tpl.id, { ...opened, description: 'Changed' }, 'u_it1', nowIso, opened)
+    expect(() => saveTemplate(db, tpl.id, { ...opened, name: `${opened.name} 2` }, 'u_it1', nowIso, opened)).toThrow(TEMPLATE_CHANGED)
+    const now = db.templates.find((x) => x.id === tpl.id)!
+    saveTemplate(db, tpl.id, { name: now.name, description: now.description, tiers: now.tiers }, 'u_it1', nowIso, { name: now.name, description: now.description, tiers: now.tiers })
   })
 })

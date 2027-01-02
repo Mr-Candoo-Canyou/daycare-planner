@@ -1073,6 +1073,13 @@ await test('two IT administrators stay, and nobody removes their own IT role', a
 })
 
 // --- daycare onboarding (00020; persona review #6) ---------------------------
+// A daycare or template as the IT lists read it: what an edit names as the
+// values its dialog opened with (00055).
+const daycareAsListed = async (id) => {
+  const d = (await pg.query(`select * from public.daycares where id = $1`, [id])).rows[0]
+  return { name: d.name, description: d.description, address: d.address, phone: d.phone, email: d.email, hours: d.hours, fees: d.fees, languages: d.languages, photoEmoji: d.photo_emoji, capacity: { infant: d.capacity_infant, toddler: d.capacity_toddler, preschool: d.capacity_preschool } }
+}
+const templateAsListed = async (id) => (await pg.query(`select name, description, tiers from public.policy_templates where id = $1`, [id])).rows[0]
 const QIMMIQ = { name: ' Qimmiq Childcare ', address: '1 Road', languages: ['English', ' Inuktitut ', ''], capacity: { infant: 0, toddler: 8, preschool: 12 } }
 await test('IT creates a daycare with a catch-all tier, then edits it without touching its rules', async () => {
   const id = (await as(U.will, `select public.save_daycare(null, $1::jsonb) as id`, [JSON.stringify(QIMMIQ)])).rows[0].id
@@ -1081,7 +1088,7 @@ await test('IT creates a daycare with a catch-all tier, then edits it without to
   const tiers = (await pg.query(`select kind, label from public.daycare_tiers where daycare_id = '${id}'`)).rows
   assert(tiers.length === 1 && tiers[0].kind === 'general', JSON.stringify(tiers))
   await pg.exec(`insert into public.daycare_tiers (daycare_id, kind, label, sort_order) values ('${id}', 'sibling', 'Siblings', 1)`)
-  await as(U.will, `select public.save_daycare('${id}', $1::jsonb)`, [JSON.stringify({ ...QIMMIQ, capacity: { infant: 4, toddler: 8, preschool: 12 } })])
+  await as(U.will, `select public.save_daycare('${id}', $1::jsonb, $2::jsonb)`, [JSON.stringify({ ...QIMMIQ, capacity: { infant: 4, toddler: 8, preschool: 12 } }), JSON.stringify(await daycareAsListed(id))])
   const after = (await pg.query(`select capacity_infant from public.daycares where id = '${id}'`)).rows[0]
   assert(after.capacity_infant === 4, 'capacity updated')
   assert(Number((await pg.query(`select count(*) from public.daycare_tiers where daycare_id = '${id}'`)).rows[0].count) === 2, 'rules untouched')
@@ -1121,7 +1128,7 @@ await test('IT adds, edits and removes a policy template, audited, without touch
   assert(JSON.stringify(row.tiers) === JSON.stringify([{ kind: 'general', label: 'Elders’ grandchildren' }]), JSON.stringify(row.tiers))
   const sib = (await pg.query(`select id, tiers from public.policy_templates where name = 'Siblings First'`)).rows[0]
   const edited = { name: 'siblings first', description: 'Siblings, then everyone', tiers: [...sib.tiers, { kind: 'general', label: 'Everyone else' }] }
-  await as(U.will, `select public.save_template('${sib.id}', $1::jsonb)`, [JSON.stringify(edited)])
+  await as(U.will, `select public.save_template('${sib.id}', $1::jsonb, $2::jsonb)`, [JSON.stringify(edited), JSON.stringify(await templateAsListed(sib.id))])
   const sibAfter = (await pg.query(`select tiers from public.policy_templates where id = '${sib.id}'`)).rows[0]
   assert(sibAfter.tiers.length === 2 && sibAfter.tiers[1].label === 'Everyone else', JSON.stringify(sibAfter))
   await as(U.will, `select public.remove_template('${id}')`)
@@ -1322,7 +1329,7 @@ await test('IT RPCs accept the named arguments src/backend/supabase.ts sends (Po
   // Same names and shapes as the adapter's rpc() calls, so renaming a
   // parameter in SQL breaks this test, not production.
   const id = (await as(U.will, `select public.save_daycare(p_id => null, p_profile => $1::jsonb) as id`, [JSON.stringify({ name: 'Named Args Daycare', capacity: { infant: 0, toddler: 1, preschool: 1 } })])).rows[0].id
-  await as(U.will, `select public.save_daycare(p_id => $1::uuid, p_profile => $2::jsonb)`, [id, JSON.stringify({ name: 'Named Args Daycare', capacity: { infant: 1, toddler: 1, preschool: 1 } })])
+  await as(U.will, `select public.save_daycare(p_id => $1::uuid, p_profile => $2::jsonb, p_based_on => $3::jsonb)`, [id, JSON.stringify({ name: 'Named Args Daycare', capacity: { infant: 1, toddler: 1, preschool: 1 } }), JSON.stringify(await daycareAsListed(id))])
   const tpl = (await as(U.will, `select public.save_template(p_id => null, p_template => $1::jsonb) as id`, [JSON.stringify({ name: 'Named Args Template', description: '', tiers: [{ kind: 'general', label: 'Everyone' }] })])).rows[0].id
   await as(U.will, `select public.remove_template(p_id => $1::uuid)`, [tpl])
   const page = (await as(U.will, `select public.audit_search(p_filter => $1::jsonb, p_offset => 0, p_limit => 50) as r`, [JSON.stringify({ action: 'template.removed' })])).rows[0].r
@@ -2418,6 +2425,51 @@ await test('a form version built on an older one is refused; versions follow on 
   // The check can't be called directly.
   const x = (await pg.query(`select has_function_privilege('authenticated', 'app.form_schema_in_order()', 'execute') a, has_function_privilege('anon', 'app.form_schema_in_order()', 'execute') b`)).rows[0]
   assert(!x.a && !x.b, JSON.stringify(x))
+})
+
+await test('a daycare or template edit built on what was saved before another edit is refused (00055)', async () => {
+  const id = (await as(U.will, `select public.save_daycare(null, $1::jsonb) as id`, [JSON.stringify({ name: 'Two Admins Daycare', phone: '867-1', capacity: { infant: 2, toddler: 4, preschool: 6 } })])).rows[0].id
+  const opened = await daycareAsListed(id)
+  const audits = async (like) => Number((await pg.query(`select count(*) from audit_log where action like $1`, [like])).rows[0].count)
+  // One administrator raises the toddler spaces; the other, whose dialog
+  // opened before that, fixes the phone number.
+  await as(U.will, `select public.save_daycare($1, $2::jsonb, $3::jsonb)`, [id, JSON.stringify({ ...opened, capacity: { ...opened.capacity, toddler: 8 } }), JSON.stringify(opened)])
+  const before = await audits('daycare.%')
+  await expectError(
+    as(U.will, `select public.save_daycare($1, $2::jsonb, $3::jsonb)`, [id, JSON.stringify({ ...opened, phone: '867-2' }), JSON.stringify(opened)]),
+    'daycare changed since this dialog was opened'
+  )
+  let now = await daycareAsListed(id)
+  assert(now.capacity.toddler === 8 && now.phone === '867-1' && (await audits('daycare.%')) === before, `the refused save changed nothing: ${JSON.stringify(now)}`)
+  // No values named, or one field different (languages, emoji, a capacity): refused.
+  for (const based of [null, { ...now, languages: [...now.languages, 'French'] }, { ...now, photoEmoji: '🌟' }, { ...now, capacity: { ...now.capacity, infant: 3 } }, { ...now, capacity: undefined }]) {
+    await expectError(as(U.will, `select public.save_daycare($1, $2::jsonb, $3::jsonb)`, [id, JSON.stringify({ ...now, phone: '867-2' }), JSON.stringify(based)]), 'daycare changed')
+  }
+  // Built on what's saved now: saved, the raise kept.
+  await as(U.will, `select public.save_daycare($1, $2::jsonb, $3::jsonb)`, [id, JSON.stringify({ ...now, phone: '867-2' }), JSON.stringify(now)])
+  now = await daycareAsListed(id)
+  assert(now.capacity.toddler === 8 && now.phone === '867-2', JSON.stringify(now))
+  // The same for templates.
+  const tpl = (await as(U.will, `select public.save_template(null, $1::jsonb) as id`, [JSON.stringify({ name: 'Two Admins Template', description: 'd', tiers: [{ kind: 'sibling', label: 'Siblings' }] })])).rows[0].id
+  const topened = await templateAsListed(tpl)
+  await as(U.will, `select public.save_template($1, $2::jsonb, $3::jsonb)`, [tpl, JSON.stringify({ ...topened, tiers: [...topened.tiers, { kind: 'general', label: 'Everyone' }] }), JSON.stringify(topened)])
+  await expectError(
+    as(U.will, `select public.save_template($1, $2::jsonb, $3::jsonb)`, [tpl, JSON.stringify({ ...topened, description: 'new' }), JSON.stringify(topened)]),
+    'template changed since this dialog was opened'
+  )
+  await expectError(as(U.will, `select public.save_template($1, $2::jsonb)`, [tpl, JSON.stringify({ ...topened, description: 'new' })]), 'template changed')
+  const tnow = await templateAsListed(tpl)
+  assert(tnow.tiers.length === 2 && tnow.description === 'd', JSON.stringify(tnow))
+  await as(U.will, `select public.save_template($1, $2::jsonb, $3::jsonb)`, [tpl, JSON.stringify({ ...tnow, description: 'new' }), JSON.stringify(tnow)])
+  assert((await templateAsListed(tpl)).description === 'new', 'saved on the current template')
+  // Still IT only, and the unchecked saves are out of clients' reach.
+  await expectError(as(U.rhoda, `select public.save_daycare($1, $2::jsonb, $3::jsonb)`, [id, JSON.stringify(now), JSON.stringify(now)]), 'IT administrator')
+  for (const fn of ['app.save_daycare_unchecked(uuid, jsonb)', 'app.save_template_unchecked(uuid, jsonb)']) {
+    const x = (await pg.query(`select has_function_privilege('authenticated', $1, 'execute') a, has_function_privilege('anon', $1, 'execute') b`, [fn])).rows[0]
+    assert(!x.a && !x.b, `${fn}: ${JSON.stringify(x)}`)
+  }
+  const overloads = (await pg.query(`select p.proname, pg_get_function_identity_arguments(p.oid) a from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname in ('save_daycare', 'save_template')`)).rows
+  assert(overloads.length === 2 && overloads.every((r) => /p_based_on/.test(r.a)), JSON.stringify(overloads))
 })
 
 console.log(`\n${passed} passed, ${failed} failed`)

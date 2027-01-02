@@ -4,7 +4,7 @@
 # so two calls reach the interleaving that used to deadlock, then let go.
 # Expect "=> no deadlock" everywhere since 00046; on a database set up to
 # 00041, D1-D8 and R6-R8 deadlock; up to 00042, R6-R8; up to 00043, R7 and
-# R8; up to 00045, R8 (R9, the rules race, needs 00053; R10, the form race, 00054). Set deadlock_timeout low (e.g. 200ms) on the server
+# R8; up to 00045, R8 (R9, the rules race, needs 00053; R10, the form race, 00054; R11, a daycare's profile, 00055). Set deadlock_timeout low (e.g. 200ms) on the server
 # so a deadlock shows before the gate lets go. Usage, after setup.sh:
 #   supabase/tests/lock-races/races.sh idn_races
 DB=$1
@@ -215,4 +215,20 @@ run t1 $IT1 "begin; insert into form_schemas (version, fields) select $V, fields
 run t2 $IT1 "insert into form_schemas (version, fields) select $V, fields from form_schemas order by version desc limit 1"; wait
 show t1 "first save"; show t2 "second save, same version"; verdict
 echo "   newest version afterwards: $($P -c "select max(version) from form_schemas") (was $((V - 1)))"
+
+echo "R11 (00055). two IT administrators save the same daycare at the same moment, each built on the profile both opened"
+# The gate holds the daycare row; both saves wait for it. The first then
+# saves; the second, taking the row after it, compares with the first's
+# result and is refused. Without that lock both would pass the check and the
+# second would quietly put the toddler spaces back. Expect one ok and one
+# "daycare changed", and the raise kept.
+IT1=00000000-0000-4000-8000-0000000000c4
+$P -c "insert into profiles (id, name, email) values ('$IT1', 'IT', 'it@example.com') on conflict do nothing" >/dev/null
+$P -c "insert into role_grants (user_id, role) select '$IT1', 'it_admin' where not exists (select 1 from role_grants where user_id = '$IT1' and role = 'it_admin')" >/dev/null
+BASED=$($P -c "select jsonb_build_object('name', name, 'description', description, 'address', address, 'phone', phone, 'email', email, 'hours', hours, 'fees', fees, 'languages', to_jsonb(languages), 'photoEmoji', photo_emoji, 'capacity', jsonb_build_object('infant', capacity_infant, 'toddler', capacity_toddler, 'preschool', capacity_preschool)) from daycares where id = '$D3'")
+gate "select 1 from daycares where id = '$D3' for no key update"
+run t1 $IT1 "select public.save_daycare('$D3', jsonb_set('$BASED'::jsonb, '{capacity,toddler}', '12'), '$BASED'::jsonb)"; sleep 0.2
+run t2 $IT1 "select public.save_daycare('$D3', '$BASED'::jsonb || '{\"phone\":\"867-222-0002\"}', '$BASED'::jsonb)"; wait
+show t1 "first administrator raises toddler spaces"; show t2 "second fixes the phone"; verdict
+echo "   afterwards: toddler spaces $($P -c "select capacity_toddler from daycares where id = '$D3'"), phone '$($P -c "select phone from daycares where id = '$D3'")'"
 rm -rf $OUT

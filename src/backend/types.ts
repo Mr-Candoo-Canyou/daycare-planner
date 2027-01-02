@@ -409,9 +409,13 @@ export interface Backend {
   grantRole(userId: string, role: Exclude<Role, 'parent'>, daycareId: string | null): Promise<void>
   revokeRole(userId: string, role: Exclude<Role, 'parent'>, daycareId: string | null): Promise<void>
   // Create (id null) or edit a daycare; resolves to its id (SQL 00020).
-  saveDaycare(id: string | null, profile: DaycareProfile): Promise<string>
+  // An edit names the profile its dialog opened with (`basedOn`, null when
+  // adding one); if the daycare was saved since with other values, nothing
+  // changes and it throws 'daycare changed since this dialog was opened'.
+  saveDaycare(id: string | null, profile: DaycareProfile, basedOn: DaycareProfile | null): Promise<string>
   // Add (id null) or edit a policy template; resolves to its id (SQL 00021).
-  saveTemplate(id: string | null, draft: TemplateDraft): Promise<string>
+  // The same for templates: 'template changed since this dialog was opened'.
+  saveTemplate(id: string | null, draft: TemplateDraft, basedOn: TemplateDraft | null): Promise<string>
   removeTemplate(id: string): Promise<void>
   // One page of the audit log, newest first (SQL 00022).
   auditLog(filter: AuditFilter, offset: number, limit: number): Promise<AuditPage>

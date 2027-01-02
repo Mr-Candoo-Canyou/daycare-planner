@@ -999,13 +999,13 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
           })),
       }))
     },
-    async saveDaycare(id, profile) {
-      const daycareId = await rpc<string>('save_daycare', { p_id: id, p_profile: profile })
+    async saveDaycare(id, profile, basedOn) {
+      const daycareId = await rpc<string>('save_daycare', { p_id: id, p_profile: profile, p_based_on: basedOn })
       bump()
       return daycareId
     },
-    async saveTemplate(id, draft) {
-      const templateId = await rpc<string>('save_template', { p_id: id, p_template: draft })
+    async saveTemplate(id, draft, basedOn) {
+      const templateId = await rpc<string>('save_template', { p_id: id, p_template: draft, p_based_on: basedOn })
       bump()
       return templateId
     },

@@ -1065,8 +1065,30 @@ export const MAX_GROUP_CAPACITY = 500
 // daycare starts with one catch-all tier so its list can be ordered; its
 // admin then picks templates. Priority rules and the subsidy flag are left
 // alone on an update. Audited. SQL twin: public.save_daycare() (00020).
-export function saveDaycare(db: DB, id: string | null, p: DaycareProfile, actor: string, nowIso: string): string {
+// An edit names the profile its dialog showed (`basedOn`) and is refused,
+// changing nothing, if the daycare no longer holds exactly that: another
+// administrator saved it since (2027-01-02; SQL 00055).
+export const DAYCARE_CHANGED = 'daycare changed since this dialog was opened'
+export const TEMPLATE_CHANGED = 'template changed since this dialog was opened'
+const sameList = (a: readonly unknown[], b: readonly unknown[] | undefined) => !!b && a.length === b.length && a.every((x, i) => x === b[i])
+function sameProfile(d: Daycare, p: DaycareProfile | null | undefined): boolean {
+  return (
+    !!p &&
+    (['name', 'description', 'address', 'phone', 'email', 'hours', 'fees', 'photoEmoji'] as const).every((k) => d[k] === p[k]) &&
+    sameList(d.languages, p.languages) &&
+    AGE_GROUPS.every((g) => d.capacity[g] === p.capacity?.[g])
+  )
+}
+const tierJson = (tiers: Omit<Tier, 'id'>[] | undefined) =>
+  JSON.stringify((tiers ?? []).map((x) => [x.kind, x.label, x.description ?? null]))
+
+export function saveDaycare(db: DB, id: string | null, p: DaycareProfile, actor: string, nowIso: string, basedOn?: DaycareProfile | null): string {
   requireItAdmin(db, actor)
+  if (id && basedOn !== undefined) {
+    const d = db.daycares.find((x) => x.id === id)
+    if (!d) throw new Error('no such daycare')
+    if (!sameProfile(d, basedOn)) throw new Error(DAYCARE_CHANGED)
+  }
   const name = p.name.trim()
   if (!name) throw new Error('a daycare needs a name')
   for (const g of AGE_GROUPS) {
@@ -1112,8 +1134,15 @@ export const MAX_TEMPLATE_TIERS = 6
 // known kind and a label. Daycares copy a template's tiers when they add
 // it, so editing or removing one never changes a daycare's rules. Audited.
 // SQL twins: public.save_template() / public.remove_template() (00021).
-export function saveTemplate(db: DB, id: string | null, draft: TemplateDraft, actor: string, nowIso: string): string {
+export function saveTemplate(db: DB, id: string | null, draft: TemplateDraft, actor: string, nowIso: string, basedOn?: TemplateDraft | null): string {
   requireItAdmin(db, actor)
+  if (id && basedOn !== undefined) {
+    const tpl = db.templates.find((x) => x.id === id)
+    if (!tpl) throw new Error('no such template')
+    if (!basedOn || tpl.name !== basedOn.name || tpl.description !== basedOn.description || tierJson(tpl.tiers) !== tierJson(basedOn.tiers)) {
+      throw new Error(TEMPLATE_CHANGED)
+    }
+  }
   const name = draft.name.trim()
   if (!name) throw new Error('a template needs a name')
   if (db.templates.some((x) => x.id !== id && x.name.trim().toLowerCase() === name.toLowerCase())) {
