@@ -784,6 +784,7 @@
   "waitlist.roomNext": "next:",
   "waitlist.roomNobody": "nobody is waiting for this age group",
   "waitlist.roomNoSpots": "No open spots",
+  "waitlist.roomOffered": "Offer sent to {{child}}.",
   "waitlist.roomOneSpot": "1 open spot",
   "waitlist.roomSpots": "{{count}} open spots",
   "waitlist.sheetMovedDown": "Moved down to #{{position}}.",

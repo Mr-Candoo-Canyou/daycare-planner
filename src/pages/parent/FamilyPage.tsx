@@ -64,6 +64,12 @@ function OfferModal({
 }) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language
+  // The page's settings failed (an offline start, say): ask again now,
+  // rather than open on "This didn't load" (review of 2027-01-02).
+  useEffect(() => {
+    if (settings.error) settings.reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const daycares = useQuery(() => backend.listDaycares())
   // Opt-in (Will, 2026-12-11): no higher-ranked list is kept, and no holding
   // fee is charged, unless the parent ticks one.
@@ -429,6 +435,11 @@ function RenewFeeDialog({ child, settings, onClose }: { child: FamilyChild; sett
   const { t, i18n } = useTranslation()
   const lang = i18n.language
   const toast = useToast()
+  // As in the offer dialog: failed settings are asked for again on opening.
+  useEffect(() => {
+    if (settings.error) settings.reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const fee = child.holdingFee
   // A refresh can take the fee away while this is open (it lapsed, or its
   // last kept place went): close rather than renew something that's gone.
@@ -996,8 +1007,11 @@ function ChildCard({
   onRerankOpened,
   twinApplying = false,
   settings,
+  refreshFailed = false,
 }: {
   settings: Query<Settings>
+  // The family's latest load failed: an update won't come by itself.
+  refreshFailed?: boolean
   child: FamilyChild
   highlighted?: boolean
   estimatesNote?: boolean
@@ -1020,13 +1034,27 @@ function ChildCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRerank])
   const [managing, setManaging] = useState(false)
+  // A dialog closed over a button that's gone (the card is updating, or
+  // changed): focus fell to the page, so it goes to the child's name. The
+  // dialog's own restore has run by now (unmount cleanups come first).
+  const dialogOpen = !!offerModal || !!pending || managing
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !dialogOpen) {
+      const active = document.activeElement
+      if (!active || active === document.body) document.getElementById(`child-${child.childId}`)?.focus()
+    }
+    wasOpen.current = dialogOpen
+  }, [dialogOpen, child.childId])
   // After an offer is answered, a list left, the application withdrawn or
   // the fee stopped here, until the family's reload shows it: on Slow 3G the
   // card went on showing what was just answered or left, with its buttons,
   // for about 2 s (2027-01-02). `stillOld` says whether the card's data
   // predates the change. At most 15 s, in case the server saw it otherwise.
   const [stillOld, setStillOld] = useState<((c: FamilyChild) => boolean) | null>(null)
-  const updating = stillOld !== null && stillOld(child)
+  // Not while the page says the family couldn't be brought up to date: the
+  // card shows what it has, marked by the page (review of 2027-01-02).
+  const updating = stillOld !== null && !refreshFailed && stillOld(child)
   const waitFor = (test: (c: FamilyChild) => boolean) => setStillOld(() => test)
   useEffect(() => {
     if (stillOld && !stillOld(child)) setStillOld(null)
@@ -1064,12 +1092,16 @@ function ChildCard({
         )}
       </div>
 
-      {updating ? (
-        <p role="status" className="mt-3 flex items-center gap-2 text-base text-slate-700">
-          <Spinner className="size-4 text-arctic-700" />
-          {t('family.updatingAfterAnswer', 'Updating {{child}}’s places…', { child: firstName(child) })}
-        </p>
-      ) : (
+      {/* Always there, so screen readers announce the line when it appears. */}
+      <div role="status">
+        {updating && (
+          <p className="mt-3 flex items-center gap-2 text-base text-slate-700">
+            <Spinner className="size-4 text-arctic-700" />
+            {t('family.updatingAfterAnswer', 'Updating {{child}}’s places…', { child: firstName(child) })}
+          </p>
+        )}
+      </div>
+      {!updating && (
       <>
       <LeadSentence child={child} />
       <EnrolledNext child={child} />
@@ -1393,6 +1425,7 @@ export function FamilyPage() {
             key={c.childId}
             child={c}
             settings={settings}
+            refreshFailed={!!family.error}
             highlighted={!!highlight && c.applicationId === highlight}
             estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
             openRerank={rerankFor?.child === c.childId && c.applicationStatus === 'pending' ? rerankFor.add : undefined}

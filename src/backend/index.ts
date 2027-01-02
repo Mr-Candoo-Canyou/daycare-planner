@@ -158,7 +158,7 @@ export function useQuery<T>(
     // Taken once: later loads (refreshes, Try again) ask as usual. If it
     // fails after being taken, the page asks once itself, as it would have.
     const taken = prefetched ? takePrefetched<T>(prefetched) : null
-    ;(taken ? taken.promise.catch(() => fetcher()) : fetcher()).then(
+    ;(taken ? taken.promise.catch((e) => (current ? fetcher() : Promise.reject(e))) : fetcher()).then(
       (data) => {
         settle()
         if (!current) return
