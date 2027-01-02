@@ -69,8 +69,10 @@ export function WaitlistPage() {
   const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
   // Notes just saved, shown in their row until the reloaded list has them:
   // on Slow 3G the row went without the new note for ~2 s after "Note
-  // added", inviting a second, duplicate one (2027-01-02).
-  const [justNoted, setJustNoted] = useState<{ entryId: string; body: string }[]>([])
+  // added", inviting a second, duplicate one (2027-01-02). Each counts the
+  // notes with its text the row had before it, so a note repeating an
+  // earlier one ("Called, no answer") shows too (review of 2027-01-02).
+  const [justNoted, setJustNoted] = useState<{ entryId: string; body: string; had: number }[]>([])
   const [ineligibleFor, setIneligibleFor] = useState<WaitlistRow | null>(null)
   const [applicantFor, setApplicantFor] = useState<WaitlistRow | null>(null)
   // Only the children who need one age group (W-8): spots are offered per
@@ -110,13 +112,13 @@ export function WaitlistPage() {
   }, [])
 
   const data = q.data
-  const notesFor = (row: WaitlistRow) => [
-    ...row.notes,
-    ...justNoted.filter((n) => n.entryId === row.entryId && !row.notes.includes(n.body)).map((n) => n.body),
-  ]
+  const copies = (notes: string[], body: string) => notes.filter((x) => x === body).length
+  // Not in the list yet: it has no more copies of the text than before.
+  const notYetIn = (row: WaitlistRow, n: (typeof justNoted)[number]) => n.entryId === row.entryId && copies(row.notes, n.body) <= n.had
+  const notesFor = (row: WaitlistRow) => [...row.notes, ...justNoted.filter((n) => notYetIn(row, n)).map((n) => n.body)]
   useEffect(() => {
     if (!data || justNoted.length === 0) return
-    const waiting = justNoted.filter((n) => data.rows.some((r) => r.entryId === n.entryId && !r.notes.includes(n.body)))
+    const waiting = justNoted.filter((n) => data.rows.some((r) => notYetIn(r, n)))
     if (waiting.length < justNoted.length) setJustNoted(waiting)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data])
@@ -655,7 +657,17 @@ export function WaitlistPage() {
       )}
 
       {noteFor && (
-        <NoteDialog row={noteFor} onSaved={(body) => setJustNoted((ns) => [...ns, { entryId: noteFor.entryId, body }])} onClose={() => setNoteFor(null)} />
+        <NoteDialog
+          row={noteFor}
+          onSaved={(body) => {
+            const row = data?.rows.find((r) => r.entryId === noteFor.entryId)
+            // Copies in the list, and those just saved that it doesn't have yet.
+            const had = (ns: typeof justNoted) =>
+              row ? copies(row.notes, body) + ns.filter((n) => n.body === body && notYetIn(row, n)).length : 0
+            setJustNoted((ns) => [...ns, { entryId: noteFor.entryId, body, had: had(ns) }])
+          }}
+          onClose={() => setNoteFor(null)}
+        />
       )}
       {ineligibleFor && <IneligibleDialog row={ineligibleFor} onClose={() => setIneligibleFor(null)} />}
       {applicantFor && <ApplicantDialog row={applicantFor} tierName={tierName(applicantFor)} onClose={() => setApplicantFor(null)} />}

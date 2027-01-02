@@ -78,14 +78,17 @@ export function PoliciesPage() {
   // The arrow last used, to put focus back on once the saved list is on
   // screen: every save replaces the tiers (new ids), so their rows are drawn
   // anew and a keyboard user's focus fell to the page (review of 2027-01-02).
-  const refocus = useRef<{ label: string; dir: 'up' | 'down' } | null>(null)
+  // By position, not label: two tiers can share a label (second review of
+  // 2027-01-02). `at` is where the tier went, or where it stayed if the
+  // move didn't save.
+  const refocus = useRef<{ at: number; from: number; dir: 'up' | 'down' } | null>(null)
   useEffect(() => {
     if (awaitingList || !refocus.current) return
-    const { label, dir } = refocus.current
+    const { at, dir } = refocus.current
     refocus.current = null
     const active = document.activeElement
     if (active && active !== document.body) return
-    const row = [...document.querySelectorAll<HTMLElement>('[data-tier-row]')].find((el) => el.dataset.tierRow === label)
+    const row = document.querySelectorAll<HTMLElement>('[data-tier-row]')[at]
     if (!row) return
     const target = [`[data-tier-move="${dir}"]`, `[data-tier-move="${dir === 'up' ? 'down' : 'up'}"]`, 'input']
       .map((sel) => row.querySelector<HTMLButtonElement | HTMLInputElement>(sel))
@@ -172,6 +175,7 @@ export function PoliciesPage() {
       setSavedAt(Date.now())
       toast.success(done, { action: undoAction(previous, saved), key: 'policies' })
     } catch (e) {
+      if (refocus.current) refocus.current.at = refocus.current.from
       if (changedElsewhere(e)) showChangedElsewhere(changedElsewhereMessage)
       else toast.error(t('policies.saveFailed', 'Your rules didn’t change: that didn’t save. Check your connection and try again.'), { key: 'policies' })
     } finally {
@@ -244,7 +248,7 @@ export function PoliciesPage() {
   }
 
   const move = (i: number, dir: -1 | 1) => {
-    refocus.current = { label: tiers[i].label, dir: dir < 0 ? 'up' : 'down' }
+    refocus.current = { at: i + dir, from: i, dir: dir < 0 ? 'up' : 'down' }
     const next = asPlain(tiers)
     const j = i + dir
     ;[next[i], next[j]] = [next[j], next[i]]

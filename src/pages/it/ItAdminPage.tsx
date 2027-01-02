@@ -14,6 +14,7 @@ import { groupName } from '../../components/Availability'
 import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
 import { grantLabel, roleLabel } from '../../components/Layout'
 import { Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Modal, Note, queryFallback, SectionTitle, Spinner, inputClass, useToast } from '../../components/ui'
+import type { ControlProps } from '../../components/ui'
 import { usePageTitle } from '../../components/usePageTitle'
 
 type Tab = 'settings' | 'daycares' | 'form' | 'templates' | 'users' | 'audit'
@@ -314,25 +315,7 @@ function FormTab() {
         {fields.map((f, i) => (
           <li key={`${f.id}:${drawn}`} className="rounded-lg border border-slate-200 p-3">
             <Field label={t('it.questionN', 'Question {{n}}', { n: i + 1 })}>
-              {/* A wrapping box, so a long label shows in full on a phone (UX-12).
-                  Enter saves, Escape puts the old label back. */}
-              <textarea
-                className={`${inputClass} resize-none [field-sizing:content]`}
-                rows={f.label.length > 32 ? 2 : 1}
-                defaultValue={f.label}
-                disabled={busy}
-                onBlur={(e) => rename(i, e.currentTarget)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    e.currentTarget.blur()
-                  }
-                  if (e.key === 'Escape') {
-                    e.currentTarget.value = f.label
-                    e.currentTarget.blur()
-                  }
-                }}
-              />
+              {(control) => <QuestionLabel {...control} label={f.label} disabled={busy} onCommit={(input) => rename(i, input)} />}
             </Field>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <span className="flex flex-wrap items-center gap-1.5">
@@ -447,6 +430,48 @@ function FormTab() {
         </ConfirmDialog>
       )}
     </Card>
+  )
+}
+
+// A question's label: a wrapping box, so a long label shows in full on a
+// phone (UX-12). Enter saves, Escape puts the old label back. It isn't
+// redrawn while typed in; but when a reload brings a new label (another
+// administrator's rename) and this box hasn't been typed in, it shows the
+// new one. It used to keep the old one, and tabbing through it saved that
+// back over theirs (second review of 2027-01-02).
+function QuestionLabel({
+  label,
+  disabled,
+  onCommit,
+  ...control
+}: ControlProps & { label: string; disabled: boolean; onCommit: (input: HTMLTextAreaElement) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const shown = useRef(label)
+  useEffect(() => {
+    const box = ref.current
+    if (box && box.value === shown.current) box.value = label
+    shown.current = label
+  }, [label])
+  return (
+    <textarea
+      {...control}
+      ref={ref}
+      className={`${inputClass} resize-none [field-sizing:content]`}
+      rows={label.length > 32 ? 2 : 1}
+      defaultValue={label}
+      disabled={disabled}
+      onBlur={(e) => onCommit(e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        }
+        if (e.key === 'Escape') {
+          e.currentTarget.value = label
+          e.currentTarget.blur()
+        }
+      }}
+    />
   )
 }
 
