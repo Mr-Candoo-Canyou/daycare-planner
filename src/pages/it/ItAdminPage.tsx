@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -13,7 +13,7 @@ import { tierKindLabel, tierKindShort } from '../../components/tierKinds'
 import { groupName } from '../../components/Availability'
 import type { DaycareCard, SessionGrant, UserRow } from '../../backend/types'
 import { grantLabel, roleLabel } from '../../components/Layout'
-import { Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Modal, Note, queryFallback, SectionTitle, inputClass, useToast } from '../../components/ui'
+import { Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Field, Modal, Note, queryFallback, SectionTitle, Spinner, inputClass, useToast } from '../../components/ui'
 import { usePageTitle } from '../../components/usePageTitle'
 
 type Tab = 'settings' | 'daycares' | 'form' | 'templates' | 'users' | 'audit'
@@ -189,8 +189,11 @@ function SettingsForm({ saved }: { saved: Settings }) {
 const ALWAYS_REQUIRED = new Set(['name', 'dob', 'desiredStartDate'])
 
 // The application form editor (SPEC §4.2.1, §4.9; persona review #6, UX-12).
-// Every change saves straight away and says so; controls lock while a save
-// is in flight, so two quick edits can't both build on a stale list.
+// Every change saves straight away and says so. Each saves the whole list
+// on screen, so controls stay locked after a save until that list has been
+// read again: they used to unlock when the save returned, a round trip
+// early, and a second edit then saved over the first (2027-01-02, as on the
+// priority rules page).
 function FormTab() {
   const { t } = useTranslation()
   const toast = useToast()
@@ -199,6 +202,14 @@ function FormTab() {
   const [newFieldType, setNewFieldType] = useState<FormFieldType>('text')
   const [deleting, setDeleting] = useState<FormField | null>(null)
   const [saving, setSaving] = useState(false)
+  // After a save, until the form is read again (the save's own reload
+  // replaces any read already on its way, so the next answer is the saved form).
+  const [savedAt, setSavedAt] = useState<number | null>(null)
+  const awaitingForm = savedAt !== null && !(q.syncedAt !== null && q.syncedAt >= savedAt)
+  useEffect(() => {
+    if (savedAt !== null && !awaitingForm) setSavedAt(null)
+  }, [savedAt, awaitingForm])
+  const busy = saving || awaitingForm
   // The editor saves whole field lists, so it waits for the real one.
   const wait = queryFallback(q)
   if (wait) return wait
@@ -215,6 +226,7 @@ function FormTab() {
     setSaving(true)
     try {
       await backend.saveFormSchema(next)
+      setSavedAt(Date.now())
       toast.success(done, { key: 'form' })
       return true
     } catch {
@@ -246,6 +258,25 @@ function FormTab() {
 
   return (
     <Card className="max-w-2xl">
+      {/* Always there, so screen readers announce the line when it appears. */}
+      <div role="status">
+        {awaitingForm && !q.error && (
+          <p className="mb-3 flex items-center gap-2 text-base text-slate-700">
+            <Spinner className="size-4 text-arctic-700" />
+            {t('it.formUpdating', 'Saved. Updating the form…')}
+          </p>
+        )}
+        {awaitingForm && q.error && (
+          <Note tone="warning" className="mb-3">
+            {t('it.formSavedNotShown', 'Your change is saved, but the form couldn’t be brought up to date, so it can’t be changed again yet.')}
+          </Note>
+        )}
+      </div>
+      {awaitingForm && q.error && (
+        <Button variant="secondary" className="mb-3" onClick={q.reload}>
+          {t('it.tryAgain', 'Try again')}
+        </Button>
+      )}
       <p className="mb-3 text-sm text-slate-600">
         {t('it.formIntroPlain', 'These questions make up the application every parent fills in. Changes apply to new applications straight away. Built-in questions can be renamed but not removed.')}
       </p>
@@ -259,7 +290,7 @@ function FormTab() {
                 className={`${inputClass} resize-none [field-sizing:content]`}
                 rows={f.label.length > 32 ? 2 : 1}
                 defaultValue={f.label}
-                disabled={saving}
+                disabled={busy}
                 onBlur={(e) => rename(i, e.currentTarget)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
@@ -286,7 +317,7 @@ function FormTab() {
                     className="mr-2"
                     label={t('it.requiredLabel', 'Required')}
                     checked={f.required}
-                    disabled={saving}
+                    disabled={busy}
                     onChange={(e) =>
                       void save(
                         fields.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)),
@@ -300,7 +331,7 @@ function FormTab() {
                 <Button
                   variant="secondary"
                   size="icon"
-                  disabled={i === 0 || saving}
+                  disabled={i === 0 || busy}
                   aria-label={t('it.moveFieldUp', 'Move “{{field}}” up', { field: f.label })}
                   onClick={() => move(i, -1)}
                 >
@@ -309,7 +340,7 @@ function FormTab() {
                 <Button
                   variant="secondary"
                   size="icon"
-                  disabled={i === fields.length - 1 || saving}
+                  disabled={i === fields.length - 1 || busy}
                   aria-label={t('it.moveFieldDown', 'Move “{{field}}” down', { field: f.label })}
                   onClick={() => move(i, 1)}
                 >
@@ -320,7 +351,7 @@ function FormTab() {
                   <Button
                     variant="danger"
                     size="icon"
-                    disabled={saving}
+                    disabled={busy}
                     aria-label={t('it.deleteField', 'Delete “{{field}}”', { field: f.label })}
                     onClick={() => setDeleting(f)}
                   >
@@ -337,7 +368,7 @@ function FormTab() {
         onSubmit={async (e) => {
           e.preventDefault()
           const label = newFieldLabel.trim()
-          if (!label || saving) return
+          if (!label || busy) return
           const added = await save(
             [...fields, { id: `fld_${Date.now().toString(36)}`, label, type: newFieldType, required: false }],
             t('it.fieldAdded', 'Added “{{field}}” to the form.', { field: label })
@@ -356,7 +387,7 @@ function FormTab() {
             <option value="checkbox">{typeLabel.checkbox}</option>
           </select>
         </Field>
-        <Button type="submit" disabled={!newFieldLabel.trim() || saving} className="w-full sm:w-auto">
+        <Button type="submit" disabled={!newFieldLabel.trim() || busy} className="w-full sm:w-auto">
           {t('it.addField', 'Add field')}
         </Button>
       </form>
@@ -370,6 +401,7 @@ function FormTab() {
           tone="danger"
           onConfirm={async () => {
             await backend.saveFormSchema(fields.filter((x) => x.id !== deleting.id))
+            setSavedAt(Date.now())
             toast.success(t('it.fieldDeleted', 'Deleted “{{field}}” from the application form.', { field: deleting.label }))
           }}
           onClose={() => setDeleting(null)}
