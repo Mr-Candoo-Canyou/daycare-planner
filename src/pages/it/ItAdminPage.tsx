@@ -125,10 +125,19 @@ function SettingsForm({ saved }: { saved: Settings }) {
     }
     const patch: Partial<Settings> = {}
     for (const k of settingKeys) if (values[k] !== saved[k]) patch[k] = values[k]
+    const sent = draft
     setBusy(true)
     try {
       await backend.updateSettings(patch)
-      setDraft(toDraft({ ...saved, ...patch }))
+      // Only boxes still showing what was sent: one typed in meanwhile, or
+      // brought up to date by a reload meanwhile, keeps that (seventh review
+      // of 2027-01-02). The rest show what's saved, in its usual form.
+      const mine = toDraft({ ...saved, ...patch })
+      setDraft((d) => {
+        const next = { ...d }
+        for (const k of settingKeys) if (d[k] === sent[k]) next[k] = k in patch ? mine[k] : shown.current[k]
+        return next
+      })
       toast.success(t('it.settingsSaved', 'Settings saved.'))
     } catch {
       toast.error(t('it.settingsFailed', 'Settings weren’t saved. Check your connection and try again.'))

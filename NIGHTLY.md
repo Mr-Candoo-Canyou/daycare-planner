@@ -208,6 +208,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] A sixth independent review (`371e4c7..5b984f3`). Done 2027-01-02 (see the log).
 - [x] **System settings across two IT administrators** (found 2027-01-02 by the sixth review). Done 2027-01-02 (see the log).
 - [x] **Your details on two devices** (found 2027-01-02 by the sixth review). Done 2027-01-02 (see the log).
+- [x] A seventh independent review (`5b984f3..16c7815`). Done 2027-01-02 (see the log).
 - [ ] **Re-ranking on two devices** (found 2027-01-02, from reading): `rerank_application` rewrites every rank from the order on screen, so a reorder made on the other device is lost (added or left daycares are checked by the server already). Rare; same remedy as `00053` if it's worth it.
 ## Later
 
@@ -245,6 +246,14 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2027-01-02, Fixes from a seventh independent review** (end-of-week, Saturday morning).
+  - **Why:** `f18e445`, `50c16cb` and `16c7815` (the sixth review's fixes, settings, Your details) were unreviewed. A fresh agent ran them against a fake Supabase (its scripts extend the sixth review's). **Nothing serious.** It confirmed the IT tabs' scenarios (T1–T9), the read-only fields, the refusal merge, settings sending only what changed, Your details sending only changed columns, the grants, and demo parity. Fixed, each reproduced by its scripts and rerun after:
+  - **Minor (from `50c16cb`): a reload landing during a settings save was undone when the save finished.** The success path rewrote the form from the settings as they were when Save was pressed, putting the other administrator's grace days back to 3 in the box, which then counted as typed: the next Save sent it. Now a save's success touches only boxes still showing what was sent: those it saved show the saved value, the others the latest saved value; one typed in or brought up to date meanwhile keeps that. After: grace days stay 5, the form clean, the next save sends nothing of theirs.
+  - **Minor (older): text typed during a save was dropped** in the settings form and in Your details (the form was rewritten from what was sent). The same rule keeps it, marked "Not saved yet".
+  - **Minor (from `16c7815`): Your details checked fields that hadn't changed,** so a mobile number stored before the format check (`00052` kept those) blocked a name fix with "Enter a mobile number…". Only changed fields are checked now. After: the name is saved, the old number left as it is.
+  - **Not changed (nits):** after a successful save on Your details or the settings, the Save button turns disabled, so a mouse or touch user's focus falls to the page (older; pressing Enter in a field keeps focus there); a waiting Edit whose template is removed elsewhere opens nothing, silently (older, seen before).
+  - **Checks:** `npm test` 152, demo and Supabase builds, i18n extract (825). The reviewer's scripts (settings S1–S4, Your details A–C) on the fixed build: as above. My Your details harness 10 at 390 px and 1280 px; the demo's Your details check. Walk at 390 px and 1280 px: 108 steps, none overflow, console errors 0, tap targets unchanged (54 of 946).
 
 - **2027-01-02, Your details on two devices** (found by the sixth review; production and demo) (end-of-week, Saturday morning).
   - **Before** (throwaway harness, fake Supabase, the build before): the page open on a laptop; texts turned off on the phone; a name fix saved on the laptop sent `{name, mobile, notify_sms: true, notify_push, notify_email}`, turning texts back on. After a reload the page kept showing texts on, and said "Not saved yet" about a change nobody made there.

@@ -73,14 +73,18 @@ export function AccountPage() {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
+    // Only what changed here is checked (and sent): a number stored before
+    // the format check (00052 kept those) mustn't block a name fix.
     const found: typeof errors = {}
-    if (!draft.name.trim()) found.name = t('account.nameMissing', 'Enter your name.')
-    if (!normalizeMobile(draft.mobile).ok) found.mobile = t('account.mobileInvalid', 'Enter a mobile number with its area code, like 867 222 0001.')
+    if (draft.name !== base.name && !draft.name.trim()) found.name = t('account.nameMissing', 'Enter your name.')
+    if (draft.mobile !== base.mobile && !normalizeMobile(draft.mobile).ok)
+      found.mobile = t('account.mobileInvalid', 'Enter a mobile number with its area code, like 867 222 0001.')
     setErrors(found)
     if (Object.keys(found).length > 0) {
       setAttempt((n) => n + 1)
       return
     }
+    const sent = draft
     const change: MyDetailsChange = {}
     if (draft.name !== base.name) change.name = draft.name
     if (draft.mobile !== base.mobile) change.mobile = draft.mobile
@@ -104,10 +108,30 @@ export function AccountPage() {
     // worked out here rather than read back: on a slow connection a second
     // round trip kept "saved" waiting 2 s more (2027-01-01). The page's
     // copy catches up in the background.
-    const stored = normalizeMobile(draft.mobile)
-    const saved = { ...draft, name: draft.name.trim(), mobile: stored.ok && stored.value ? formatMobile(stored.value) : '' }
-    setDraft(saved)
-    setBase(saved)
+    // Only the fields sent, and in the form only where they still show what
+    // was sent: anything typed meanwhile, or brought up to date by a
+    // reload, stays (seventh review of 2027-01-02).
+    const stored = normalizeMobile(sent.mobile)
+    const name = sent.name.trim()
+    const mobile = stored.ok && stored.value ? formatMobile(stored.value) : ''
+    setDraft((d) =>
+      d && {
+        ...d,
+        name: change.name !== undefined && d.name === sent.name ? name : d.name,
+        mobile: change.mobile !== undefined && d.mobile === sent.mobile ? mobile : d.mobile,
+      }
+    )
+    setBase((b) =>
+      b && {
+        name: change.name !== undefined ? name : b.name,
+        mobile: change.mobile !== undefined ? mobile : b.mobile,
+        notify: {
+          sms: change.notify?.sms ?? b.notify.sms,
+          push: change.notify?.push ?? b.notify.push,
+          email: change.notify?.email ?? b.notify.email,
+        },
+      }
+    )
     toast.success(t('account.saved', 'Your details are saved.'))
     q.reload()
   }
