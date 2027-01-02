@@ -60,6 +60,23 @@ export function PoliciesPage() {
   // just before Undo is tapped).
   const busyRef = useRef(false)
   busyRef.current = busy
+  // The arrow last used, to put focus back on once the saved list is on
+  // screen: every save replaces the tiers (new ids), so their rows are drawn
+  // anew and a keyboard user's focus fell to the page (review of 2027-01-02).
+  const refocus = useRef<{ label: string; dir: 'up' | 'down' } | null>(null)
+  useEffect(() => {
+    if (awaitingList || !refocus.current) return
+    const { label, dir } = refocus.current
+    refocus.current = null
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    const row = [...document.querySelectorAll<HTMLElement>('[data-tier-row]')].find((el) => el.dataset.tierRow === label)
+    if (!row) return
+    const target = [`[data-tier-move="${dir}"]`, `[data-tier-move="${dir === 'up' ? 'down' : 'up'}"]`, 'input']
+      .map((sel) => row.querySelector<HTMLButtonElement | HTMLInputElement>(sel))
+      .find((el) => el && !el.disabled)
+    target?.focus()
+  }, [awaitingList, tiersQ.data])
   // Only a load that failed after the save: an earlier failure stays in
   // `error` while the save's reload is on its way (review of 2027-01-02).
   const reloadFailed = awaitingList && tiersQ.failedAt !== null && tiersQ.failedAt >= savedAt
@@ -185,6 +202,7 @@ export function PoliciesPage() {
   }
 
   const move = (i: number, dir: -1 | 1) => {
+    refocus.current = { label: tiers[i].label, dir: dir < 0 ? 'up' : 'down' }
     const next = asPlain(tiers)
     const j = i + dir
     ;[next[i], next[j]] = [next[j], next[i]]
@@ -281,7 +299,7 @@ export function PoliciesPage() {
         <ol className="space-y-2">
           {tiers.map((tier, i) => (
             // Wraps on phones, so the name gets the full width and the buttons go underneath.
-            <li key={tier.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2">
+            <li key={tier.id} data-tier-row={tier.label} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2">
               <div className="flex min-w-48 flex-1 items-center gap-2">
                 <Badge tone="arctic">#{i + 1}</Badge>
                 <div className="min-w-0 flex-1 sm:max-w-md">
@@ -307,8 +325,12 @@ export function PoliciesPage() {
                   variant="secondary"
                   size="icon"
                   aria-label={t('policies.moveUp', 'Move “{{tier}}” up', { tier: tier.label })}
-                  disabled={i === 0 || busy}
-                  onClick={() => move(i, -1)}
+                  data-tier-move="up"
+                  // While busy: aria-disabled, so a keyboard user's focus stays here.
+                  disabled={i === 0}
+                  aria-disabled={busy || undefined}
+                  className="aria-disabled:cursor-not-allowed aria-disabled:text-slate-400"
+                  onClick={() => !busyRef.current && move(i, -1)}
                 >
                   ↑
                 </Button>
@@ -316,8 +338,11 @@ export function PoliciesPage() {
                   variant="secondary"
                   size="icon"
                   aria-label={t('policies.moveDown', 'Move “{{tier}}” down', { tier: tier.label })}
-                  disabled={i === tiers.length - 1 || busy}
-                  onClick={() => move(i, 1)}
+                  data-tier-move="down"
+                  disabled={i === tiers.length - 1}
+                  aria-disabled={busy || undefined}
+                  className="aria-disabled:cursor-not-allowed aria-disabled:text-slate-400"
+                  onClick={() => !busyRef.current && move(i, 1)}
                 >
                   ↓
                 </Button>
