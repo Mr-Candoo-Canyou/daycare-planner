@@ -409,6 +409,8 @@
   "it.holdingFee": "Annual holding fee, per child ($)",
   "it.holdingFeeHint": "What a family pays each year to keep places on higher-ranked waitlists after accepting a spot.",
   "it.labelEmpty": "A question needs a label. Kept “{{field}}”.",
+  "it.listNotUpdated": "Your change is saved, but the list couldn’t be brought up to date, so it can’t be edited again yet.",
+  "it.listUpdating": "Saved. Updating the list…",
   "it.movedDown": "Moved “{{field}}” down.",
   "it.movedUp": "Moved “{{field}}” up.",
   "it.moveFieldDown": "Move “{{field}}” down",

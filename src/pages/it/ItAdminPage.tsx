@@ -479,6 +479,37 @@ function QuestionLabel({
   )
 }
 
+// After a dialog saves, until the list has been read again. A dialog opened
+// from the list before that started from what was there before the save, so
+// the save was refused as if someone else had made it (fifth review of
+// 2027-01-02). An Edit tapped meanwhile opens once the list is current.
+function useListAfterSave(q: { syncedAt: number | null; failedAt: number | null; reload: () => void }) {
+  const { t } = useTranslation()
+  const [savedAt, setSavedAt] = useState<number | null>(null)
+  const current = savedAt === null || (q.syncedAt !== null && q.syncedAt >= savedAt)
+  const failed = !current && q.failedAt !== null && savedAt !== null && q.failedAt >= savedAt
+  const status = (
+    <>
+      {/* Always there, so screen readers announce the line when it appears. */}
+      <div role="status">
+        {!current && !failed && (
+          <p className="flex items-center gap-2 text-base text-slate-700">
+            <Spinner className="size-4 text-arctic-700" />
+            {t('it.listUpdating', 'Saved. Updating the list…')}
+          </p>
+        )}
+        {failed && <Note tone="warning">{t('it.listNotUpdated', 'Your change is saved, but the list couldn’t be brought up to date, so it can’t be edited again yet.')}</Note>}
+      </div>
+      {failed && (
+        <Button variant="secondary" onClick={q.reload}>
+          {t('it.tryAgain', 'Try again')}
+        </Button>
+      )}
+    </>
+  )
+  return { current, saved: () => setSavedAt(Date.now()), status }
+}
+
 // The platform library daycares build their priority rules from (§4.3).
 // IT adds, edits and removes templates; daycares copy a template's tiers
 // when they add it, so nothing here changes a daycare's rules.
@@ -486,11 +517,14 @@ function TemplatesTab() {
   const { t } = useTranslation()
   const toast = useToast()
   const q = useQuery(() => backend.listTemplates())
-  const [editing, setEditing] = useState<PolicyTemplate | 'new' | null>(null)
+  // By id, so the dialog opens on the list as it is now.
+  const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [removing, setRemoving] = useState<PolicyTemplate | null>(null)
+  const list = useListAfterSave(q)
   const wait = queryFallback(q)
   if (wait) return wait
   const templates = q.data!
+  const open = editing === 'new' ? null : templates.find((x) => x.id === editing)
 
   return (
     <div className="max-w-3xl space-y-3">
@@ -502,6 +536,7 @@ function TemplatesTab() {
         </p>
         <Button onClick={() => setEditing('new')}>{t('it.addTemplate', 'Add a template')}</Button>
       </div>
+      {list.status}
       <div className="grid gap-3 sm:grid-cols-2">
         {templates.map((tpl) => (
           <Card key={tpl.id} className="flex flex-col">
@@ -516,7 +551,7 @@ function TemplatesTab() {
               ))}
             </ol>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => setEditing(tpl)} aria-label={t('it.editTemplateFor', 'Edit {{template}}', { template: tpl.name })}>
+              <Button variant="secondary" onClick={() => setEditing(tpl.id)} aria-label={t('it.editTemplateFor', 'Edit {{template}}', { template: tpl.name })}>
                 {t('it.editTemplate', 'Edit')}
               </Button>
               <Button variant="danger" onClick={() => setRemoving(tpl)} aria-label={t('it.removeTemplateFor', 'Remove {{template}}', { template: tpl.name })}>
@@ -537,10 +572,11 @@ function TemplatesTab() {
           'Daycare admins add templates to their own priority rules, then reorder and rename what they added. Editing or removing a template here doesn’t change any daycare’s rules: each daycare keeps its own copy. Every change is recorded in the audit log.'
         )}
       </Note>
-      {editing && (
+      {(editing === 'new' || (open && list.current)) && (
         <TemplateDialog
-          template={editing === 'new' ? null : editing}
-          otherNames={templates.filter((x) => editing === 'new' || x.id !== editing.id).map((x) => x.name.trim().toLowerCase())}
+          template={open ?? null}
+          otherNames={templates.filter((x) => x.id !== open?.id).map((x) => x.name.trim().toLowerCase())}
+          onSaved={list.saved}
           onClose={() => setEditing(null)}
         />
       )}
@@ -613,7 +649,17 @@ function defaultTierLabel(t: TFunction, kind: TierKind): string {
   }
 }
 
-function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTemplate | null; otherNames: string[]; onClose: () => void }) {
+function TemplateDialog({
+  template,
+  otherNames,
+  onSaved,
+  onClose,
+}: {
+  template: PolicyTemplate | null
+  otherNames: string[]
+  onSaved: () => void
+  onClose: () => void
+}) {
   const { t } = useTranslation()
   const toast = useToast()
   const [name, setName] = useState(template?.name ?? '')
@@ -684,6 +730,7 @@ function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTem
         ? t('it.templateSaved', '“{{template}}” is updated.', { template: trimmed })
         : t('it.templateAdded', '“{{template}}” is in the library. Daycare admins can add it now.', { template: trimmed })
     )
+    onSaved()
     onClose()
   }
   const close = () => {
@@ -800,10 +847,13 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
   const { t } = useTranslation()
   const q = useQuery(() => backend.listDaycares())
   const usersQ = useQuery(() => backend.listUsers())
-  const [editing, setEditing] = useState<DaycareCard | 'new' | null>(null)
+  // By id, so the dialog opens on the list as it is now.
+  const [editing, setEditing] = useState<string | 'new' | null>(null)
+  const list = useListAfterSave(q)
   const wait = queryFallback(q)
   if (wait) return wait
   const daycares = q.data!
+  const open = editing === 'new' ? null : daycares.find((x) => x.id === editing)
   const adminsOf = (id: string) =>
     (usersQ.data ?? []).filter((u) => u.grants.some((g) => g.role === 'daycare_admin' && g.daycareId === id)).map((u) => u.name)
 
@@ -817,6 +867,7 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
         </p>
         <Button onClick={() => setEditing('new')}>{t('it.addDaycare', 'Add a daycare')}</Button>
       </div>
+      {list.status}
       {daycares.map((d) => {
         const admins = adminsOf(d.id)
         return (
@@ -829,7 +880,7 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
                 </div>
                 {d.address && <div className="break-words text-sm text-slate-600">{d.address}</div>}
               </div>
-              <Button variant="secondary" onClick={() => setEditing(d)} aria-label={t('it.editDaycareFor', 'Edit {{daycare}}', { daycare: d.name })}>
+              <Button variant="secondary" onClick={() => setEditing(d.id)} aria-label={t('it.editDaycareFor', 'Edit {{daycare}}', { daycare: d.name })}>
                 {t('it.editDaycare', 'Edit')}
               </Button>
             </div>
@@ -877,7 +928,7 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
           'Licensed spaces set how many open spots and offers each age group can have; children already enrolled keep their places if a number goes down. Each daycare’s admin sets its priority rules and subsidy details. Every change here is recorded in the audit log.'
         )}
       </Note>
-      {editing && <DaycareDialog daycare={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {(editing === 'new' || (open && list.current)) && <DaycareDialog daycare={open ?? null} onSaved={list.saved} onClose={() => setEditing(null)} />}
     </div>
   )
 }
@@ -926,7 +977,7 @@ const profileOf = (d: DaycareCard): DaycareProfile => ({
 
 const capacityOk = (s: string) => /^\d+$/.test(s.trim()) && Number(s) <= MAX_GROUP_CAPACITY
 
-function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onClose: () => void }) {
+function DaycareDialog({ daycare, onSaved, onClose }: { daycare: DaycareCard | null; onSaved: () => void; onClose: () => void }) {
   const { t } = useTranslation()
   const toast = useToast()
   const [draft, setDraft] = useState(() => toDaycareDraft(daycare))
@@ -994,6 +1045,7 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
         ? t('it.daycareSaved', '{{daycare}} is updated.', { daycare: profile.name.trim() })
         : t('it.daycareAdded', '{{daycare}} is in the directory. Next, name its admin in Users & roles.', { daycare: profile.name.trim() })
     )
+    onSaved()
     onClose()
   }
   const close = () => {
