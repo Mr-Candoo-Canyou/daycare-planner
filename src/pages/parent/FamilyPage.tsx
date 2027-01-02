@@ -283,13 +283,14 @@ function ChildConfirm({
   child,
   pending,
   settings,
-  onDeclined,
+  onChanged,
   onClose,
 }: {
   child: FamilyChild
   pending: Pending
   settings: Query<Settings>
-  onDeclined: (offerId: string) => void
+  // Says how to tell the card's data still predates the change just made.
+  onChanged: (stillOld: (c: FamilyChild) => boolean) => void
   onClose: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -314,7 +315,8 @@ function ChildConfirm({
           tone="danger"
           onConfirm={async () => {
             await backend.declineOffer(pending.offer.id)
-            onDeclined(pending.offer.id)
+            const offerId = pending.offer.id
+            onChanged((c) => c.offers.some((o) => o.id === offerId))
             toast.success(t('offer.declinedLeftToast', 'You declined the spot at {{daycare}}. {{child}} is off its waitlist.', { daycare, child: name }))
           }}
           onClose={onClose}
@@ -349,6 +351,7 @@ function ChildConfirm({
           tone="danger"
           onConfirm={async () => {
             await backend.withdraw(child.applicationId!, [p.daycareId])
+            onChanged((c) => c.positions.some((x) => x.entryId === p.entryId))
             toast.success(t('family.leftToast', '{{child}} is off {{daycare}}’s waitlist.', { child: name, daycare }))
           }}
           onClose={onClose}
@@ -374,6 +377,7 @@ function ChildConfirm({
           tone="danger"
           onConfirm={async () => {
             await backend.withdraw(child.applicationId!, null)
+            onChanged((c) => c.applicationStatus === 'pending')
             toast.success(t('family.withdrawnToast', '{{child}}’s application is withdrawn.', { child: name }))
           }}
           onClose={onClose}
@@ -393,7 +397,9 @@ function ChildConfirm({
           cancelLabel={t('family.stopFeeCancel', 'Keep the fee')}
           tone="danger"
           onConfirm={async () => {
-            await backend.lapseHoldingFee(child.holdingFee!.id)
+            const feeId = child.holdingFee!.id
+            await backend.lapseHoldingFee(feeId)
+            onChanged((c) => c.holdingFee?.id === feeId)
             toast.success(t('family.stopFeeToast', 'Holding fee stopped. {{child}} is off the waitlists it kept.', { child: name }))
           }}
           onClose={onClose}
@@ -1014,11 +1020,22 @@ function ChildCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRerank])
   const [managing, setManaging] = useState(false)
-  // The offer just accepted or declined here, while the family's reload is
-  // on its way: on Slow 3G the card went on showing it, with its Accept and
-  // Decline, for about 2 s after the answer went through (2027-01-02).
-  const [answered, setAnswered] = useState<string | null>(null)
-  const updating = answered !== null && child.offers.some((o) => o.id === answered)
+  // After an offer is answered, a list left, the application withdrawn or
+  // the fee stopped here, until the family's reload shows it: on Slow 3G the
+  // card went on showing what was just answered or left, with its buttons,
+  // for about 2 s (2027-01-02). `stillOld` says whether the card's data
+  // predates the change. At most 15 s, in case the server saw it otherwise.
+  const [stillOld, setStillOld] = useState<((c: FamilyChild) => boolean) | null>(null)
+  const updating = stillOld !== null && stillOld(child)
+  const waitFor = (test: (c: FamilyChild) => boolean) => setStillOld(() => test)
+  useEffect(() => {
+    if (stillOld && !stillOld(child)) setStillOld(null)
+  }, [child, stillOld])
+  useEffect(() => {
+    if (!stillOld) return
+    const timer = setTimeout(() => setStillOld(null), 15_000)
+    return () => clearTimeout(timer)
+  }, [stillOld])
   const held = child.positions.filter((p) => p.heldByFee).map((p) => p.daycareName)
   const canManage = child.positions.length > 0 || !!child.holdingFee
 
@@ -1191,14 +1208,14 @@ function ChildCard({
         />
       )}
       {offerModal && (
-        <OfferModal offer={offerModal} child={child} settings={settings} onAccepted={() => setAnswered(offerModal.id)} onClose={() => setOfferModal(null)} />
+        <OfferModal offer={offerModal} child={child} settings={settings} onAccepted={() => waitFor((c) => c.offers.some((o) => o.id === offerModal.id))} onClose={() => setOfferModal(null)} />
       )}
       {pending && (
         <ChildConfirm
           child={child}
           pending={pending}
           settings={settings}
-          onDeclined={setAnswered}
+          onChanged={waitFor}
           onClose={() => {
             // Opened from a link, there's no button to return focus to.
             if (pending.kind === 'rerank' && pending.fromLink) document.getElementById(`child-${child.childId}`)?.focus()

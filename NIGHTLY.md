@@ -192,6 +192,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] **Answering an offer on a slow connection** (production; found 2027-01-02 by walking it with every answer 2 s late). Done 2027-01-02 (see the log).
 - [x] **The director's waitlist actions on a slow connection** (production; found 2027-01-02). Done 2027-01-02 (see the log): the offer card no longer offers the same spot twice.
 - [x] **The funder's dashboard in one round trip** (production; 2027-01-02). Done 2027-01-02 (see the log).
+- [x] **Leaving a list, withdrawing and stopping the fee on a slow connection** (production; found 2027-01-02). Done 2027-01-02 (see the log).
 ## Later
 
 - Narrow staff's direct read of `public.children` once Will answers the retention question. `children_select` lets staff read whole rows (every criterion, `form_data`, `parent_user_id`) for any child ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Since 2026-12-25 the page reads applicants only through `daycare_applicant()` (`00013`, active places only), and the adapter has no daycare-side `from('children')`, so dropping `app.daycare_knows_child(id)` from the policy (or limiting it to active places, or to a retention window) breaks nothing on the page. `npm run test:db` must pass.
@@ -227,6 +228,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2027-01-02, Leaving a list, withdrawing and stopping the fee on a slow connection** (production build only) (end-of-week).
+  - **Found** with the offer harness of the entry below: the same pattern as declining. After "Leave the waitlist" or "Withdraw from every waitlist", the confirm closed at 2.4 s, and the card went on showing the whole application until 4.2 s: the places, the open offer's Accept and Decline, and Manage… ("Stop the holding fee" goes the same way in the code.)
+  - **Now:** the card's updating state covers every change confirmed on it. Each one says how to tell the card's data still predates it: the answered offer is still listed (accept, decline), the left place is still among the places, the application is still open (withdraw), the stopped fee is still there. Until the data no longer matches, the card shows "Updating Maata’s places…" in place of its body, or for at most 15 s in case the server saw it otherwise. Changing the ranking isn't included: until the reload it shows the old order, with nothing that would go wrong if tapped.
+  - **Checks:** `npm test` 148, `npm ci`, demo and Supabase builds, i18n extract (799, no new string). The offer harness: accept (updating until enrolled at 4.3 s), decline (current at once), leave and withdraw (updating from 2.4 s until the reload at 4.2 s), no page errors. Stopping the fee isn't in the harness's data; its test is the fee's id. Walk at 390 px and 1280 px (demo; decline and withdraw steps included): 108 steps, none overflow, console errors 0, tap targets unchanged.
 
 - **2027-01-02, The funder's dashboard in one round trip** (production build only) (end-of-week).
   - The funder is one of the Goal's three people ("a clear picture fast"), and the dashboard's three reads (the overview, the flagged parents, the broadcast history) need nothing from the grants, so they join the first reads on `/funder` (`firstRead.funderOverview/flaggedParents/broadcasts`). They're role-checked on the server, so for anyone else they're refused or empty, and never taken, since the page isn't theirs.
