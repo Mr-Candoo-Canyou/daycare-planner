@@ -319,6 +319,10 @@ export interface Backend {
   // read without the network, for showing at once while the server can't
   // be reached (auth.ts). Null when there's none to show, and in the demo.
   keptSession(): SessionInfo | null
+  // Who is stored as signed in on this device, read without the network and
+  // not yet confirmed by the server: only for starting a page's first reads
+  // alongside the session lookup (prefetch.ts). Null in the demo.
+  storedUserId(): string | null
   // The person tapped "Try again": the next request asks the server, even
   // where the backend would hold back after a recent failure (supabase-js
   // repeats a failed sign-in refresh for a minute: refreshCooldown.ts).

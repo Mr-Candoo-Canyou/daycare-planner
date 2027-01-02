@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { landingFor, useSession } from '../auth'
-import { backend, useQuery } from '../backend'
+import { backend, firstRead, useQuery } from '../backend'
 import type { SessionGrant, SessionInfo } from '../backend/types'
 import { Badge, BellIcon, CloseIcon, ConfirmDialog, MenuIcon, useToast } from './ui'
 
@@ -65,7 +65,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const { session, grant } = useSession()
   const toast = useToast()
   const [confirmReset, setConfirmReset] = useState(false)
-  const unreadQ = useQuery(() => (session ? backend.unreadCount() : Promise.resolve(0)), [session?.userId])
+  const unreadQ = useQuery(() => (session ? backend.unreadCount() : Promise.resolve(0)), [session?.userId], {
+    prefetched: session ? firstRead.unread(session.userId) : undefined,
+  })
   const unread = unreadQ.data ?? 0
   const destinations = destinationsFor(t, grant)
 

@@ -323,6 +323,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       const { parentIndex: _at, grantCount: _of, ...info } = copy
       return { ...info, grantIndex: 0 }
     },
+    storedUserId,
     // On Wi-Fi with no internet behind it the browser never says it's back
     // online, so "Try again" is the way to ask before the minute is up. The
     // bump reloads every view: they all failed for the same reason.

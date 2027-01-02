@@ -7,12 +7,37 @@ import { createSupabaseBackend } from './supabase'
 import { LIVE_REFRESH_MS } from '../components/freshnessRule'
 import { copyGeneration, readCopy, writeCopy } from './offlineCopy'
 import { onUnreachable, unreachable } from './reachability'
+import { prefetch, takePrefetched } from './prefetch'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
 export const backend: Backend =
   url && anonKey ? createSupabaseBackend(url, anonKey) : createLocalBackend()
+
+// The keys a page's first reads are started under as the app opens
+// (prefetch.ts), each naming the person they were started for. Pages pass
+// the same key as useQuery's `prefetched`.
+export const firstRead = {
+  unread: (userId: string) => `unread:${userId}`,
+  family: (userId: string) => `family:${userId}`,
+  notifications: (userId: string) => `notifications:${userId}`,
+  details: (userId: string) => `details:${userId}`,
+}
+
+// Called once, as the app opens at `pathname` (main.tsx). Production only,
+// and only with someone stored as signed in on this device: the page's
+// main read, and the header's unread count, go out with the session lookup
+// instead of after it (2027-01-02). The demo has nothing to wait for.
+export function startFirstReads(pathname: string): void {
+  if (backend.mode !== 'supabase') return
+  const who = backend.storedUserId()
+  if (!who) return
+  prefetch(firstRead.unread(who), () => backend.unreadCount())
+  if (pathname === '/family') prefetch(firstRead.family(who), () => backend.getFamily())
+  else if (pathname === '/notifications') prefetch(firstRead.notifications(who), () => backend.listMyNotifications())
+  else if (pathname === '/account') prefetch(firstRead.details(who), () => backend.getMyDetails())
+}
 
 export interface Query<T> {
   data: T | undefined
@@ -43,12 +68,16 @@ export interface Query<T> {
 // supabase-js has finished retrying, and the load goes on in the background
 // (reachability.ts, 2026-12-28). Production only: the demo's data lives in
 // the browser already. Cleared on sign-out (offlineCopy.ts).
+// `prefetched`: the key the page's first read was started under as the app
+// opened (startFirstReads). The first load takes that read, if it was
+// started for this person and is still good, instead of asking again.
 export function useQuery<T>(
   fetcher: () => Promise<T>,
   deps: unknown[] = [],
-  options: { live?: boolean; keep?: string } = {}
+  options: { live?: boolean; keep?: string; prefetched?: string } = {}
 ): Query<T> {
   const keep = backend.mode === 'supabase' ? options.keep : undefined
+  const prefetched = backend.mode === 'supabase' ? options.prefetched : undefined
   const [state, setState] = useState<{ data?: T; error: string | null; loading: boolean; syncedAt: number | null; kept: boolean }>({
     error: null,
     loading: true,
@@ -103,12 +132,16 @@ export function useQuery<T>(
     }
     if (keep && unreachable()) showCopy()
     const stopListening = keep ? onUnreachable(showCopy) : undefined
-    fetcher().then(
+    // Taken once: later loads (refreshes, Try again) ask as usual.
+    const taken = prefetched ? takePrefetched<T>(prefetched) : null
+    ;(taken ? taken.promise : fetcher()).then(
       (data) => {
         settle()
         if (!current) return
-        setState({ data, error: null, loading: false, syncedAt: Date.now(), kept: false })
-        if (keep) writeCopy(keep, data, { since })
+        // When it answered, not when this page took it (the freshness rule).
+        const at = taken?.answeredAt() ?? Date.now()
+        setState({ data, error: null, loading: false, syncedAt: at, kept: false })
+        if (keep) writeCopy(keep, data, { since, at })
       },
       (e: Error) => {
         settle()

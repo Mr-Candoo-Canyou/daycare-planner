@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useSession } from '../../auth'
-import { backend, useQuery } from '../../backend'
+import { backend, firstRead, useQuery } from '../../backend'
 import type { NotificationRecord } from '../../domain/types'
 import { Button, EmptyState, ErrorState, Loading, Note, SectionTitle, useToast } from '../../components/ui'
 import { formatTime, formatWeekdayDate } from '../../i18n/dates'
@@ -99,6 +99,7 @@ export function NotificationsPage() {
   const q = useQuery(() => backend.listMyNotifications(), [session?.userId], {
     live: true,
     keep: session ? `notifications:${session.userId}` : undefined,
+    prefetched: session ? firstRead.notifications(session.userId) : undefined,
   })
   const toast = useToast()
   usePageTitle(t('notifications.title', 'Notifications'))

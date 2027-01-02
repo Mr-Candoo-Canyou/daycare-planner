@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
-import { backend, useQuery } from '../../backend'
+import { backend, firstRead, useQuery } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
 import { withFamilyDefaults } from '../../backend/familyDefaults'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
@@ -1246,6 +1246,7 @@ export function FamilyPage() {
   const family = useQuery(() => backend.getFamily(), [session?.userId], {
     live: true,
     keep: session ? `family:${session.userId}` : undefined,
+    prefetched: session ? firstRead.family(session.userId) : undefined,
   })
   usePageTitle(t('family.title', 'My family'))
   const location = useLocation()

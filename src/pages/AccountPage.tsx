@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { backend, useQuery } from '../backend'
+import { useSession } from '../auth'
+import { backend, firstRead, useQuery } from '../backend'
 import type { MyDetails } from '../backend/types'
 import { formatMobile, normalizeMobile } from '../domain/phone'
 import { Button, Card, Checkbox, Field, inputClass, Note, queryFallback, SectionTitle, useToast } from '../components/ui'
@@ -17,7 +18,8 @@ type Draft = Omit<MyDetails, 'email'>
 export function AccountPage() {
   const { t } = useTranslation()
   usePageTitle(t('account.title', 'Your details'))
-  const q = useQuery(() => backend.getMyDetails())
+  const { session } = useSession()
+  const q = useQuery(() => backend.getMyDetails(), [], { prefetched: session ? firstRead.details(session.userId) : undefined })
   const toast = useToast()
   const [draft, setDraft] = useState<Draft | null>(null)
   // What's saved: from the server, or just now from this page (ahead of the

@@ -136,6 +136,9 @@ export function createLocalBackend(): Backend {
     keptSession() {
       return null
     },
+    storedUserId() {
+      return null
+    },
     tryAgain() {},
     async signOut() {
       // Nothing of a family's stays on the phone after sign-out (offlineCopy.ts).

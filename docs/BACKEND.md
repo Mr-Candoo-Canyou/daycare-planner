@@ -168,6 +168,17 @@ enforced per-grant by RLS regardless of the selected context.
   sign-in's profile row is created only after that answer. Reads are still
   made with the stored token and checked by RLS, as every read is
   (`src/backend/sessionLookup.test.ts`, 2027-01-02).
+- A page's first reads go out with the session lookup, not after it
+  (`startFirstReads()` in `src/backend/index.ts`, called from `main.tsx`;
+  `src/backend/prefetch.ts`): on opening My family, notifications or Your
+  details, and the header's unread count on any page, for the person
+  stored as signed in on the device. The page still mounts only once the
+  session has answered and the role allows it; its `useQuery` then takes
+  the read (`prefetched`) instead of asking again, once, only under a key
+  naming that person, only within 30 s of its start, and only if nothing
+  was cleared since (a sign-out or a change of person). Its freshness time
+  is when it answered. A new page can join by adding its read there and
+  passing the same key.
 - API answers are never cached by the service worker (`public/sw.js` caches
   only the app shell), and a failed connection is never read as "signed
   out" or "no data": the adapter throws, so live views keep the last copy
