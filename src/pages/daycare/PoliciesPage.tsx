@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
@@ -6,7 +6,7 @@ import { backend, useQuery } from '../../backend'
 import type { Tier, TierKind } from '../../domain/types'
 import { TIER_KINDS } from '../../domain/types'
 import { tierKindLabel, tierKindShort } from '../../components/tierKinds'
-import { Badge, Button, Card, ConfirmDialog, Field, inputClass, Note, queryFallback, SectionTitle, useToast } from '../../components/ui'
+import { Badge, Button, Card, ConfirmDialog, Field, inputClass, Note, queryFallback, SectionTitle, Spinner, useToast } from '../../components/ui'
 import { usePageTitle } from '../../components/usePageTitle'
 
 type PlainTier = Omit<Tier, 'id'>
@@ -44,6 +44,17 @@ export function PoliciesPage() {
   const [customKind, setCustomKind] = useState<TierKind>('general')
   const [pending, setPending] = useState<PendingChange | null>(null)
   const [saving, setSaving] = useState(false)
+  // After a save, until the list on screen has been read again. Every change
+  // is built on that list, so one made in between (on Slow 3G, the 2 s after
+  // a save returned) saved over the change before it, or brought a removed
+  // tier back (2027-01-02). The save's own reload replaces any read already
+  // on its way, so the first answer after the save is the saved list.
+  const [savedAt, setSavedAt] = useState<number | null>(null)
+  const awaitingList = savedAt !== null && !(tiersQ.syncedAt !== null && tiersQ.syncedAt >= savedAt)
+  useEffect(() => {
+    if (savedAt !== null && !awaitingList) setSavedAt(null)
+  }, [savedAt, awaitingList])
+  const busy = saving || awaitingList
 
   if (!daycareId || !session) return null
   // Every rules change builds on the current list, so nothing is editable
@@ -66,6 +77,7 @@ export function PoliciesPage() {
       setSaving(true)
       try {
         await save(previous)
+        setSavedAt(Date.now())
         toast.info(t('policies.undone', 'Change undone. Your waitlist is re-sorted.'))
       } catch {
         toast.error(t('policies.undoFailed', 'Couldn’t undo that. Check your connection and try again.'))
@@ -81,6 +93,7 @@ export function PoliciesPage() {
     setSaving(true)
     try {
       await save(next)
+      setSavedAt(Date.now())
       toast.success(done, { action: undoAction(previous) })
     } catch {
       toast.error(t('policies.saveFailed', 'Your rules didn’t change: that didn’t save. Check your connection and try again.'))
@@ -225,6 +238,25 @@ export function PoliciesPage() {
         )}
       </p>
 
+      {/* Always there, so screen readers announce the line when it appears. */}
+      <div role="status">
+        {awaitingList && !tiersQ.error && (
+          <p className="mb-3 flex items-center gap-2 text-base text-slate-700">
+            <Spinner className="size-4 text-arctic-700" />
+            {t('policies.updatingList', 'Saved. Updating your tiers…')}
+          </p>
+        )}
+        {awaitingList && tiersQ.error && (
+          <Note tone="warning" className="mb-3">
+            {t('policies.savedNotShown', 'Your change is saved, but the list couldn’t be brought up to date, so the tiers can’t be changed again yet.')}
+          </Note>
+        )}
+      </div>
+      {awaitingList && tiersQ.error && (
+        <Button variant="secondary" className="mb-3" onClick={tiersQ.reload}>
+          {t('policies.tryAgain', 'Try again')}
+        </Button>
+      )}
       <Card>
         <h2 className="mb-2 font-semibold text-arctic-800">{t('policies.currentTiers', 'Your tiers (highest priority first)')}</h2>
         <ol className="space-y-2">
@@ -238,7 +270,7 @@ export function PoliciesPage() {
                     className={`${inputClass} font-medium`}
                     aria-label={t('policies.tierName', 'Name of tier #{{pos}}', { pos: i + 1 })}
                     defaultValue={tier.label}
-                    disabled={saving}
+                    disabled={busy}
                     onBlur={(e) => {
                       const label = e.target.value.trim()
                       if (label && label !== tier.label) rename(i, label)
@@ -256,7 +288,7 @@ export function PoliciesPage() {
                   variant="secondary"
                   size="icon"
                   aria-label={t('policies.moveUp', 'Move “{{tier}}” up', { tier: tier.label })}
-                  disabled={i === 0 || saving}
+                  disabled={i === 0 || busy}
                   onClick={() => move(i, -1)}
                 >
                   ↑
@@ -265,7 +297,7 @@ export function PoliciesPage() {
                   variant="secondary"
                   size="icon"
                   aria-label={t('policies.moveDown', 'Move “{{tier}}” down', { tier: tier.label })}
-                  disabled={i === tiers.length - 1 || saving}
+                  disabled={i === tiers.length - 1 || busy}
                   onClick={() => move(i, 1)}
                 >
                   ↓
@@ -274,7 +306,7 @@ export function PoliciesPage() {
                   variant="danger"
                   size="icon"
                   aria-label={t('policies.remove', 'Remove “{{tier}}”', { tier: tier.label })}
-                  disabled={tiers.length === 1 || saving}
+                  disabled={tiers.length === 1 || busy}
                   onClick={() => askRemove(i)}
                 >
                   ✕
@@ -295,7 +327,7 @@ export function PoliciesPage() {
             <div key={tpl.id} className="rounded-lg border border-slate-200 p-3">
               <div className="text-sm font-medium">{tpl.name}</div>
               <div className="mb-2 text-sm text-slate-600">{tpl.description}</div>
-              <Button variant="secondary" disabled={saving} onClick={() => askTemplate(tpl)}>
+              <Button variant="secondary" disabled={busy} onClick={() => askTemplate(tpl)}>
                 {t('policies.addTemplate', 'Add tiers')}
               </Button>
             </div>
@@ -310,7 +342,7 @@ export function PoliciesPage() {
           className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]"
           onSubmit={(e) => {
             e.preventDefault()
-            if (customLabel.trim() && !saving) askCustom()
+            if (customLabel.trim() && !busy) askCustom()
           }}
         >
           <Field label={t('policies.customLabel', 'Tier label')}>
@@ -325,7 +357,7 @@ export function PoliciesPage() {
               ))}
             </select>
           </Field>
-          <Button type="submit" disabled={!customLabel.trim() || saving}>
+          <Button type="submit" disabled={!customLabel.trim() || busy}>
             {t('policies.addCustom', 'Add tier')}
           </Button>
         </form>
@@ -339,6 +371,7 @@ export function PoliciesPage() {
           onConfirm={async () => {
             const previous = asPlain(tiers)
             await save(pending.next)
+            setSavedAt(Date.now())
             if (pending.clearCustom) setCustomLabel('')
             toast.success(pending.done, { action: undoAction(previous) })
           }}
