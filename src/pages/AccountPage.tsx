@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../auth'
 import { backend, firstRead, useQuery } from '../backend'
-import type { MyDetails } from '../backend/types'
+import type { MyDetails, MyDetailsChange } from '../backend/types'
 import { formatMobile, normalizeMobile } from '../domain/phone'
 import { Button, Card, Checkbox, Field, inputClass, Note, queryFallback, SectionTitle, useToast } from '../components/ui'
 import { usePageTitle } from '../components/usePageTitle'
@@ -33,10 +33,27 @@ export function AccountPage() {
 
   const loaded = q.data
   const start = (d: MyDetails): Draft => ({ name: d.name, mobile: d.mobile ? formatMobile(d.mobile) : '', notify: { ...d.notify } })
+  // A field not changed here follows a newer saved value when a reload
+  // brings one (a change made on another device); one changed here keeps
+  // what was typed. Save sends only what changed here (2027-01-02).
   useEffect(() => {
     if (!loaded) return
-    setBase(start(loaded))
-    if (!draft) setDraft(start(loaded))
+    const now = start(loaded)
+    const before = base
+    setDraft((d) =>
+      d && before
+        ? {
+            name: d.name === before.name ? now.name : d.name,
+            mobile: d.mobile === before.mobile ? now.mobile : d.mobile,
+            notify: {
+              sms: d.notify.sms === before.notify.sms ? now.notify.sms : d.notify.sms,
+              push: d.notify.push === before.notify.push ? now.notify.push : d.notify.push,
+              email: d.notify.email === before.notify.email ? now.notify.email : d.notify.email,
+            },
+          }
+        : now
+    )
+    setBase(now)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded])
   useEffect(() => {
@@ -64,10 +81,14 @@ export function AccountPage() {
       setAttempt((n) => n + 1)
       return
     }
+    const change: MyDetailsChange = {}
+    if (draft.name !== base.name) change.name = draft.name
+    if (draft.mobile !== base.mobile) change.mobile = draft.mobile
+    for (const c of ['sms', 'push', 'email'] as const) if (draft.notify[c] !== base.notify[c]) change.notify = { ...change.notify, [c]: draft.notify[c] }
     setBusy(true)
     setFailed(null)
     try {
-      await backend.saveMyDetails(draft)
+      await backend.saveMyDetails(change)
     } catch (err) {
       setBusy(false)
       const message = (err as Error).message

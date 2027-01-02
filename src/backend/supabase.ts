@@ -728,17 +728,24 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       if (!p) throw new Error('not signed in')
       return { name: p.name, email: p.email, mobile: p.mobile ?? '', notify: { sms: p.notify_sms, push: p.notify_push, email: p.notify_email } }
     },
-    async saveMyDetails(details) {
+    async saveMyDetails(change) {
       const me = await uid()
       if (!me) throw new Error('not signed in')
-      const name = details.name.trim()
-      if (!name) throw new Error('name required')
-      const mobile = normalizeMobile(details.mobile)
-      if (!mobile.ok) throw new Error('mobile number not valid')
-      const { error } = await sb
-        .from('profiles')
-        .update({ name, mobile: mobile.value, notify_sms: !!details.notify.sms, notify_push: !!details.notify.push, notify_email: !!details.notify.email })
-        .eq('id', me)
+      // Only the columns that changed (MyDetailsChange).
+      const row: Record<string, string | boolean | null> = {}
+      if (change.name !== undefined) {
+        const name = change.name.trim()
+        if (!name) throw new Error('name required')
+        row.name = name
+      }
+      if (change.mobile !== undefined) {
+        const mobile = normalizeMobile(change.mobile)
+        if (!mobile.ok) throw new Error('mobile number not valid')
+        row.mobile = mobile.value
+      }
+      for (const c of ['sms', 'push', 'email'] as const) if (change.notify?.[c] !== undefined) row[`notify_${c}`] = !!change.notify[c]
+      if (Object.keys(row).length === 0) return
+      const { error } = await sb.from('profiles').update(row).eq('id', me)
       if (error) throw new Error(error.message)
       bump()
     },

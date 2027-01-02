@@ -475,16 +475,19 @@ export function createLocalBackend(): Backend {
       const u = requireUser(loadDB())
       return { name: u.name, email: u.email, mobile: u.mobile ?? '', notify: { ...u.notificationPrefs } }
     },
-    async saveMyDetails(details) {
-      const name = details.name.trim()
-      if (!name) throw new Error('name required')
-      const mobile = normalizeMobile(details.mobile)
-      if (!mobile.ok) throw new Error('mobile number not valid')
+    async saveMyDetails(edit) {
+      // Only what changed, as the Supabase adapter does (MyDetailsChange).
+      const name = edit.name?.trim()
+      if (name !== undefined && !name) throw new Error('name required')
+      const mobile = edit.mobile !== undefined ? normalizeMobile(edit.mobile) : null
+      if (mobile && !mobile.ok) throw new Error('mobile number not valid')
       change((db) => {
         const u = requireUser(db)
-        u.name = name
-        u.mobile = mobile.value ?? undefined
-        u.notificationPrefs = { sms: !!details.notify.sms, push: !!details.notify.push, email: !!details.notify.email }
+        if (name !== undefined) u.name = name
+        if (mobile?.ok) u.mobile = mobile.value ?? undefined
+        const prefs = { ...u.notificationPrefs }
+        for (const c of ['sms', 'push', 'email'] as const) if (edit.notify?.[c] !== undefined) prefs[c] = !!edit.notify[c]
+        u.notificationPrefs = prefs
       })
     },
     async listMyNotifications() {

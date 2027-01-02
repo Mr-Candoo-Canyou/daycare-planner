@@ -50,6 +50,15 @@ export interface MyDetails {
   notify: { sms: boolean; push: boolean; email: boolean }
 }
 
+// What Your details changed, and only that: a field left out keeps what's
+// saved, so a page open on another device since before a change there
+// doesn't put it back (2027-01-02).
+export interface MyDetailsChange {
+  name?: string
+  mobile?: string
+  notify?: Partial<MyDetails['notify']>
+}
+
 export interface DemoUser {
   id: string
   name: string
@@ -371,7 +380,7 @@ export interface Backend {
   getMyDetails(): Promise<MyDetails>
   // The mobile number is stored as E.164; one that isn't a phone number is
   // refused ('mobile number not valid'), in both backends.
-  saveMyDetails(details: Omit<MyDetails, 'email'>): Promise<void>
+  saveMyDetails(change: MyDetailsChange): Promise<void>
   listMyNotifications(): Promise<NotificationRecord[]>
   markNotificationsRead(): Promise<void>
   unreadCount(): Promise<number>

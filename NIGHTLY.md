@@ -207,7 +207,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] The IT dialogs open on the list as read after one's own save (the fifth review's nit). Done 2027-01-02 (see the log).
 - [x] A sixth independent review (`371e4c7..5b984f3`). Done 2027-01-02 (see the log).
 - [x] **System settings across two IT administrators** (found 2027-01-02 by the sixth review). Done 2027-01-02 (see the log).
-- [ ] **Your details on two devices** (found 2027-01-02, from reading): the save writes name, mobile and all three channels from the page as it loaded (`AccountPage.tsx` → `saveMyDetails`), so a parent who turned SMS off on the phone gets it back on when an older laptop tab saves a name fix. Send only what changed, or refuse a save built on older details, in both backends.
+- [x] **Your details on two devices** (found 2027-01-02 by the sixth review). Done 2027-01-02 (see the log).
 - [ ] **Re-ranking on two devices** (found 2027-01-02, from reading): `rerank_application` rewrites every rank from the order on screen, so a reorder made on the other device is lost (added or left daycares are checked by the server already). Rare; same remedy as `00053` if it's worth it.
 ## Later
 
@@ -245,6 +245,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2027-01-02, Your details on two devices** (found by the sixth review; production and demo) (end-of-week, Saturday morning).
+  - **Before** (throwaway harness, fake Supabase, the build before): the page open on a laptop; texts turned off on the phone; a name fix saved on the laptop sent `{name, mobile, notify_sms: true, notify_push, notify_email}`, turning texts back on. After a reload the page kept showing texts on, and said "Not saved yet" about a change nobody made there.
+  - **Now:** `saveMyDetails` takes only what changed (`MyDetailsChange`), and both backends write only those fields. The page sends only fields changed on it, and a field not changed on it follows a newer value a reload brings (as the settings form now does); one changed keeps what was typed.
+  - **After** (10 checks at 390 px and 1280 px, all passing; 7 fail on the build before): with no reload, the name fix sends `{name}` only and texts stay off, shown off after the save; with a reload first, the texts box follows, the typed name is kept, and only the name is sent; an untouched page shows a name changed elsewhere with nothing to save; a new mobile number and the email channel are sent as `{mobile: "+18672220002", notify_email: false}` and nothing else. Demo: a name fix and a channel change each saved, the other fields as they were.
+  - **Checks:** `npm test` 152, `npm run test:db` 128 (adapter changed), demo and Supabase builds, i18n extract (825). Walk at 390 px and 1280 px (Your details included): 108 steps, none overflow, console errors 0, tap targets unchanged (54 of 946).
 
 - **2027-01-02, System settings across two IT administrators** (found by the sixth review; production) (end-of-week, Saturday morning).
   - **Before** (the reviewer's script, fake Supabase): Will's settings form loaded with grace days 3; another administrator set them to 5; a reload brought the 5 in, but the form kept showing 3 (and "Not saved yet", about a change nobody here made). Will changed the offer window to 10 and saved: the save sent `{offer_window_days: 10, grace_days: 3}`, putting the other administrator's grace period back. Grace days decide when a family's kept places are released.
