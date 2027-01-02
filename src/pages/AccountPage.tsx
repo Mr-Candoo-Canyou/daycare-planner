@@ -73,6 +73,7 @@ export function AccountPage() {
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (busy || !dirty) return
     // Only what changed here is checked (and sent): a number stored before
     // the format check (00052 kept those) mustn't block a name fix.
     const found: typeof errors = {}
@@ -205,7 +206,8 @@ export function AccountPage() {
           </Note>
         )}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-          <Button type="submit" busy={busy} disabled={!dirty} className="w-full sm:w-auto">
+          {/* aria-disabled, not disabled: after a save, a keyboard user's focus stays here. */}
+          <Button type="submit" busy={busy} aria-disabled={!dirty || undefined} className={`w-full sm:w-auto ${dirty ? '' : 'cursor-not-allowed !bg-slate-200 !text-slate-500'}`}>
             {t('account.save', 'Save your details')}
           </Button>
           {dirty && !busy && (

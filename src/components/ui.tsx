@@ -125,20 +125,30 @@ export function Button({
   busy = false,
   className = '',
   disabled,
+  onClick,
   children,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant
   size?: keyof typeof buttonSizes
-  /** The request is in flight: shows a spinner and blocks a second tap. */
+  /**
+   * The request is in flight: shows a spinner and blocks a second tap. The
+   * button stays focusable (aria-disabled, not disabled), so a keyboard
+   * user who pressed it keeps their place; the tap is refused here, and for
+   * a submit button so is the form's submission, Enter in a field included
+   * (2027-01-02; it used to be `disabled`, which dropped focus to the page).
+   */
   busy?: boolean
   ref?: Ref<HTMLButtonElement>
 }) {
+  const blocked = busy && !disabled
   return (
     <button
-      disabled={disabled || busy}
+      disabled={disabled}
+      aria-disabled={blocked || undefined}
       aria-busy={busy || undefined}
-      className={`${buttonClass(variant, size)} ${className}`}
+      className={`${buttonClass(variant, size)} ${blocked ? 'cursor-wait opacity-80' : ''} ${className}`}
+      onClick={blocked ? (e) => e.preventDefault() : onClick}
       {...rest}
     >
       {busy && <Spinner className="size-4" />}

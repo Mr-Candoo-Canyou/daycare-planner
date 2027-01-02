@@ -116,7 +116,7 @@ function SettingsForm({ saved }: { saved: Settings }) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (busy) return
+    if (busy || !dirty) return
     const { values, errors: errs } = parse()
     setErrors(errs)
     if (!values) {
@@ -184,7 +184,8 @@ function SettingsForm({ saved }: { saved: Settings }) {
           {input('graceDays', 'numeric')}
         </Field>
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-          <Button type="submit" busy={busy} disabled={!dirty}>
+          {/* aria-disabled, not disabled: after a save, a keyboard user's focus stays here. */}
+          <Button type="submit" busy={busy} aria-disabled={!dirty || undefined} className={dirty ? '' : 'cursor-not-allowed !bg-slate-200 !text-slate-500'}>
             {t('it.saveSettings', 'Save settings')}
           </Button>
           {dirty && (
