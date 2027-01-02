@@ -452,8 +452,10 @@ function QuestionLabel({
   const shown = useRef(label)
   useEffect(() => {
     const box = ref.current
-    // Trimmed, as a rename saves it (third review of 2027-01-02).
-    if (box && box.value.trim() === shown.current) box.value = label
+    // Untouched only: a space typed so far is typing too (sixth review of
+    // 2027-01-02). A rename writes its trimmed label back, so the box
+    // matches what's saved again after one.
+    if (box && box.value === shown.current) box.value = label
     shown.current = label
   }, [label])
   return (
@@ -479,17 +481,29 @@ function QuestionLabel({
   )
 }
 
-// After a dialog saves, until the list has been read again. A dialog opened
-// from the list before that started from what was there before the save, so
-// the save was refused as if someone else had made it (fifth review of
-// 2027-01-02). An Edit tapped meanwhile opens once the list is current.
-function useListAfterSave(q: { syncedAt: number | null; failedAt: number | null; reload: () => void }) {
+// The dialog a list's Edit opens, and the wait after a dialog saves until the
+// list has been read again. A dialog opened from the list before that
+// started from what was there before the save, so the save was refused as
+// if someone else had made it (fifth review of 2027-01-02). An Edit tapped
+// meanwhile waits and opens once the list is current; a dialog already open
+// keeps its item whatever the list does later (a reload can't close it).
+function useEditAfterSave<T extends { id: string }>(q: { data?: T[]; syncedAt: number | null; failedAt: number | null; reload: () => void }) {
   const { t } = useTranslation()
   const [savedAt, setSavedAt] = useState<number | null>(null)
+  const [editing, setEditing] = useState<T | 'new' | null>(null)
+  const [waiting, setWaiting] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
   const current = savedAt === null || (q.syncedAt !== null && q.syncedAt >= savedAt)
   const failed = !current && q.failedAt !== null && savedAt !== null && q.failedAt >= savedAt
+  useEffect(() => {
+    if (!waiting || !current || !q.data) return
+    const item = q.data.find((x) => x.id === waiting)
+    setWaiting(null)
+    if (item) setEditing((open) => open ?? item)
+  }, [waiting, current, q.data])
   const status = (
-    <>
+    // Focus comes here from Try again, which goes once the list is read.
+    <div ref={box} tabIndex={-1} className="space-y-2 outline-none">
       {/* Always there, so screen readers announce the line when it appears. */}
       <div role="status">
         {!current && !failed && (
@@ -501,13 +515,31 @@ function useListAfterSave(q: { syncedAt: number | null; failedAt: number | null;
         {failed && <Note tone="warning">{t('it.listNotUpdated', 'Your change is saved, but the list couldn’t be brought up to date, so it can’t be edited again yet.')}</Note>}
       </div>
       {failed && (
-        <Button variant="secondary" onClick={q.reload}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            box.current?.focus()
+            q.reload()
+          }}
+        >
           {t('it.tryAgain', 'Try again')}
         </Button>
       )}
-    </>
+    </div>
   )
-  return { current, saved: () => setSavedAt(Date.now()), status }
+  return {
+    editing,
+    edit: (item: T) => (current ? setEditing(item) : setWaiting(item.id)),
+    add: () => {
+      setWaiting(null)
+      setEditing('new')
+    },
+    // Another action on the list (Remove) drops an Edit still waiting.
+    cancelWaiting: () => setWaiting(null),
+    close: () => setEditing(null),
+    saved: () => setSavedAt(Date.now()),
+    status,
+  }
 }
 
 // The platform library daycares build their priority rules from (§4.3).
@@ -517,14 +549,12 @@ function TemplatesTab() {
   const { t } = useTranslation()
   const toast = useToast()
   const q = useQuery(() => backend.listTemplates())
-  // By id, so the dialog opens on the list as it is now.
-  const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [removing, setRemoving] = useState<PolicyTemplate | null>(null)
-  const list = useListAfterSave(q)
+  const list = useEditAfterSave(q)
+  const editing = list.editing
   const wait = queryFallback(q)
   if (wait) return wait
   const templates = q.data!
-  const open = editing === 'new' ? null : templates.find((x) => x.id === editing)
 
   return (
     <div className="max-w-3xl space-y-3">
@@ -534,7 +564,7 @@ function TemplatesTab() {
             ? t('it.templatesOne', '1 template. Daycare admins add templates to their priority rules.')
             : t('it.templatesCount', '{{count}} templates. Daycare admins add templates to their priority rules.', { count: templates.length })}
         </p>
-        <Button onClick={() => setEditing('new')}>{t('it.addTemplate', 'Add a template')}</Button>
+        <Button onClick={list.add}>{t('it.addTemplate', 'Add a template')}</Button>
       </div>
       {list.status}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -551,10 +581,16 @@ function TemplatesTab() {
               ))}
             </ol>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => setEditing(tpl.id)} aria-label={t('it.editTemplateFor', 'Edit {{template}}', { template: tpl.name })}>
+              <Button variant="secondary" onClick={() => list.edit(tpl)} aria-label={t('it.editTemplateFor', 'Edit {{template}}', { template: tpl.name })}>
                 {t('it.editTemplate', 'Edit')}
               </Button>
-              <Button variant="danger" onClick={() => setRemoving(tpl)} aria-label={t('it.removeTemplateFor', 'Remove {{template}}', { template: tpl.name })}>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  list.cancelWaiting()
+                  setRemoving(tpl)
+                }}
+                aria-label={t('it.removeTemplateFor', 'Remove {{template}}', { template: tpl.name })}>
                 {t('it.removeTemplate', 'Remove')}
               </Button>
             </div>
@@ -572,12 +608,13 @@ function TemplatesTab() {
           'Daycare admins add templates to their own priority rules, then reorder and rename what they added. Editing or removing a template here doesn’t change any daycare’s rules: each daycare keeps its own copy. Every change is recorded in the audit log.'
         )}
       </Note>
-      {(editing === 'new' || (open && list.current)) && (
+      {editing && (
         <TemplateDialog
-          template={open ?? null}
-          otherNames={templates.filter((x) => x.id !== open?.id).map((x) => x.name.trim().toLowerCase())}
+          key={editing === 'new' ? 'new' : editing.id}
+          template={editing === 'new' ? null : editing}
+          otherNames={templates.filter((x) => editing === 'new' || x.id !== editing.id).map((x) => x.name.trim().toLowerCase())}
           onSaved={list.saved}
-          onClose={() => setEditing(null)}
+          onClose={list.close}
         />
       )}
       {removing && (
@@ -664,7 +701,7 @@ function TemplateDialog({
   const toast = useToast()
   const [name, setName] = useState(template?.name ?? '')
   const [description, setDescription] = useState(template?.description ?? '')
-  const [tiers, setTiers] = useState<TierDraft[]>(() =>
+  const [tiers, setTiersNow] = useState<TierDraft[]>(() =>
     template ? template.tiers.map((x) => ({ ...x })) : [{ kind: 'sibling', label: defaultTierLabel(t, 'sibling') }]
   )
   const [showErrors, setShowErrors] = useState(false)
@@ -691,6 +728,13 @@ function TemplateDialog({
   const labelError = (x: TierDraft) => (x.label.trim() ? undefined : t('it.tierLabelRequired', 'Enter a label parents and staff will see.'))
   const valid = !nameError && tiers.every((x) => !labelError(x))
 
+  // While a save is on its way nothing changes: the text fields are read
+  // only (focus stays), and the tier controls wait. Whatever changed then
+  // wasn't in the save, and was lost when it closed (sixth review of
+  // 2027-01-02).
+  const setTiers = (next: TierDraft[]) => {
+    if (!inFlight.current) setTiersNow(next)
+  }
   const setTier = (i: number, patch: Partial<TierDraft>) => setTiers(tiers.map((x, k) => (k === i ? { ...x, ...patch } : x)))
   const changeKind = (i: number, kind: TierKind) => {
     const x = tiers[i]
@@ -757,7 +801,7 @@ function TemplateDialog({
     const mine = latest.current
     merge(t('it.templateName', 'Name'), mine.name, was.name, now.name, eq, (v) => v, setName)
     merge(t('it.templateDescription', 'Description'), mine.description, was.description, now.description, eq, (v) => v, setDescription)
-    merge(t('it.templateTiersShort', 'Tiers'), mine.tiers, was.tiers, now.tiers, sameTiers, tierText, (v) => setTiers(v.map((x) => ({ ...x }))))
+    merge(t('it.templateTiersShort', 'Tiers'), mine.tiers, was.tiers, now.tiers, sameTiers, tierText, (v) => setTiersNow(v.map((x) => ({ ...x }))))
     setBase(now)
     setConflict(next)
   }
@@ -766,10 +810,10 @@ function TemplateDialog({
     <Modal title={template ? t('it.editTemplateTitle', 'Edit “{{template}}”', { template: template.name }) : t('it.addTemplateTitle', 'Add a template')} onClose={close}>
       <form ref={formRef} onSubmit={save} noValidate className="space-y-4">
         <Field label={t('it.templateName', 'Name')} required error={showErrors ? nameError : undefined}>
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+          <input className={inputClass} readOnly={busy} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
         </Field>
         <Field label={t('it.templateDescription', 'Description')} hint={t('it.templateDescriptionHint', 'One line daycare admins see under the name.')}>
-          <input className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} autoComplete="off" />
+          <input className={inputClass} readOnly={busy} value={description} onChange={(e) => setDescription(e.target.value)} autoComplete="off" />
         </Field>
         <fieldset>
           <legend className="text-sm font-medium text-slate-800">{t('it.templateTiers', 'Tiers, highest priority first')}</legend>
@@ -796,7 +840,7 @@ function TemplateDialog({
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label={t('it.tierKind', 'Who it matches')}>
-                    <select className={inputClass} value={x.kind} onChange={(e) => changeKind(i, e.target.value as TierKind)}>
+                    <select className={inputClass} value={x.kind} aria-disabled={busy || undefined} onChange={(e) => changeKind(i, e.target.value as TierKind)}>
                       {TIER_KINDS.map((k) => (
                         <option key={k} value={k}>
                           {tierKindShort(t, k)}
@@ -805,7 +849,7 @@ function TemplateDialog({
                     </select>
                   </Field>
                   <Field label={t('it.tierLabel', 'Label')} required error={showErrors ? labelError(x) : undefined}>
-                    <input className={inputClass} value={x.label} onChange={(e) => setTier(i, { label: e.target.value })} autoComplete="off" />
+                    <input className={inputClass} readOnly={busy} value={x.label} onChange={(e) => setTier(i, { label: e.target.value })} autoComplete="off" />
                   </Field>
                 </div>
               </li>
@@ -847,13 +891,11 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
   const { t } = useTranslation()
   const q = useQuery(() => backend.listDaycares())
   const usersQ = useQuery(() => backend.listUsers())
-  // By id, so the dialog opens on the list as it is now.
-  const [editing, setEditing] = useState<string | 'new' | null>(null)
-  const list = useListAfterSave(q)
+  const list = useEditAfterSave(q)
+  const editing = list.editing
   const wait = queryFallback(q)
   if (wait) return wait
   const daycares = q.data!
-  const open = editing === 'new' ? null : daycares.find((x) => x.id === editing)
   const adminsOf = (id: string) =>
     (usersQ.data ?? []).filter((u) => u.grants.some((g) => g.role === 'daycare_admin' && g.daycareId === id)).map((u) => u.name)
 
@@ -865,7 +907,7 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
             ? t('it.daycaresOne', '1 daycare in the directory.')
             : t('it.daycaresCount', '{{count}} daycares in the directory.', { count: daycares.length })}
         </p>
-        <Button onClick={() => setEditing('new')}>{t('it.addDaycare', 'Add a daycare')}</Button>
+        <Button onClick={list.add}>{t('it.addDaycare', 'Add a daycare')}</Button>
       </div>
       {list.status}
       {daycares.map((d) => {
@@ -880,7 +922,7 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
                 </div>
                 {d.address && <div className="break-words text-sm text-slate-600">{d.address}</div>}
               </div>
-              <Button variant="secondary" onClick={() => setEditing(d.id)} aria-label={t('it.editDaycareFor', 'Edit {{daycare}}', { daycare: d.name })}>
+              <Button variant="secondary" onClick={() => list.edit(d)} aria-label={t('it.editDaycareFor', 'Edit {{daycare}}', { daycare: d.name })}>
                 {t('it.editDaycare', 'Edit')}
               </Button>
             </div>
@@ -928,7 +970,9 @@ function DaycaresTab({ onNameAdmin }: { onNameAdmin: () => void }) {
           'Licensed spaces set how many open spots and offers each age group can have; children already enrolled keep their places if a number goes down. Each daycare’s admin sets its priority rules and subsidy details. Every change here is recorded in the audit log.'
         )}
       </Note>
-      {(editing === 'new' || (open && list.current)) && <DaycareDialog daycare={open ?? null} onSaved={list.saved} onClose={() => setEditing(null)} />}
+      {editing && (
+        <DaycareDialog key={editing === 'new' ? 'new' : editing.id} daycare={editing === 'new' ? null : editing} onSaved={list.saved} onClose={list.close} />
+      )}
     </div>
   )
 }
@@ -1093,30 +1137,30 @@ function DaycareDialog({ daycare, onSaved, onClose }: { daycare: DaycareCard | n
     <Modal title={daycare ? t('it.editDaycareTitle', 'Edit {{daycare}}', { daycare: daycare.name }) : t('it.addDaycareTitle', 'Add a daycare')} onClose={close}>
       <form ref={formRef} onSubmit={save} noValidate className="space-y-4">
         <Field label={t('it.daycareName', 'Name')} required error={showErrors ? nameError : undefined}>
-          <input className={inputClass} value={draft.name} onChange={set('name')} autoComplete="off" />
+          <input className={inputClass} readOnly={busy} value={draft.name} onChange={set('name')} autoComplete="off" />
         </Field>
         <Field label={t('it.daycareAddress', 'Address')}>
-          <input className={inputClass} value={draft.address} onChange={set('address')} autoComplete="off" />
+          <input className={inputClass} readOnly={busy} value={draft.address} onChange={set('address')} autoComplete="off" />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('it.daycarePhone', 'Phone')}>
-            <input className={inputClass} type="tel" value={draft.phone} onChange={set('phone')} autoComplete="off" />
+            <input className={inputClass} readOnly={busy} type="tel" value={draft.phone} onChange={set('phone')} autoComplete="off" />
           </Field>
           <Field label={t('it.daycareEmail', 'Email')}>
-            <input className={inputClass} type="email" value={draft.email} onChange={set('email')} autoComplete="off" />
+            <input className={inputClass} readOnly={busy} type="email" value={draft.email} onChange={set('email')} autoComplete="off" />
           </Field>
         </div>
         <Field label={t('it.daycareHours', 'Hours')} hint={t('it.daycareHoursHint', 'For example: Mon–Fri 7:30–17:30')}>
-          <input className={inputClass} value={draft.hours} onChange={set('hours')} autoComplete="off" />
+          <input className={inputClass} readOnly={busy} value={draft.hours} onChange={set('hours')} autoComplete="off" />
         </Field>
         <Field label={t('it.daycareFees', 'Fees')} hint={t('it.daycareFeesHint', 'As parents should read them, for example: $15/day')}>
-          <input className={inputClass} value={draft.fees} onChange={set('fees')} autoComplete="off" />
+          <input className={inputClass} readOnly={busy} value={draft.fees} onChange={set('fees')} autoComplete="off" />
         </Field>
         <Field label={t('it.daycareLanguages', 'Languages')} hint={t('it.daycareLanguagesHint', 'Separate with commas, for example: Inuktitut, English')}>
-          <input className={inputClass} value={draft.languages} onChange={set('languages')} autoComplete="off" />
+          <input className={inputClass} readOnly={busy} value={draft.languages} onChange={set('languages')} autoComplete="off" />
         </Field>
         <Field label={t('it.daycareDescription', 'Description')}>
-          <textarea className={`${inputClass} min-h-20`} rows={3} value={draft.description} onChange={set('description')} />
+          <textarea className={`${inputClass} min-h-20`} readOnly={busy} rows={3} value={draft.description} onChange={set('description')} />
         </Field>
         <fieldset>
           <legend className="text-sm font-medium text-slate-800">{t('it.capacityLegend', 'Licensed spaces')}</legend>
@@ -1126,6 +1170,7 @@ function DaycareDialog({ daycare, onSaved, onClose }: { daycare: DaycareCard | n
               <Field key={g} label={groupName(t, g)} error={showErrors ? capError(g) : undefined}>
                 <input
                   className={inputClass}
+                  readOnly={busy}
                   inputMode="numeric"
                   value={draft.capacity[g]}
                   onChange={(e) => setDraft({ ...draft, capacity: { ...draft.capacity, [g]: e.target.value } })}
