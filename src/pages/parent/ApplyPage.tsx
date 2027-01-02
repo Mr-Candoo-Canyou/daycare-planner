@@ -16,6 +16,10 @@ import { usePageTitle } from '../../components/usePageTitle'
 import { NO_ANSWERS, PriorityByDaycare, type PerDaycareAnswers } from '../../components/PriorityByDaycare'
 
 const SYSTEM_IDS = ['name', 'dob', 'desiredStartDate', 'indigenous', 'sibling', 'staffChild', 'neighbourhood']
+// The test for "the same child" (00041, 00050): name, case and spaces aside, and birthday.
+const sameChildAs = (a: { name: string; dob: string }, b: { name: string; dob: string }) =>
+  a.name.trim().toLowerCase() === b.name.trim().toLowerCase() && a.dob === b.dob
+
 // Asked once per ranked daycare, in step 3 (W-1): a sibling enrolled, a
 // parent working, or living in the neighbourhood is about one daycare.
 const perDaycare = (id: string): id is PerDaycareCriterion => (PER_DAYCARE_CRITERIA as string[]).includes(id)
@@ -55,6 +59,9 @@ export function ApplyPage() {
   const childParam = params.get('child')
   // Which existing child this is for; null = a new child.
   const [forChild, setForChild] = useState<string | null>(childParam)
+  // After the server said this child is already applying: pick their
+  // "already applying" choice once My family shows it (review, 2027-01-01).
+  const [pickApplying, setPickApplying] = useState<{ name: string; dob: string } | null>(null)
   const prefilled = useRef(false)
   const [ranked, setRanked] = useState<string[]>(() => (fromDaycare ? [fromDaycare] : []))
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -105,13 +112,7 @@ export function ApplyPage() {
   // and no other record for the same child applying or with a spot (00052).
   const family = familyQ.data ?? []
   const twinBusy = (c: FamilyChild) =>
-    family.some(
-      (x) =>
-        x.childId !== c.childId &&
-        x.name.trim().toLowerCase() === c.name.trim().toLowerCase() &&
-        x.dob === c.dob &&
-        (x.applicationStatus === 'pending' || !!x.enrolledDaycareName)
-    )
+    family.some((x) => x.childId !== c.childId && sameChildAs(x, c) && (x.applicationStatus === 'pending' || !!x.enrolledDaycareName))
   const closed = family.filter((c) => c.applicationStatus === 'withdrawn' && !c.enrolledDaycareName && !twinBusy(c))
   // A child whose application to apply again is still unresolved stays a choice.
   const pending =
@@ -143,13 +144,35 @@ export function ApplyPage() {
         : NO_ANSWERS
     )
   }
+  useEffect(() => {
+    if (!pickApplying || !familyQ.data) return
+    const c = familyQ.data.find((x) => x.applicationStatus === 'pending' && x.applicationId && sameChildAs(x, pickApplying))
+    if (!c) return
+    setPickApplying(null)
+    setForChild(c.childId)
+  }, [pickApplying, familyQ.data])
+  // My family can hang on a flaky connection (12 requests); after 3 s the
+  // form goes on, and the choices arrive where a line holds their place.
+  const [stopWaiting, setStopWaiting] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setStopWaiting(true), 3000)
+    return () => clearTimeout(timer)
+  }, [])
+
   // Arriving from a child's "Apply again": fill the form once it's loaded.
   useEffect(() => {
     if (prefilled.current || !familyQ.data || !childParam) return
     prefilled.current = true
     const c = familyQ.data.find((x) => x.childId === childParam && x.applicationStatus === 'withdrawn' && !x.enrolledDaycareName) ?? null
-    setForChild(c ? c.childId : null)
-    fillFrom(c)
+    // Another record for the same child applying (00052): that's the one
+    // to add daycares to.
+    const twin = c && familyQ.data.find((x) => x.childId !== c.childId && sameChildAs(x, c) && x.applicationStatus === 'pending' && x.applicationId)
+    if (twin) {
+      setForChild(twin.childId)
+      return
+    }
+    setForChild(c && !twinBusy(c) ? c.childId : null)
+    fillFrom(c && !twinBusy(c) ? c : null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [familyQ.data, childParam])
 
@@ -169,7 +192,7 @@ export function ApplyPage() {
   // for?" (children already applying, W-3) pop in 2 s later, above a name a
   // parent may already be typing (2027-01-01). If it fails, the form goes on
   // without the choices; the server still refuses a second record.
-  if (!familyQ.data && !familyQ.error) return <Loading />
+  if (!familyQ.data && !familyQ.error && !stopWaiting) return <Loading />
   const daycares = daycaresQ.data
   // A ?daycare= that isn't one of ours is just ignored.
   const rankedIds = ranked.filter((id) => daycares.some((d) => d.id === id))
@@ -351,6 +374,7 @@ export function ApplyPage() {
       if (/already has an open application|already enrolled/.test(message ?? '')) {
         if (keptAs) removeCopy(keptAs)
         request.current = null
+        setPickApplying({ name: existing ? existing.name : childName, dob })
         familyQ.reload()
         setFailed(
           /already enrolled/.test(message)
@@ -397,6 +421,11 @@ export function ApplyPage() {
 
       <Card>
         <h2 className="mb-3 font-semibold text-arctic-800">{t('apply.childSection', '1. About your child')}</h2>
+        {!familyQ.data && !familyQ.error && (
+          <p className="mb-4 flex min-h-11 items-center text-sm text-slate-600" role="status">
+            {t('apply.checkingChildren', 'Checking for children already on file…')}
+          </p>
+        )}
         {eligible.length + applying.length > 0 && (
           <fieldset className="mb-4">
             <legend className="mb-1 text-sm font-medium text-slate-800">{t('apply.forWho', 'Who is this application for?')}</legend>

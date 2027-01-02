@@ -841,10 +841,12 @@ export function reapply(db: DB, childId: string, input: ReapplyInput, actor: str
   if (replayed) return replayed
   const child = childById(db, childId)
   // One record per child (00052): not while another record for the same
-  // child (typed in again while this one was closed) is applying or has a spot.
-  const twin = alreadyApplying(db, child.parentUserId, child.name, child.dob)
-  if (twin === 'enrolled') throw new Error('already enrolled')
-  if (twin === 'open') throw new Error('already has an open application')
+  // child (typed in again while this one was closed) has a spot or is
+  // applying, in that order, as SQL checks them.
+  const same = sameNewChild(db, child.parentUserId, child.name, child.dob)
+  const twins = db.children.filter((c) => c.id !== childId && same(c.id))
+  if (twins.some((c) => activeEnrolment(db, c.id))) throw new Error('already enrolled')
+  if (twins.some((c) => db.applications.some((a) => a.childId === c.id && a.status === 'pending'))) throw new Error('already has an open application')
   if (db.applications.some((a) => a.childId === childId && a.status !== 'withdrawn')) throw new Error('already has an open application')
   if (activeEnrolment(db, childId)) throw new Error('already enrolled')
   const ranked = input.rankedDaycareIds

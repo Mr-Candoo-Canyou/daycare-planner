@@ -660,6 +660,13 @@ describe('re-rank and re-apply (§4.2.1(5), persona review #4)', () => {
     expect(reapply(db, 'c_maata', input, 'u_leah', nowIso)).toBeTruthy()
   })
 
+  it('applying again for a child with a spot says what SQL says (00052)', () => {
+    // Her own application enrolled, with the spot: SQL's first check, "open application".
+    acceptOffer(db, 'off_maata_sk', [], 'u_leah', nowIso)
+    const input = { desiredStartDate: '2027-01-04', criteria: {}, formData: {}, rankedDaycareIds: ['dc_aakuluk'] }
+    expect(() => reapply(db, 'c_maata', input, 'u_leah', nowIso)).toThrow('already has an open application')
+  })
+
   it('a daycare added by re-ranking takes the answers given for it; the others keep theirs (W-1)', () => {
     rerankApplication(db, 'app_aput', ['dc_aakuluk', 'dc_tundra', 'dc_nanuq'], 'u_siula', nowIso, {
       staffChild: ['dc_nanuq', 'dc_tundra'],

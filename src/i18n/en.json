@@ -53,6 +53,7 @@
   "apply.cantAddInactive": "{{daycare}} marked {{child}}’s place inactive, so it can’t be added.",
   "apply.cantAddLeft": "{{child}} left {{daycare}}’s waitlist on this application, so it can’t be added to it again.",
   "apply.changeRanking": "Add daycares to {{child}}’s ranking",
+  "apply.checkingChildren": "Checking for children already on file…",
   "apply.childSection": "1. About your child",
   "apply.criteriaNote": "Priority information is self-declared and shared only with the daycares you apply to — never with funders. Each daycare applies its own verification offline.",
   "apply.dobFuture": "The date of birth can’t be in the future.",

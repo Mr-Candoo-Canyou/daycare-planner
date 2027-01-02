@@ -66,6 +66,14 @@ export function WaitlistPage() {
   // Only the children who need one age group (W-8): spots are offered per
   // age group, and a real list is long. Null: everyone.
   const [only, setOnly] = useState<AgeGroup | null>(null)
+  // A filter that stops applying (the last child needing that group left)
+  // is switched off for good, not just hidden: a new child needing it later
+  // mustn't switch it back on (review, 2027-01-01).
+  useEffect(() => {
+    const d = q.data
+    if (!only || !d) return
+    if (!(d.groups[only].capacity > 0 || d.rows.some((r) => r.groupNeeded === only))) setOnly(null)
+  }, [only, q.data])
 
   // One reorder or flag change at a time, and the next waits until the list
   // has reloaded. On a slow connection the request can finish well before
