@@ -63,6 +63,7 @@ export function WaitlistPage() {
   // after the confirm closed (2027-01-02).
   // One per room: a second room's offer mustn't lift the first's (review).
   const [sentTo, setSentTo] = useState<string[]>([])
+  const [lastSentAt, setLastSentAt] = useState(0)
   // The sheet follows the child, not the row index, so it stays right while they move.
   const [sheetFor, setSheetFor] = useState<string | null>(null)
   const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
@@ -319,7 +320,7 @@ export function WaitlistPage() {
                     <div className="text-slate-700">
                       {room.next && awaitingList(room.next.entryId) ? (
                         // The offer exists either way; "updating" only while an update can come.
-                        q.error
+                        q.failedAt !== null && q.failedAt >= lastSentAt
                           ? t('waitlist.roomOffered', 'Offer sent to {{child}}.', { child: room.next.childName })
                           : t('waitlist.roomJustOffered', 'Offer sent to {{child}}. Updating the list…', { child: room.next.childName })
                       ) : (
@@ -614,6 +615,7 @@ export function WaitlistPage() {
             await backend.makeOffer(offerTo.entryId)
             const sent = offerTo.entryId
             setSentTo((ids) => [...ids, sent])
+            setLastSentAt(Date.now())
             toast.success(
               windowDays
                 ? t('waitlist.offerSent', 'Offer sent to {{child}}’s family. They have {{days}} days to reply.', { child: offerTo.childName, days: windowDays })

@@ -658,6 +658,7 @@
   "policies.title": "Priority rules — {{daycare}}",
   "policies.tryAgain": "Try again",
   "policies.undo": "Undo",
+  "policies.undoBusy": "Not undone: your rules were changing at that moment. Change them back by hand if you need to.",
   "policies.undoFailed": "Couldn’t undo that. Check your connection and try again.",
   "policies.undone": "Change undone. Your waitlist is re-sorted.",
   "policies.updatingList": "Saved. Updating your tiers…",

@@ -75,6 +75,10 @@ export interface Query<T> {
   // The data shown is the copy kept on the phone, and no answer has come
   // since: never shown as live, however recent the copy (freshnessRule.ts).
   kept: boolean
+  // When the latest load failed, or null once one has succeeded since.
+  // `error` stays set while the next load is on its way, so a page waiting
+  // for a load after a change compares this with the change's time.
+  failedAt: number | null
 }
 
 // Minimal data hook: re-runs on backend change events (store mutations,
@@ -101,11 +105,12 @@ export function useQuery<T>(
 ): Query<T> {
   const keep = backend.mode === 'supabase' ? options.keep : undefined
   const prefetched = backend.mode === 'supabase' ? options.prefetched : undefined
-  const [state, setState] = useState<{ data?: T; error: string | null; loading: boolean; syncedAt: number | null; kept: boolean }>({
+  const [state, setState] = useState<{ data?: T; error: string | null; loading: boolean; syncedAt: number | null; kept: boolean; failedAt: number | null }>({
     error: null,
     loading: true,
     syncedAt: null,
     kept: false,
+    failedAt: null,
   })
   const [tick, setTick] = useState(0)
   const reload = useCallback(() => setTick((t) => t + 1), [])
@@ -151,7 +156,7 @@ export function useQuery<T>(
     const showCopy = () => {
       if (!current || !keep) return
       const copy = readCopy<T>(keep)
-      if (copy) setState((s) => (s.data === undefined ? { data: copy.data, error: null, loading: true, syncedAt: copy.at, kept: true } : s))
+      if (copy) setState((s) => (s.data === undefined ? { data: copy.data, error: null, loading: true, syncedAt: copy.at, kept: true, failedAt: s.failedAt } : s))
     }
     if (keep && unreachable()) showCopy()
     const stopListening = keep ? onUnreachable(showCopy) : undefined
@@ -164,7 +169,7 @@ export function useQuery<T>(
         if (!current) return
         // When it answered, not when this page took it (the freshness rule).
         const at = taken?.answeredAt() ?? Date.now()
-        setState({ data, error: null, loading: false, syncedAt: at, kept: false })
+        setState({ data, error: null, loading: false, syncedAt: at, kept: false, failedAt: null })
         if (keep) writeCopy(keep, data, { since, at })
       },
       (e: Error) => {
@@ -173,8 +178,8 @@ export function useQuery<T>(
         setState((s) => {
           const copy = s.data === undefined && keep ? readCopy<T>(keep) : null
           return copy
-            ? { data: copy.data, error: e.message, loading: false, syncedAt: copy.at, kept: true }
-            : { ...s, error: e.message, loading: false }
+            ? { data: copy.data, error: e.message, loading: false, syncedAt: copy.at, kept: true, failedAt: Date.now() }
+            : { ...s, error: e.message, loading: false, failedAt: Date.now() }
         })
       }
     )
@@ -185,5 +190,5 @@ export function useQuery<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick, ...deps])
 
-  return { data: state.data, error: state.error, loading: state.loading, reload: retry, syncedAt: state.syncedAt, kept: state.kept }
+  return { data: state.data, error: state.error, loading: state.loading, reload: retry, syncedAt: state.syncedAt, kept: state.kept, failedAt: state.failedAt }
 }

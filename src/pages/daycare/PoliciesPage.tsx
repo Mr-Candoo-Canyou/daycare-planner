@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
@@ -55,6 +55,14 @@ export function PoliciesPage() {
     if (savedAt !== null && !awaitingList) setSavedAt(null)
   }, [savedAt, awaitingList])
   const busy = saving || awaitingList
+  // For Undo, whose toast keeps the closure of the render it was made in;
+  // a save sets it at once, before React renders (a rename saved on blur
+  // just before Undo is tapped).
+  const busyRef = useRef(false)
+  busyRef.current = busy
+  // Only a load that failed after the save: an earlier failure stays in
+  // `error` while the save's reload is on its way (review of 2027-01-02).
+  const reloadFailed = awaitingList && tiersQ.failedAt !== null && tiersQ.failedAt >= savedAt
 
   if (!daycareId || !session) return null
   // Every rules change builds on the current list, so nothing is editable
@@ -71,16 +79,26 @@ export function PoliciesPage() {
   const save = (next: PlainTier[]) =>
     backend.saveTiers(daycareId, next.map(({ kind, label, description }) => ({ kind, label, description })))
 
+  // Undo saves the list from before its change. So only the latest change
+  // has one (the rules toasts share a key, and a newer one replaces the
+  // older), and never while a save or its reload is under way: an older
+  // Undo, or one tapped while a rename saved, used to throw away the changes
+  // made since (review of 2027-01-02).
   const undoAction = (previous: PlainTier[]) => ({
     label: t('policies.undo', 'Undo'),
     onClick: async () => {
+      if (busyRef.current) {
+        toast.info(t('policies.undoBusy', 'Not undone: your rules were changing at that moment. Change them back by hand if you need to.'), { key: 'policies' })
+        return
+      }
+      busyRef.current = true
       setSaving(true)
       try {
         await save(previous)
         setSavedAt(Date.now())
-        toast.info(t('policies.undone', 'Change undone. Your waitlist is re-sorted.'))
+        toast.info(t('policies.undone', 'Change undone. Your waitlist is re-sorted.'), { key: 'policies' })
       } catch {
-        toast.error(t('policies.undoFailed', 'Couldn’t undo that. Check your connection and try again.'))
+        toast.error(t('policies.undoFailed', 'Couldn’t undo that. Check your connection and try again.'), { key: 'policies' })
       } finally {
         setSaving(false)
       }
@@ -90,13 +108,14 @@ export function PoliciesPage() {
   // Saves straight away (no dialog), then offers Undo.
   const saveNow = async (next: PlainTier[], done: string) => {
     const previous = asPlain(tiers)
+    busyRef.current = true
     setSaving(true)
     try {
       await save(next)
       setSavedAt(Date.now())
-      toast.success(done, { action: undoAction(previous) })
+      toast.success(done, { action: undoAction(previous), key: 'policies' })
     } catch {
-      toast.error(t('policies.saveFailed', 'Your rules didn’t change: that didn’t save. Check your connection and try again.'))
+      toast.error(t('policies.saveFailed', 'Your rules didn’t change: that didn’t save. Check your connection and try again.'), { key: 'policies' })
     } finally {
       setSaving(false)
     }
@@ -240,19 +259,19 @@ export function PoliciesPage() {
 
       {/* Always there, so screen readers announce the line when it appears. */}
       <div role="status">
-        {awaitingList && !tiersQ.error && (
+        {awaitingList && !reloadFailed && (
           <p className="mb-3 flex items-center gap-2 text-base text-slate-700">
             <Spinner className="size-4 text-arctic-700" />
             {t('policies.updatingList', 'Saved. Updating your tiers…')}
           </p>
         )}
-        {awaitingList && tiersQ.error && (
+        {reloadFailed && (
           <Note tone="warning" className="mb-3">
             {t('policies.savedNotShown', 'Your change is saved, but the list couldn’t be brought up to date, so the tiers can’t be changed again yet.')}
           </Note>
         )}
       </div>
-      {awaitingList && tiersQ.error && (
+      {reloadFailed && (
         <Button variant="secondary" className="mb-3" onClick={tiersQ.reload}>
           {t('policies.tryAgain', 'Try again')}
         </Button>
@@ -373,7 +392,7 @@ export function PoliciesPage() {
             await save(pending.next)
             setSavedAt(Date.now())
             if (pending.clearCustom) setCustomLabel('')
-            toast.success(pending.done, { action: undoAction(previous) })
+            toast.success(pending.done, { action: undoAction(previous), key: 'policies' })
           }}
           onClose={() => setPending(null)}
         >

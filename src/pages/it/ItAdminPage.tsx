@@ -210,6 +210,8 @@ function FormTab() {
     if (savedAt !== null && !awaitingForm) setSavedAt(null)
   }, [savedAt, awaitingForm])
   const busy = saving || awaitingForm
+  // Only a load that failed after the save (as on the rules page).
+  const reloadFailed = awaitingForm && q.failedAt !== null && q.failedAt >= savedAt
   // The editor saves whole field lists, so it waits for the real one.
   const wait = queryFallback(q)
   if (wait) return wait
@@ -260,19 +262,19 @@ function FormTab() {
     <Card className="max-w-2xl">
       {/* Always there, so screen readers announce the line when it appears. */}
       <div role="status">
-        {awaitingForm && !q.error && (
+        {awaitingForm && !reloadFailed && (
           <p className="mb-3 flex items-center gap-2 text-base text-slate-700">
             <Spinner className="size-4 text-arctic-700" />
             {t('it.formUpdating', 'Saved. Updating the form…')}
           </p>
         )}
-        {awaitingForm && q.error && (
+        {reloadFailed && (
           <Note tone="warning" className="mb-3">
             {t('it.formSavedNotShown', 'Your change is saved, but the form couldn’t be brought up to date, so it can’t be changed again yet.')}
           </Note>
         )}
       </div>
-      {awaitingForm && q.error && (
+      {reloadFailed && (
         <Button variant="secondary" className="mb-3" onClick={q.reload}>
           {t('it.tryAgain', 'Try again')}
         </Button>

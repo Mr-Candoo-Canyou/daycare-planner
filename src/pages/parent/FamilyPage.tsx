@@ -1007,11 +1007,12 @@ function ChildCard({
   onRerankOpened,
   twinApplying = false,
   settings,
-  refreshFailed = false,
+  failedAt = null,
 }: {
   settings: Query<Settings>
-  // The family's latest load failed: an update won't come by itself.
-  refreshFailed?: boolean
+  // When the family's latest load failed (Query.failedAt): after a change,
+  // an update won't come by itself then.
+  failedAt?: number | null
   child: FamilyChild
   highlighted?: boolean
   estimatesNote?: boolean
@@ -1051,13 +1052,16 @@ function ChildCard({
   // card went on showing what was just answered or left, with its buttons,
   // for about 2 s (2027-01-02). `stillOld` says whether the card's data
   // predates the change. At most 15 s, in case the server saw it otherwise.
-  const [stillOld, setStillOld] = useState<((c: FamilyChild) => boolean) | null>(null)
-  // Not while the page says the family couldn't be brought up to date: the
-  // card shows what it has, marked by the page (review of 2027-01-02).
-  const updating = stillOld !== null && !refreshFailed && stillOld(child)
-  const waitFor = (test: (c: FamilyChild) => boolean) => setStillOld(() => test)
+  const [stillOld, setStillOld] = useState<{ test: (c: FamilyChild) => boolean; at: number } | null>(null)
+  // Not once a load after the change has failed: the card shows what it has,
+  // marked by the page's note. A failure from before the change doesn't
+  // count; the reload the change started is still on its way (reviews of
+  // 2027-01-02).
+  const failedSince = stillOld !== null && failedAt !== null && failedAt >= stillOld.at
+  const updating = stillOld !== null && !failedSince && stillOld.test(child)
+  const waitFor = (test: (c: FamilyChild) => boolean) => setStillOld({ test, at: Date.now() })
   useEffect(() => {
-    if (stillOld && !stillOld(child)) setStillOld(null)
+    if (stillOld && !stillOld.test(child)) setStillOld(null)
   }, [child, stillOld])
   useEffect(() => {
     if (!stillOld) return
@@ -1425,7 +1429,7 @@ export function FamilyPage() {
             key={c.childId}
             child={c}
             settings={settings}
-            refreshFailed={!!family.error}
+            failedAt={family.failedAt}
             highlighted={!!highlight && c.applicationId === highlight}
             estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
             openRerank={rerankFor?.child === c.childId && c.applicationStatus === 'pending' ? rerankFor.add : undefined}
