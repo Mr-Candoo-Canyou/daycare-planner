@@ -2,15 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../../auth'
-import { backend, firstRead, useQuery } from '../../backend'
+import { backend, firstRead, useQuery, type Query } from '../../backend'
 import type { FamilyChild, InactivePlace, OfferView, PositionRow, SessionInfo } from '../../backend/types'
 import { withFamilyDefaults } from '../../backend/familyDefaults'
 import { TimeLeft, useDeadlineWhen } from '../../components/Deadline'
 import { LiveView } from '../../components/Freshness'
-import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Loading, Modal, Note, queryFallback, SectionTitle, SheetAction, telHref, useToast } from '../../components/ui'
+import { Badge, Button, buttonClass, Card, Checkbox, ConfirmDialog, EmptyState, Loading, Modal, Note, queryFallback, SectionTitle, SheetAction, Spinner, telHref, useToast } from '../../components/ui'
 import { ageGroupNeeded, iqaluitDate } from '../../domain/waitlist'
 import { PER_DAYCARE_CRITERIA } from '../../domain/types'
-import type { AgeGroup } from '../../domain/types'
+import type { AgeGroup, Settings } from '../../domain/types'
 import { PriorityByDaycare, type PerDaycareAnswers } from '../../components/PriorityByDaycare'
 import { groupNameWithAges } from '../../components/Availability'
 import { formatDate, formatDay, formatWeekdayDate, timeLeft } from '../../i18n/dates'
@@ -46,10 +46,24 @@ interface Accepted {
 // before the parent confirms: lists ranked below this daycare always go,
 // higher ones go unless kept on the holding fee, and offers on lists that
 // go are cancelled. Afterwards the dialog says what happens next.
-function OfferModal({ offer, child, onClose }: { offer: OfferView; child: FamilyChild; onClose: () => void }) {
+// `settings`: the page's, loaded with the family, so the dialog opens on the
+// decision rather than on a wait for the fee (2 s on Slow 3G, 2027-01-02).
+// `onAccepted`: the card shows it's updating until the family reloads.
+function OfferModal({
+  offer,
+  child,
+  settings,
+  onAccepted,
+  onClose,
+}: {
+  offer: OfferView
+  child: FamilyChild
+  settings: Query<Settings>
+  onAccepted: () => void
+  onClose: () => void
+}) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language
-  const settings = useQuery(() => backend.getSettings())
   const daycares = useQuery(() => backend.listDaycares())
   // Opt-in (Will, 2026-12-11): no higher-ranked list is kept, and no holding
   // fee is charged, unless the parent ticks one.
@@ -96,6 +110,7 @@ function OfferModal({ offer, child, onClose }: { offer: OfferView; child: Family
     }
     inFlight.current = false
     setBusy(false)
+    onAccepted()
     setDone({
       kept: kept.map((e) => e.daycareName),
       left: leaving.map((e) => e.daycareName),
@@ -264,7 +279,19 @@ type Pending =
   | { kind: 'stopFee' }
   | { kind: 'renewFee' }
 
-function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending: Pending; onClose: () => void }) {
+function ChildConfirm({
+  child,
+  pending,
+  settings,
+  onDeclined,
+  onClose,
+}: {
+  child: FamilyChild
+  pending: Pending
+  settings: Query<Settings>
+  onDeclined: (offerId: string) => void
+  onClose: () => void
+}) {
   const { t, i18n } = useTranslation()
   const toast = useToast()
   const name = child.name
@@ -273,7 +300,7 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
     case 'rerank':
       return <RerankDialog child={child} add={pending.add} onClose={onClose} />
     case 'renewFee':
-      return <RenewFeeDialog child={child} onClose={onClose} />
+      return <RenewFeeDialog child={child} settings={settings} onClose={onClose} />
     case 'decline': {
       // Declining takes the child off that daycare's list, like leaving it
       // (Will, 2026-12-17). Other lists are untouched.
@@ -287,6 +314,7 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
           tone="danger"
           onConfirm={async () => {
             await backend.declineOffer(pending.offer.id)
+            onDeclined(pending.offer.id)
             toast.success(t('offer.declinedLeftToast', 'You declined the spot at {{daycare}}. {{child}} is off its waitlist.', { daycare, child: name }))
           }}
           onClose={onClose}
@@ -391,11 +419,10 @@ function ChildConfirm({ child, pending, onClose }: { child: FamilyChild; pending
 // Renewing the holding fee (SPEC §4.2.4): another year from the end of the
 // current one, so renewing early loses nothing and renewing late gains
 // nothing (both backends). Payment is simulated, as at acceptance.
-function RenewFeeDialog({ child, onClose }: { child: FamilyChild; onClose: () => void }) {
+function RenewFeeDialog({ child, settings, onClose }: { child: FamilyChild; settings: Query<Settings>; onClose: () => void }) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language
   const toast = useToast()
-  const settings = useQuery(() => backend.getSettings())
   const fee = child.holdingFee
   // A refresh can take the fee away while this is open (it lapsed, or its
   // last kept place went): close rather than renew something that's gone.
@@ -962,7 +989,9 @@ function ChildCard({
   openRerank,
   onRerankOpened,
   twinApplying = false,
+  settings,
 }: {
+  settings: Query<Settings>
   child: FamilyChild
   highlighted?: boolean
   estimatesNote?: boolean
@@ -985,6 +1014,11 @@ function ChildCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRerank])
   const [managing, setManaging] = useState(false)
+  // The offer just accepted or declined here, while the family's reload is
+  // on its way: on Slow 3G the card went on showing it, with its Accept and
+  // Decline, for about 2 s after the answer went through (2027-01-02).
+  const [answered, setAnswered] = useState<string | null>(null)
+  const updating = answered !== null && child.offers.some((o) => o.id === answered)
   const held = child.positions.filter((p) => p.heldByFee).map((p) => p.daycareName)
   const canManage = child.positions.length > 0 || !!child.holdingFee
 
@@ -1013,6 +1047,13 @@ function ChildCard({
         )}
       </div>
 
+      {updating ? (
+        <p role="status" className="mt-3 flex items-center gap-2 text-base text-slate-700">
+          <Spinner className="size-4 text-arctic-700" />
+          {t('family.updatingAfterAnswer', 'Updating {{child}}’s places…', { child: firstName(child) })}
+        </p>
+      ) : (
+      <>
       <LeadSentence child={child} />
       <EnrolledNext child={child} />
 
@@ -1136,6 +1177,8 @@ function ChildCard({
           </Link>
         </div>
       )}
+      </>
+      )}
 
       {managing && (
         <ManageSheet
@@ -1147,11 +1190,15 @@ function ChildCard({
           onClose={() => setManaging(false)}
         />
       )}
-      {offerModal && <OfferModal offer={offerModal} child={child} onClose={() => setOfferModal(null)} />}
+      {offerModal && (
+        <OfferModal offer={offerModal} child={child} settings={settings} onAccepted={() => setAnswered(offerModal.id)} onClose={() => setOfferModal(null)} />
+      )}
       {pending && (
         <ChildConfirm
           child={child}
           pending={pending}
+          settings={settings}
+          onDeclined={setAnswered}
           onClose={() => {
             // Opened from a link, there's no button to return focus to.
             if (pending.kind === 'rerank' && pending.fromLink) document.getElementById(`child-${child.childId}`)?.focus()
@@ -1248,6 +1295,8 @@ export function FamilyPage() {
     keep: session ? `family:${session.userId}` : undefined,
     prefetched: session ? firstRead.family(session.userId) : undefined,
   })
+  // The holding fee, for the offer and renewal dialogs: loaded with the page.
+  const settings = useQuery(() => backend.getSettings(), [], { prefetched: firstRead.settings() })
   usePageTitle(t('family.title', 'My family'))
   const location = useLocation()
   const navigate = useNavigate()
@@ -1326,6 +1375,7 @@ export function FamilyPage() {
           <ChildCard
             key={c.childId}
             child={c}
+            settings={settings}
             highlighted={!!highlight && c.applicationId === highlight}
             estimatesNote={c === children.find((x) => x.applicationId && x.positions.length > 0)}
             openRerank={rerankFor?.child === c.childId && c.applicationStatus === 'pending' ? rerankFor.add : undefined}

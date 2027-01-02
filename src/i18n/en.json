@@ -229,6 +229,7 @@
   "family.stopFeeTitle": "Stop the holding fee?",
   "family.stopFeeToast": "Holding fee stopped. {{child}} is off the waitlists it kept.",
   "family.title": "My family",
+  "family.updatingAfterAnswer": "Updating {{child}}’s places…",
   "family.waitlisted": "On waitlists",
   "family.withdrawBody": "{{child}} comes off every waitlist right away: {{daycares}}.",
   "family.withdrawCancel": "Keep the application",

@@ -23,6 +23,8 @@ export const firstRead = {
   family: (userId: string) => `family:${userId}`,
   notifications: (userId: string) => `notifications:${userId}`,
   details: (userId: string) => `details:${userId}`,
+  // Not anyone's: the network's settings (the holding fee, for My family).
+  settings: () => 'settings',
 }
 
 // Called once, as the app opens at `pathname` (main.tsx). Production only,
@@ -42,7 +44,10 @@ export function startFirstReads(pathname: string): void {
   window.addEventListener('online', clearPrefetched)
   onUnreachable(clearPrefetched)
   prefetch(firstRead.unread(who), () => backend.unreadCount())
-  if (pathname === '/family') prefetch(firstRead.family(who), () => backend.getFamily())
+  if (pathname === '/family') {
+    prefetch(firstRead.family(who), () => backend.getFamily())
+    prefetch(firstRead.settings(), () => backend.getSettings())
+  }
   else if (pathname === '/notifications') prefetch(firstRead.notifications(who), () => backend.listMyNotifications())
   else if (pathname === '/account') prefetch(firstRead.details(who), () => backend.getMyDetails())
 }
