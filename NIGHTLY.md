@@ -206,7 +206,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] **An independent review of `00055` and the review fixes** (`a6f45b1..371e4c7`): the dialogs task ran alongside the review above, so nobody else had read it. Done 2027-01-02 (see the log).
 - [x] The IT dialogs open on the list as read after one's own save (the fifth review's nit). Done 2027-01-02 (see the log).
 - [x] A sixth independent review (`371e4c7..5b984f3`). Done 2027-01-02 (see the log).
-- [ ] **System settings across two IT administrators** (found 2027-01-02 by the sixth review, reproduced): the save sends every field whose draft differs from `saved`, and `saved` follows background reloads, so a field another administrator changed since the form loaded (and this one didn't touch) is sent back with the old value. Verified: grace days set to 5 elsewhere went back to 3 when this administrator changed the offer window. Compare against the values the form was loaded with, and send only what this administrator changed (`ItAdminPage.tsx`, `SettingsTab`).
+- [x] **System settings across two IT administrators** (found 2027-01-02 by the sixth review). Done 2027-01-02 (see the log).
 - [ ] **Your details on two devices** (found 2027-01-02, from reading): the save writes name, mobile and all three channels from the page as it loaded (`AccountPage.tsx` → `saveMyDetails`), so a parent who turned SMS off on the phone gets it back on when an older laptop tab saves a name fix. Send only what changed, or refuse a save built on older details, in both backends.
 - [ ] **Re-ranking on two devices** (found 2027-01-02, from reading): `rerank_application` rewrites every rank from the order on screen, so a reorder made on the other device is lost (added or left daycares are checked by the server already). Rare; same remedy as `00053` if it's worth it.
 ## Later
@@ -245,6 +245,12 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2027-01-02, System settings across two IT administrators** (found by the sixth review; production) (end-of-week, Saturday morning).
+  - **Before** (the reviewer's script, fake Supabase): Will's settings form loaded with grace days 3; another administrator set them to 5; a reload brought the 5 in, but the form kept showing 3 (and "Not saved yet", about a change nobody here made). Will changed the offer window to 10 and saved: the save sent `{offer_window_days: 10, grace_days: 3}`, putting the other administrator's grace period back. Grace days decide when a family's kept places are released.
+  - **Now:** a field this administrator hasn't touched follows the saved value when a reload brings a newer one; a field they've typed in keeps what they typed. The save already sent only fields that differ from what's saved, so it now sends only this administrator's changes.
+  - **After:** the same run sends `{offer_window_days: 10}` and the grace period stays 5; with grace typed as 9 while another administrator changed both, the box keeps 9, the offer window shows their 12, and the save sends only `{grace_days: 9}`; an untouched form shows the new value with Save off and no "Not saved yet". The build before fails all three. No page errors.
+  - **Checks:** `npm test` 152, demo and Supabase builds, i18n extract (825). Walk at 390 px and 1280 px (the settings tab included): 108 steps, none overflow, console errors 0, tap targets unchanged (54 of 946).
 
 - **2027-01-02, Fixes from a sixth independent review** (end-of-week, Saturday morning).
   - **Why:** `dd54094` and `5b984f3` (the fifth review's fixes and the dialogs' wait) were unreviewed. A fresh agent ran them against a fake Supabase and the demo, with the build before for comparison. **Nothing serious.** Fixed, each reproduced by its script (`tabs.cjs`) before and rerun after:

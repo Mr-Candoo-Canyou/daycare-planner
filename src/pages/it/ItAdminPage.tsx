@@ -84,6 +84,22 @@ function SettingsForm({ saved }: { saved: Settings }) {
   const [errors, setErrors] = useState<Partial<Record<keyof Settings, string>>>({})
   const [busy, setBusy] = useState(false)
   const form = useRef<HTMLFormElement>(null)
+  // A field this administrator hasn't touched follows the saved value when
+  // a reload brings a newer one (another administrator's save). It used to
+  // keep the value from when the form loaded, so the next Save sent it back
+  // over theirs, and the form said "Not saved yet" about a change nobody
+  // here made (sixth review of 2027-01-02). Save sends only what differs.
+  const shown = useRef(toDraft(saved))
+  useEffect(() => {
+    const before = shown.current
+    const now = toDraft(saved)
+    shown.current = now
+    setDraft((d) => {
+      const next = { ...d }
+      for (const k of settingKeys) if (d[k] === before[k]) next[k] = now[k]
+      return next
+    })
+  }, [saved])
   const dirty = settingKeys.some((k) => draft[k].trim() !== String(saved[k]))
 
   const parse = (): { values: Settings | null; errors: Partial<Record<keyof Settings, string>> } => {
