@@ -593,8 +593,8 @@ its buttons live:
 **Still open:** two admins of one daycare editing priority rules at the
 same moment replace each other's lists (*Later*). Moves and flags on the
 waitlist already held their buttons until the reload (2026-12-22); a note
-is added with a toast and shows in the row after the reload (notes are only
-ever added, so nothing can be lost).
+now shows in its row as soon as it's saved, instead of only after the
+reload (which invited a duplicate).
 
 ## Re-running this audit
 

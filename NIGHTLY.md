@@ -198,6 +198,7 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - [x] **The application form editor: the same** (IT; found 2027-01-02). Done 2027-01-02 (see the log).
 - [x] Fix what a third independent review (`78227f3..4bc3b0d`) found. Done 2027-01-02 (see the log).
 - [x] Priority rules with the keyboard: focus stays on the arrow through a save. Done 2027-01-02 (see the log).
+- [x] A waitlist note shows as soon as it's saved. Done 2027-01-02 (see the log).
 ## Later
 
 - Narrow staff's direct read of `public.children` once Will answers the retention question. `children_select` lets staff read whole rows (every criterion, `form_data`, `parent_user_id`) for any child ever on their list, including after the family leaves, because `app.daycare_knows_child()` ignores the place's status. Since 2026-12-25 the page reads applicants only through `daycare_applicant()` (`00013`, active places only), and the adapter has no daycare-side `from('children')`, so dropping `app.daycare_knows_child(id)` from the policy (or limiting it to active places, or to a retention window) breaks nothing on the page. `npm run test:db` must pass.
@@ -234,6 +235,11 @@ Ordered by `docs/UX-AUDIT.md` (UX-# numbers refer to its findings). To check UI 
 - Should daycares see the parent's name and contact details for children on their list? The applicant view (2026-12-25) shows the child's details, declared criteria and form answers, but not who the parents are or how to reach them; SPEC §4.3 doesn't say. Today a daycare reaches a family only through an offer. (Asked 2026-12-25.)
 
 ## Log
+
+- **2027-01-02, A waitlist note shows as soon as it's saved** (production; end-of-week).
+  - **Before** (the director harness, every answer 2 s late): after "Save note", the dialog closed with "Note added for Rhoda Pitseolak." and her row went without the note until the reload, about 2 s; a director who thought it hadn't taken could add it again, a duplicate (notes are only ever added, so nothing was lost).
+  - **Now:** the page keeps the notes just saved and shows them in their row until the reloaded list has them (matched on the text, which both backends store as the page sends it), then forgets them. After: shown once at once, once after the reload, at both widths; in the demo, once.
+  - **Checks:** `npm test` 148, `npm ci`, demo and Supabase builds, i18n extract (807). Walk at 390 px and 1280 px (the note dialog included): 108 steps, none overflow, console errors 0, tap targets unchanged.
 
 - **2027-01-02, Priority rules with the keyboard: focus stays on the arrow through a save** (pre-existing, longer since tonight) (end-of-week).
   - **Before:** pressing Enter on a tier's ↑ or ↓ disabled the focused button, so focus fell to the page; and every save replaces the tiers (`set_daycare_tiers` deletes and re-inserts them, new ids), so the rows were drawn anew when the list came back. Since tonight's fix the arrows stay disabled a round trip longer.

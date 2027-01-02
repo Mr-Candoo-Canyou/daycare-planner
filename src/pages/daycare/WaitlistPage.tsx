@@ -67,6 +67,10 @@ export function WaitlistPage() {
   // The sheet follows the child, not the row index, so it stays right while they move.
   const [sheetFor, setSheetFor] = useState<string | null>(null)
   const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
+  // Notes just saved, shown in their row until the reloaded list has them:
+  // on Slow 3G the row went without the new note for ~2 s after "Note
+  // added", inviting a second, duplicate one (2027-01-02).
+  const [justNoted, setJustNoted] = useState<{ entryId: string; body: string }[]>([])
   const [ineligibleFor, setIneligibleFor] = useState<WaitlistRow | null>(null)
   const [applicantFor, setApplicantFor] = useState<WaitlistRow | null>(null)
   // Only the children who need one age group (W-8): spots are offered per
@@ -106,6 +110,16 @@ export function WaitlistPage() {
   }, [])
 
   const data = q.data
+  const notesFor = (row: WaitlistRow) => [
+    ...row.notes,
+    ...justNoted.filter((n) => n.entryId === row.entryId && !row.notes.includes(n.body)).map((n) => n.body),
+  ]
+  useEffect(() => {
+    if (!data || justNoted.length === 0) return
+    const waiting = justNoted.filter((n) => data.rows.some((r) => r.entryId === n.entryId && !r.notes.includes(n.body)))
+    if (waiting.length < justNoted.length) setJustNoted(waiting)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data])
   // Those the list doesn't show an offer for yet.
   const awaitingList = (entryId: string) => sentTo.includes(entryId) && !!data?.rows.some((r) => r.entryId === entryId && !r.hasOpenOffer)
   const stillAwaited = sentTo.filter(awaitingList)
@@ -450,7 +464,7 @@ export function WaitlistPage() {
                           {ageLabel[row.ageGroup]} · {t('waitlist.addedOn', 'added {{date}}', { date: formatDate(row.dateAdded, lang) })}
                         </p>
                         <RowStatus row={row} offerable={data.groups[row.groupNeeded].capacity > 0} />
-                        <RowNotes notes={row.notes} />
+                        <RowNotes notes={notesFor(row)} />
                       </div>
                       <Button
                         variant="ghost"
@@ -502,7 +516,7 @@ export function WaitlistPage() {
                         >
                           {row.childName}
                         </button>
-                        <RowNotes notes={row.notes} />
+                        <RowNotes notes={notesFor(row)} />
                       </td>
                       <td className="py-2 pr-3">{ageLabel[row.ageGroup]}</td>
                       <td className="py-2 pr-3 text-slate-800">{tierName(row)}</td>
@@ -640,7 +654,9 @@ export function WaitlistPage() {
         </ConfirmDialog>
       )}
 
-      {noteFor && <NoteDialog row={noteFor} onClose={() => setNoteFor(null)} />}
+      {noteFor && (
+        <NoteDialog row={noteFor} onSaved={(body) => setJustNoted((ns) => [...ns, { entryId: noteFor.entryId, body }])} onClose={() => setNoteFor(null)} />
+      )}
       {ineligibleFor && <IneligibleDialog row={ineligibleFor} onClose={() => setIneligibleFor(null)} />}
       {applicantFor && <ApplicantDialog row={applicantFor} tierName={tierName(applicantFor)} onClose={() => setApplicantFor(null)} />}
       </LiveView>
@@ -970,7 +986,7 @@ function ApplicantDialog({ row, tierName, onClose }: { row: WaitlistRow; tierNam
 }
 
 
-function NoteDialog({ row, onClose }: { row: WaitlistRow; onClose: () => void }) {
+function NoteDialog({ row, onSaved, onClose }: { row: WaitlistRow; onSaved: (body: string) => void; onClose: () => void }) {
   const { t } = useTranslation()
   const toast = useToast()
   const [text, setText] = useState('')
@@ -1000,6 +1016,7 @@ function NoteDialog({ row, onClose }: { row: WaitlistRow; onClose: () => void })
       setFailed(true)
       return
     }
+    onSaved(body)
     toast.success(t('waitlist.noteSaved', 'Note added for {{child}}.', { child: row.childName }))
     onClose()
   }
