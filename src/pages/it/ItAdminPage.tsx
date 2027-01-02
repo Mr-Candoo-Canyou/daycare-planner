@@ -268,6 +268,9 @@ function FormTab() {
   const rename = (i: number, input: HTMLTextAreaElement) => {
     const f = fields[i]
     const label = input.value.trim()
+    // The box shows what's saved (a phone keyboard leaves a space after a
+    // suggested word), so it goes on following newer labels (QuestionLabel).
+    input.value = label || input.value
     if (label === f.label) return
     if (!label) {
       input.value = f.label
@@ -449,7 +452,8 @@ function QuestionLabel({
   const shown = useRef(label)
   useEffect(() => {
     const box = ref.current
-    if (box && box.value === shown.current) box.value = label
+    // Trimmed, as a rename saves it (third review of 2027-01-02).
+    if (box && box.value.trim() === shown.current) box.value = label
     shown.current = label
   }, [label])
   return (
@@ -626,6 +630,11 @@ function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTem
   const [conflict, setConflict] = useState<Conflict | null>(null)
   const inFlight = useRef(false)
   const formRef = useRef<HTMLFormElement>(null)
+  // The fields as they are now, for a refusal to merge with: they stay
+  // editable while a save is on its way, and what was typed meanwhile
+  // counts (third review of 2027-01-02).
+  const latest = useRef({ name, description, tiers })
+  latest.current = { name, description, tiers }
 
   const trimmed = name.trim()
   const nameError = !trimmed
@@ -698,9 +707,10 @@ function TemplateDialog({ template, otherNames, onClose }: { template: PolicyTem
       } else if (!same(mine, theirs)) next.kept.push({ field, theirs: show(theirs) })
     }
     const eq = (a: string, b: string) => a === b
-    merge(t('it.templateName', 'Name'), name, was.name, now.name, eq, (v) => v, setName)
-    merge(t('it.templateDescription', 'Description'), description, was.description, now.description, eq, (v) => v, setDescription)
-    merge(t('it.templateTiersShort', 'Tiers'), tiers, was.tiers, now.tiers, sameTiers, tierText, (v) => setTiers(v.map((x) => ({ ...x }))))
+    const mine = latest.current
+    merge(t('it.templateName', 'Name'), mine.name, was.name, now.name, eq, (v) => v, setName)
+    merge(t('it.templateDescription', 'Description'), mine.description, was.description, now.description, eq, (v) => v, setDescription)
+    merge(t('it.templateTiersShort', 'Tiers'), mine.tiers, was.tiers, now.tiers, sameTiers, tierText, (v) => setTiers(v.map((x) => ({ ...x }))))
     setBase(now)
     setConflict(next)
   }
@@ -929,6 +939,10 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
   const [conflict, setConflict] = useState<Conflict | null>(null)
   const inFlight = useRef(false)
   const formRef = useRef<HTMLFormElement>(null)
+  // The fields as they are now, for a refusal to merge with (as in the
+  // template dialog; third review of 2027-01-02).
+  const latest = useRef(draft)
+  latest.current = draft
   const set = (k: Exclude<keyof DaycareDraft, 'capacity'>) => (e: { target: { value: string } }) => setDraft({ ...draft, [k]: e.target.value })
 
   const nameError = !draft.name.trim() ? t('it.daycareNameRequired', 'Enter the daycare’s name.') : undefined
@@ -993,7 +1007,8 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
     }
     const old = toDaycareDraft(was)
     const theirs = toDaycareDraft(now)
-    const next: DaycareDraft = { ...draft, capacity: { ...draft.capacity } }
+    const mine = latest.current
+    const next: DaycareDraft = { ...mine, capacity: { ...mine.capacity } }
     const found: Conflict = { taken: [], kept: [] }
     const merge = (field: string, mine: string, before: string, after: string, set: (v: string) => void) => {
       if (after === before) return
@@ -1012,10 +1027,10 @@ function DaycareDialog({ daycare, onClose }: { daycare: DaycareCard | null; onCl
       languages: t('it.daycareLanguages', 'Languages'),
       description: t('it.daycareDescription', 'Description'),
     }
-    for (const k of Object.keys(labels) as (keyof typeof labels)[]) merge(labels[k], draft[k], old[k], theirs[k], (v) => (next[k] = v))
+    for (const k of Object.keys(labels) as (keyof typeof labels)[]) merge(labels[k], mine[k], old[k], theirs[k], (v) => (next[k] = v))
     for (const g of AGE_GROUPS) {
       const field = t('it.capacityOf', '{{group}} spaces', { group: groupName(t, g) })
-      merge(field, draft.capacity[g], old.capacity[g], theirs.capacity[g], (v) => (next.capacity[g] = v))
+      merge(field, mine.capacity[g], old.capacity[g], theirs.capacity[g], (v) => (next.capacity[g] = v))
     }
     setDraft(next)
     setBase(now)
