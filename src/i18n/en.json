@@ -780,6 +780,7 @@
   "waitlist.replyDue": "Reply due {{when}}",
   "waitlist.replyWasDue": "Reply was due {{when}}.",
   "waitlist.roomAllOffered": "everyone waiting for it has an offer",
+  "waitlist.roomJustOffered": "Offer sent to {{child}}. Updating the list…",
   "waitlist.roomNext": "next:",
   "waitlist.roomNobody": "nobody is waiting for this age group",
   "waitlist.roomNoSpots": "No open spots",

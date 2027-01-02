@@ -58,6 +58,10 @@ export function WaitlistPage() {
   // The child is fixed when the dialog opens: once the offer lands, "next
   // eligible" moves on, and the dialog must not follow it.
   const [offerTo, setOfferTo] = useState<WaitlistRow | null>(null)
+  // The child just offered a spot, until the reloaded list shows the offer:
+  // on Slow 3G their room went on offering them the same spot for about 2 s
+  // after the confirm closed (2027-01-02).
+  const [sentTo, setSentTo] = useState<string | null>(null)
   // The sheet follows the child, not the row index, so it stays right while they move.
   const [sheetFor, setSheetFor] = useState<string | null>(null)
   const [noteFor, setNoteFor] = useState<WaitlistRow | null>(null)
@@ -100,6 +104,12 @@ export function WaitlistPage() {
   }, [])
 
   const data = q.data
+  const sentPending = !!sentTo && !!data?.rows.some((r) => r.entryId === sentTo && !r.hasOpenOffer)
+  // Once the list shows it (or the child has left it), forget it: a later
+  // offer to the same child mustn't be held back.
+  useEffect(() => {
+    if (sentTo && data && !sentPending) setSentTo(null)
+  }, [data, sentTo, sentPending])
   const sheetRow = sheetFor ? (data?.rows.find((r) => r.entryId === sheetFor) ?? null) : null
 
   useEffect(() => {
@@ -303,6 +313,10 @@ export function WaitlistPage() {
                   <div className="min-w-0 text-sm">
                     <div className="font-medium text-slate-900">{groupNameWithAges(t, room.group)}</div>
                     <div className="text-slate-700">
+                      {sentPending && room.next?.entryId === sentTo ? (
+                        <span role="status">{t('waitlist.roomJustOffered', 'Offer sent to {{child}}. Updating the list…', { child: room.next.childName })}</span>
+                      ) : (
+                      <>
                       {room.spots === 0
                         ? t('waitlist.roomNoSpots', 'No open spots')
                         : room.spots === 1
@@ -319,11 +333,13 @@ export function WaitlistPage() {
                       ) : (
                         t('waitlist.roomAllOffered', 'everyone waiting for it has an offer')
                       )}
+                      </>
+                      )}
                     </div>
                   </div>
                   <Button
                     className="w-full sm:w-auto"
-                    disabled={!room.next || room.spots === 0 || offerTo !== null}
+                    disabled={!room.next || room.spots === 0 || offerTo !== null || (sentPending && room.next.entryId === sentTo)}
                     onClick={() => room.next && setOfferTo(room.next)}
                   >
                     {offerLabel[room.group]}
@@ -589,6 +605,7 @@ export function WaitlistPage() {
           cancelLabel={t('waitlist.offerCancel', 'Not yet')}
           onConfirm={async () => {
             await backend.makeOffer(offerTo.entryId)
+            setSentTo(offerTo.entryId)
             toast.success(
               windowDays
                 ? t('waitlist.offerSent', 'Offer sent to {{child}}’s family. They have {{days}} days to reply.', { child: offerTo.childName, days: windowDays })
