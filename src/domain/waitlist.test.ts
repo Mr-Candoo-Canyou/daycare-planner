@@ -46,6 +46,8 @@ import {
   withAnswers,
   FEE_NOTICE,
   remindExpiringOffers,
+  replaceTiers,
+  TIERS_CHANGED,
   DAYCARE_NOTICE,
   suppressSmall,
   waitlistBand,
@@ -1039,5 +1041,26 @@ describe('privacy fixes from an independent review (00030)', () => {
     expect(() => grantRole(db, 'u_it1', 'staff', 'dc_aakuluk', 'u_it1', nowIso)).toThrow('grant yourself')
     grantRole(db, 'u_it1', 'staff', 'dc_aakuluk', 'u_it2', nowIso)
     expect(db.users.find((u) => u.id === 'u_it1')!.grants.some((x) => x.role === 'staff')).toBe(true)
+  })
+})
+
+describe('priority rules saved on the list they were built from (00053)', () => {
+  const daycare = () => db.daycares.find((d) => d.id === 'dc_aakuluk')!
+  it('refuses a list built before another save, and changes nothing', () => {
+    const loaded = daycare().tiers.map((x) => x.id)
+    const ids = replaceTiers(db, 'dc_aakuluk', [{ kind: 'general', label: 'Everyone' }], loaded)
+    expect(ids).toEqual(daycare().tiers.map((x) => x.id))
+    expect(ids.some((id) => loaded.includes(id))).toBe(false)
+    const before = JSON.stringify(daycare().tiers)
+    expect(() => replaceTiers(db, 'dc_aakuluk', [{ kind: 'sibling', label: 'Siblings' }], loaded)).toThrow(TIERS_CHANGED)
+    expect(() => replaceTiers(db, 'dc_aakuluk', [{ kind: 'sibling', label: 'Siblings' }], [])).toThrow(TIERS_CHANGED)
+    expect(JSON.stringify(daycare().tiers)).toBe(before)
+    // On the current list (an Undo naming what its change saved): saved.
+    replaceTiers(db, 'dc_aakuluk', [{ kind: 'sibling', label: 'Siblings' }, { kind: 'general', label: 'Everyone' }], ids)
+    expect(daycare().tiers.map((x) => x.label)).toEqual(['Siblings', 'Everyone'])
+  })
+
+  it('still needs at least one tier', () => {
+    expect(() => replaceTiers(db, 'dc_aakuluk', [], daycare().tiers.map((x) => x.id))).toThrow('at least one tier')
   })
 })

@@ -20,7 +20,7 @@ import { loadDB, mutate, nowIso, resetDemo } from '../domain/store'
 import { normalizeMobile } from '../domain/phone'
 import { clearCopies } from './offlineCopy'
 import { AGE_GROUPS, criteriaAt } from '../domain/types'
-import type { DB, Tier, User } from '../domain/types'
+import type { DB, User } from '../domain/types'
 import {
   acceptOffer,
   activeEnrolment,
@@ -63,6 +63,7 @@ import {
   notifyDaycareAdmins,
   DAYCARE_NOTICE,
   rerankApplication,
+  replaceTiers,
   suppressSmall,
   childrenWaitingShown,
   tierIndexFor,
@@ -587,11 +588,11 @@ export function createLocalBackend(): Backend {
     async getTiers(daycareId) {
       return daycareById(loadDB(), daycareId).tiers
     },
-    async saveTiers(daycareId, tiers) {
-      change((db) => {
-        const d = daycareById(db, daycareId)
-        d.tiers = tiers.map((t) => ({ ...t, id: newId('t') })) as Tier[]
+    async saveTiers(daycareId, tiers, basedOn) {
+      return change((db) => {
+        const ids = replaceTiers(db, daycareId, tiers, basedOn)
         audit(db, requireUser(db).id, 'policy.updated', `Priority tiers replaced at daycare ${daycareId} (${tiers.length} tiers)`, nowIso())
+        return ids
       })
     },
 

@@ -382,19 +382,66 @@ await test('every waitlist_entries query in the Supabase adapter still runs for 
   }
 })
 
+const currentTierIds = `(select coalesce(array_agg(id order by sort_order), '{}') from public.daycare_tiers where daycare_id = '${AAKULUK}')`
+
 await test('set_daycare_tiers replaces atomically, admin-only', async () => {
   await expectError(
-    as(U.josh, `select public.set_daycare_tiers('${AAKULUK}', '[]'::jsonb)`),
+    as(U.josh, `select public.set_daycare_tiers('${AAKULUK}', '[]'::jsonb, ${currentTierIds})`),
     'admin'
   )
   await as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}',
-    '[{"kind":"staff_child","label":"Staff kids"},{"kind":"general","label":"Everyone"}]'::jsonb)`)
+    '[{"kind":"staff_child","label":"Staff kids"},{"kind":"general","label":"Everyone"}]'::jsonb, ${currentTierIds})`)
   const tiers = await as(U.rhoda, `select label from daycare_tiers where daycare_id='${AAKULUK}' order by sort_order`)
   assert(tiers.rows.length === 2 && tiers.rows[0].label === 'Staff kids', 'tiers replaced in order')
   await expectError(
-    as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', '[]'::jsonb)`),
+    as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', '[]'::jsonb, ${currentTierIds})`),
     'at least one tier'
   )
+  await expectError(
+    as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', null, ${currentTierIds})`),
+    'at least one tier'
+  )
+  assert((await pg.query(`select count(*)::int n from daycare_tiers where daycare_id='${AAKULUK}'`)).rows[0].n === 2, 'a null list wipes nothing')
+})
+
+// --- a save built on an older list is refused (00053) -------------------------
+await test('set_daycare_tiers refuses a list built before another save, and returns the new ids', async () => {
+  const read = async () => (await pg.query(`select id, label from daycare_tiers where daycare_id='${AAKULUK}' order by sort_order`)).rows
+  const loaded = (await read()).map((r) => r.id)
+  // Rhoda and another admin both have the rules open. Rhoda saves first.
+  const ids = (await as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', $1::jsonb, $2::uuid[]) as ids`,
+    [JSON.stringify([{ kind: 'general', label: 'Everyone' }, { kind: 'staff_child', label: 'Staff kids' }]), loaded])).rows[0].ids
+  const after = await read()
+  assert(ids.length === 2 && ids.every((id, i) => id === after[i].id), `returns the new ids in order: ${JSON.stringify(ids)}`)
+  assert(ids.every((id) => !loaded.includes(id)), 'every save gives the tiers new ids')
+  // The other save, built on the list both loaded, is refused and changes nothing.
+  const audits = Number((await pg.query(`select count(*) from audit_log where action = 'policy.updated'`)).rows[0].count)
+  await expectError(
+    as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', $1::jsonb, $2::uuid[])`,
+      [JSON.stringify([{ kind: 'sibling', label: 'Siblings' }, { kind: 'general', label: 'Everyone' }]), loaded]),
+    'priority rules changed'
+  )
+  assert(JSON.stringify(await read()) === JSON.stringify(after), 'the refused save changed nothing')
+  assert(Number((await pg.query(`select count(*) from audit_log where action = 'policy.updated'`)).rows[0].count) === audits, 'nor audited a change')
+  // Same ids in another order, one missing, none, or null: refused too.
+  for (const basedOn of [[...ids].reverse(), ids.slice(0, 1), [], null]) {
+    await expectError(
+      as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', '[{"kind":"general","label":"Everyone"}]'::jsonb, $1::uuid[])`, [basedOn]),
+      'priority rules changed'
+    )
+  }
+  // IT assisting is checked the same way.
+  await expectError(
+    as(U.will, `select public.set_daycare_tiers('${AAKULUK}', '[{"kind":"general","label":"Everyone"}]'::jsonb, $1::uuid[])`, [loaded]),
+    'priority rules changed'
+  )
+  // Built on the current list (an Undo naming what its change saved): saved.
+  await as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', $1::jsonb, $2::uuid[])`,
+    [JSON.stringify([{ kind: 'staff_child', label: 'Staff kids' }, { kind: 'general', label: 'Everyone' }]), ids])
+  assert((await read()).map((r) => r.label).join(',') === 'Staff kids,Everyone', 'saved on the current list')
+  // Only the three-argument function exists.
+  const overloads = (await pg.query(`select pg_get_function_identity_arguments(p.oid) a from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'set_daycare_tiers'`)).rows.map((r) => r.a)
+  assert(overloads.length === 1 && /uuid\[\]/.test(overloads[0]), `overloads: ${overloads}`)
 })
 
 // --- derived availability per age group (00007) -----------------------------
@@ -1383,7 +1430,7 @@ await test('settings and form changes are audited; IT tables are written only th
   await expectError(as(U.rhoda, `delete from public.daycare_tiers where daycare_id = '${AAKULUK}'`), 'permission denied')
   assert((await pg.query(`select count(*)::int n from public.role_grants where user_id = '${U.marc}' and role = 'it_admin'`)).rows[0].n === 0, 'no sneaky grant')
   // The RPCs still write.
-  await as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', (select jsonb_agg(jsonb_build_object('kind', kind, 'label', label) order by sort_order) from public.daycare_tiers where daycare_id = '${AAKULUK}'))`)
+  await as(U.rhoda, `select public.set_daycare_tiers('${AAKULUK}', (select jsonb_agg(jsonb_build_object('kind', kind, 'label', label) order by sort_order) from public.daycare_tiers where daycare_id = '${AAKULUK}'), ${currentTierIds})`)
 })
 
 // --- outreach consent audited (00028) ----------------------------------------

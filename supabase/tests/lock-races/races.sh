@@ -4,7 +4,7 @@
 # so two calls reach the interleaving that used to deadlock, then let go.
 # Expect "=> no deadlock" everywhere since 00046; on a database set up to
 # 00041, D1-D8 and R6-R8 deadlock; up to 00042, R6-R8; up to 00043, R7 and
-# R8; up to 00045, R8. Set deadlock_timeout low (e.g. 200ms) on the server
+# R8; up to 00045, R8 (R9, the rules race, needs 00053). Set deadlock_timeout low (e.g. 200ms) on the server
 # so a deadlock shows before the gate lets go. Usage, after setup.sh:
 #   supabase/tests/lock-races/races.sh idn_races
 DB=$1
@@ -187,4 +187,18 @@ run t1 super "set deadlock_timeout = '1s'; set role service_role; select public.
 run t2 super "set deadlock_timeout = '1s'; set role authenticated; select set_config('test.uid', '$ADM', false); select public.move_entry('$EB', -1);"; wait
 show t1 "age-out sweep"; show t2 "admin reorders"; verdict
 echo "   places marked: $($P -c "select count(*) from waitlist_entries where id in ('$EA','$EC1','$EC2','$EB') and age_out_notice_at is not null") of 4"
+
+echo "R9 (00053). two admins of one daycare save its priority rules at the same moment, each built on the list both loaded"
+# Each save names the list it was built on; the daycare row is taken first,
+# so the second waits, sees the first's tiers and is refused. The gate holds
+# the tier rows, so the first save waits after its check, where a second
+# save without the daycare lock would pass the same check (and fail at
+# commit on the tiers' unique sort order). Expect one ok and one "priority
+# rules changed", and the rules one of the two lists.
+BASE=$($P -c "select coalesce(array_agg(id order by sort_order), '{}') from daycare_tiers where daycare_id = '$D3'")
+gate "select 1 from daycare_tiers where daycare_id = '$D3' for update"
+run t1 $ADM "select public.set_daycare_tiers('$D3', '[{\"kind\":\"sibling\",\"label\":\"Siblings\"},{\"kind\":\"general\",\"label\":\"General\"}]'::jsonb, '$BASE')"; sleep 0.2
+run t2 $ADM2 "select public.set_daycare_tiers('$D3', '[{\"kind\":\"staff_child\",\"label\":\"Staff children\"},{\"kind\":\"general\",\"label\":\"General\"}]'::jsonb, '$BASE')"; wait
+show t1 "first admin saves"; show t2 "second admin saves"; verdict
+echo "   rules afterwards: $($P -c "select string_agg(label, ' > ' order by sort_order) from daycare_tiers where daycare_id = '$D3'")"
 rm -rf $OUT

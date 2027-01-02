@@ -892,9 +892,10 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       )
       return rows.map((r) => ({ id: r.id, kind: r.kind, label: r.label, description: r.description }))
     },
-    async saveTiers(daycareId, tiers) {
-      await rpc('set_daycare_tiers', { p_daycare: daycareId, p_tiers: tiers })
+    async saveTiers(daycareId, tiers, basedOn) {
+      const ids = await rpc<string[]>('set_daycare_tiers', { p_daycare: daycareId, p_tiers: tiers, p_based_on: basedOn })
       bump()
+      return ids ?? []
     },
 
     // -------------------------------------------------------- funder

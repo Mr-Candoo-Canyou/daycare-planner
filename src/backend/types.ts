@@ -385,7 +385,11 @@ export interface Backend {
   setEntryFlag(entryId: string, flagged: boolean): Promise<void>
   addEntryNote(entryId: string, body: string): Promise<void>
   getTiers(daycareId: string): Promise<Tier[]>
-  saveTiers(daycareId: string, tiers: Omit<Tier, 'id'>[]): Promise<void>
+  // Replaces the whole list. `basedOn` is the ids, in order, of the list the
+  // new one was built from; if the rules have been saved since (another
+  // admin, another device), nothing changes and it throws 'priority rules
+  // changed' (2027-01-02). Resolves to the new list's ids, in order.
+  saveTiers(daycareId: string, tiers: Omit<Tier, 'id'>[], basedOn: string[]): Promise<string[]>
 
   // funder
   funderOverview(): Promise<FunderOverview>

@@ -105,6 +105,22 @@ export function daycareById(db: DB, daycareId: string): Daycare {
   return d
 }
 
+// Replace a daycare's priority rules (SPEC §4.3) with a list built on the
+// one whose tier ids, in order, are `basedOn`. Every save gives the tiers new
+// ids, so a list built before another save (another admin's, or this
+// account's on another device) is refused instead of saved over it, and
+// nothing changes (2027-01-02). Returns the new ids, for an Undo to name.
+// Same as set_daycare_tiers (00053).
+export const TIERS_CHANGED = 'priority rules changed since this list was loaded'
+export function replaceTiers(db: DB, daycareId: string, tiers: Omit<Tier, 'id'>[], basedOn: string[]): string[] {
+  const d = daycareById(db, daycareId)
+  if (tiers.length < 1) throw new Error('at least one tier is required')
+  const current = d.tiers.map((x) => x.id)
+  if (current.length !== basedOn.length || current.some((id, i) => id !== basedOn[i])) throw new Error(TIERS_CHANGED)
+  d.tiers = tiers.map(({ kind, label, description }) => ({ id: newId('t'), kind, label, description: description ?? '' }))
+  return d.tiers.map((x) => x.id)
+}
+
 // Sibling, staff and neighbourhood answers count only at the daycare they
 // were given for (W-1); community membership counts everywhere.
 function tierMatches(tier: Tier, at: CriteriaAt): boolean {

@@ -18,9 +18,15 @@ interface PendingChange {
   confirmLabel: string
   tone: 'primary' | 'danger'
   next: PlainTier[]
+  // The ids of the list `next` was built from, taken when the change was
+  // asked: a reload while the dialog is open mustn't become its base.
+  basedOn: string[]
   done: string
   clearCustom?: boolean
 }
+
+// The server refused a save built on an older list (both backends, 00053).
+const changedElsewhere = (e: unknown) => e instanceof Error && /priority rules changed/.test(e.message)
 
 // Priority rule configuration from platform templates (SPEC §4.3):
 // combine, reorder, relabel tiers, or add custom tiers from scratch.
@@ -29,7 +35,10 @@ interface PendingChange {
 // Each change re-sorts the whole waitlist, so: removing or adding a tier
 // asks first and says what happens; every change confirms with a toast that
 // can undo it; and controls are locked while a save is in flight, so two
-// quick taps can't each build on the same stale list.
+// quick taps can't each build on the same stale list. Each save names the
+// list it was built on, so one built before someone else's save (another
+// admin, another device) is refused and the page shows theirs instead
+// (2027-01-02).
 export function PoliciesPage() {
   const { t } = useTranslation()
   const toast = useToast()
@@ -50,9 +59,15 @@ export function PoliciesPage() {
   // tier back (2027-01-02). The save's own reload replaces any read already
   // on its way, so the first answer after the save is the saved list.
   const [savedAt, setSavedAt] = useState<number | null>(null)
+  // The same wait after a save refused because the rules had changed
+  // elsewhere: nothing can be changed until their list is on screen.
+  const [refused, setRefused] = useState(false)
   const awaitingList = savedAt !== null && !(tiersQ.syncedAt !== null && tiersQ.syncedAt >= savedAt)
   useEffect(() => {
-    if (savedAt !== null && !awaitingList) setSavedAt(null)
+    if (savedAt !== null && !awaitingList) {
+      setSavedAt(null)
+      setRefused(false)
+    }
   }, [savedAt, awaitingList])
   const busy = saving || awaitingList
   // For Undo, whose toast keeps the closure of the render it was made in;
@@ -93,15 +108,28 @@ export function PoliciesPage() {
 
   const asPlain = (list: Tier[]): PlainTier[] => list.map(({ kind, label, description }) => ({ kind, label, description }))
 
-  const save = (next: PlainTier[]) =>
-    backend.saveTiers(daycareId, next.map(({ kind, label, description }) => ({ kind, label, description })))
+  const ids = (list: Tier[]) => list.map((x) => x.id)
+  const save = (next: PlainTier[], basedOn: string[]) =>
+    backend.saveTiers(daycareId, next.map(({ kind, label, description }) => ({ kind, label, description })), basedOn)
+
+  // Someone else's save came first: say so, and read their list. The
+  // controls wait for it, as after a save of one's own.
+  const showChangedElsewhere = (message: string) => {
+    busyRef.current = true
+    setRefused(true)
+    setSavedAt(Date.now())
+    tiersQ.reload()
+    toast.error(message, { key: 'policies' })
+  }
 
   // Undo saves the list from before its change. So only the latest change
   // has one (the rules toasts share a key, and a newer one replaces the
   // older), and never while a save or its reload is under way: an older
   // Undo, or one tapped while a rename saved, used to throw away the changes
   // made since (review of 2027-01-02).
-  const undoAction = (previous: PlainTier[]) => ({
+  // It names the list its change saved, so an Undo after someone else's
+  // save is refused rather than taking their change out too.
+  const undoAction = (previous: PlainTier[], saved: string[]) => ({
     label: t('policies.undo', 'Undo'),
     onClick: async () => {
       if (busyRef.current) {
@@ -111,28 +139,41 @@ export function PoliciesPage() {
       busyRef.current = true
       setSaving(true)
       try {
-        await save(previous)
+        await save(previous, saved)
         setSavedAt(Date.now())
         toast.info(t('policies.undone', 'Change undone. Your waitlist is re-sorted.'), { key: 'policies' })
-      } catch {
-        toast.error(t('policies.undoFailed', 'Couldn’t undo that. Check your connection and try again.'), { key: 'policies' })
+      } catch (e) {
+        if (changedElsewhere(e)) {
+          showChangedElsewhere(
+            t('policies.undoChangedElsewhere', 'Not undone: your rules were changed somewhere else since (by another admin, or on another device). Here they are now. Change them back by hand if you still need to.')
+          )
+        } else {
+          toast.error(t('policies.undoFailed', 'Couldn’t undo that. Check your connection and try again.'), { key: 'policies' })
+        }
       } finally {
         setSaving(false)
       }
     },
   })
 
+  const changedElsewhereMessage = t(
+    'policies.changedElsewhere',
+    'Not saved: your rules were changed somewhere else just before (by another admin, or on another device). Here they are now. Make your change again if you still need it.'
+  )
+
   // Saves straight away (no dialog), then offers Undo.
+  // `next` is built from `tiers` in the same render, so it's based on them.
   const saveNow = async (next: PlainTier[], done: string) => {
     const previous = asPlain(tiers)
     busyRef.current = true
     setSaving(true)
     try {
-      await save(next)
+      const saved = await save(next, ids(tiers))
       setSavedAt(Date.now())
-      toast.success(done, { action: undoAction(previous), key: 'policies' })
-    } catch {
-      toast.error(t('policies.saveFailed', 'Your rules didn’t change: that didn’t save. Check your connection and try again.'), { key: 'policies' })
+      toast.success(done, { action: undoAction(previous, saved), key: 'policies' })
+    } catch (e) {
+      if (changedElsewhere(e)) showChangedElsewhere(changedElsewhereMessage)
+      else toast.error(t('policies.saveFailed', 'Your rules didn’t change: that didn’t save. Check your connection and try again.'), { key: 'policies' })
     } finally {
       setSaving(false)
     }
@@ -177,6 +218,7 @@ export function PoliciesPage() {
       confirmLabel: t('policies.removeConfirm', 'Remove the tier'),
       tone: 'danger',
       next: asPlain(tiers).filter((_, j) => j !== i),
+      basedOn: ids(tiers),
       done: t('policies.removed', 'Removed “{{tier}}”. Your waitlist is re-sorted.', { tier: tier.label }),
       body: (
         <>
@@ -224,6 +266,7 @@ export function PoliciesPage() {
       confirmLabel: t('policies.addTemplateConfirm', 'Add to my rules'),
       tone: 'primary',
       next,
+      basedOn: ids(tiers),
       done: t('policies.addedTemplate', 'Added “{{template}}”. Your waitlist is re-sorted.', { template: tpl.name }),
       body: (
         <>
@@ -252,6 +295,7 @@ export function PoliciesPage() {
       confirmLabel: t('policies.addCustomConfirm', 'Add the tier'),
       tone: 'primary',
       next,
+      basedOn: ids(tiers),
       done: t('policies.addedCustom', 'Added “{{tier}}” at #{{pos}}. Your waitlist is re-sorted.', { tier: label, pos: at + 1 }),
       clearCustom: true,
       body: (
@@ -280,12 +324,16 @@ export function PoliciesPage() {
         {awaitingList && !reloadFailed && (
           <p className="mb-3 flex items-center gap-2 text-base text-slate-700">
             <Spinner className="size-4 text-arctic-700" />
-            {t('policies.updatingList', 'Saved. Updating your tiers…')}
+            {refused
+              ? t('policies.loadingTheirs', 'Your rules were changed somewhere else. Loading them…')
+              : t('policies.updatingList', 'Saved. Updating your tiers…')}
           </p>
         )}
         {reloadFailed && (
           <Note tone="warning" className="mb-3">
-            {t('policies.savedNotShown', 'Your change is saved, but the list couldn’t be brought up to date, so the tiers can’t be changed again yet.')}
+            {refused
+              ? t('policies.theirsNotShown', 'Your rules were changed somewhere else, and the new list couldn’t be loaded, so the tiers can’t be changed yet.')
+              : t('policies.savedNotShown', 'Your change is saved, but the list couldn’t be brought up to date, so the tiers can’t be changed again yet.')}
           </Note>
         )}
       </div>
@@ -414,10 +462,17 @@ export function PoliciesPage() {
           tone={pending.tone}
           onConfirm={async () => {
             const previous = asPlain(tiers)
-            await save(pending.next)
+            let saved: string[]
+            try {
+              saved = await save(pending.next, pending.basedOn)
+            } catch (e) {
+              // Closes the dialog: its change was built on a list that's gone.
+              if (changedElsewhere(e)) return showChangedElsewhere(changedElsewhereMessage)
+              throw e
+            }
             setSavedAt(Date.now())
             if (pending.clearCustom) setCustomLabel('')
-            toast.success(pending.done, { action: undoAction(previous), key: 'policies' })
+            toast.success(pending.done, { action: undoAction(previous, saved), key: 'policies' })
           }}
           onClose={() => setPending(null)}
         >
