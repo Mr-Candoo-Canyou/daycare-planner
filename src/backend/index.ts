@@ -7,7 +7,7 @@ import { createSupabaseBackend } from './supabase'
 import { LIVE_REFRESH_MS } from '../components/freshnessRule'
 import { copyGeneration, readCopy, writeCopy } from './offlineCopy'
 import { onUnreachable, unreachable } from './reachability'
-import { prefetch, takePrefetched } from './prefetch'
+import { clearPrefetched, prefetch, takePrefetched } from './prefetch'
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -33,6 +33,14 @@ export function startFirstReads(pathname: string): void {
   if (backend.mode !== 'supabase') return
   const who = backend.storedUserId()
   if (!who) return
+  // A change that lands before the page mounts (realtime, a sign-in) or the
+  // connection coming back makes the started reads too old to take: the
+  // page would have missed the change (review of 2027-01-02).
+  // A dropped connection leaves them waiting in supabase-js's retries (up to
+  // 4 s apart), which the page would wait out after the connection is back.
+  backend.subscribe(clearPrefetched)
+  window.addEventListener('online', clearPrefetched)
+  onUnreachable(clearPrefetched)
   prefetch(firstRead.unread(who), () => backend.unreadCount())
   if (pathname === '/family') prefetch(firstRead.family(who), () => backend.getFamily())
   else if (pathname === '/notifications') prefetch(firstRead.notifications(who), () => backend.listMyNotifications())
@@ -132,9 +140,10 @@ export function useQuery<T>(
     }
     if (keep && unreachable()) showCopy()
     const stopListening = keep ? onUnreachable(showCopy) : undefined
-    // Taken once: later loads (refreshes, Try again) ask as usual.
+    // Taken once: later loads (refreshes, Try again) ask as usual. If it
+    // fails after being taken, the page asks once itself, as it would have.
     const taken = prefetched ? takePrefetched<T>(prefetched) : null
-    ;(taken ? taken.promise : fetcher()).then(
+    ;(taken ? taken.promise.catch(() => fetcher()) : fetcher()).then(
       (data) => {
         settle()
         if (!current) return

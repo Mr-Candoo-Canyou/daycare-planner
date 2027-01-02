@@ -160,6 +160,30 @@ describe('session lookup, production adapter (2027-01-02)', () => {
     expect(store.has(KEY)).toBe(false)
   })
 
+  it('the sign-in supabase-js finds on starting isn’t a change: nothing reloads, started reads are kept', async () => {
+    const s = server()
+    const { backend } = await backendWith(s.fetch)
+    const changed = vi.fn()
+    backend.subscribe(changed)
+    const lookup = backend.getSession()
+    await flush()
+    s.answerAll(rows)
+    expect((await lookup)?.userId).toBe(UID)
+    await flush()
+    expect(changed).not.toHaveBeenCalled()
+  })
+
+  it('an unread count that fails is an error, not "0 unread"', async () => {
+    const s = server()
+    const { backend } = await backendWith(s.fetch)
+    const count = backend.unreadCount()
+    const failed = expect(count).rejects.toBeTruthy()
+    for (let i = 0; i < 50 && !s.pending.length; i++) await flush()
+    // 400: not retried by supabase-js.
+    s.answerAll(() => [400, { message: 'bad request' }])
+    await failed
+  })
+
   it('when the auth server can’t be reached, the lookup fails (not signed out) and the early reads raise nothing', async () => {
     const s = server()
     const { backend } = await backendWith(s.fetch)

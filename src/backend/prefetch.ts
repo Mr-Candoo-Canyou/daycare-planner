@@ -8,15 +8,21 @@
 // (App.tsx). When it does, its query takes the read started for that person
 // instead of asking again (useQuery's `prefetched`). A read is taken once,
 // only by the key it was started under (which names the person), only if
-// it started recently, and only if nothing was cleared since (a sign-out,
-// or someone else signing in: offlineCopy.ts's generation). Otherwise the
-// page asks as it always did.
+// it started recently, only if it hasn't failed, and only if nothing was
+// cleared since (a sign-out, or someone else signing in: offlineCopy.ts's
+// generation). Anything that would make a page load again (a change on the
+// server, a sign-in, the connection coming back) forgets every started read
+// (startFirstReads). Otherwise the page asks as it always did.
 
+import { LIVE_REFRESH_MS, STALE_AFTER_MS } from '../components/freshnessRule'
 import { copyGeneration } from './offlineCopy'
 
-// Long enough for a session lookup that needs a token refresh on a slow
-// connection; short enough that an unused read is soon forgotten.
-export const PREFETCH_FRESH_MS = 30_000
+// A page's first timed refresh comes LIVE_REFRESH_MS after it mounts, and
+// data older than STALE_AFTER_MS is marked "As of …" (SPEC §7.3). A read no
+// older than the difference (15 s) is refreshed before it would be, so a
+// working connection never shows the note (review of 2027-01-02). Plenty
+// for a session lookup with a token refresh on a slow connection.
+export const PREFETCH_FRESH_MS = STALE_AFTER_MS - LIVE_REFRESH_MS
 
 interface Entry {
   promise: Promise<unknown>
@@ -24,6 +30,7 @@ interface Entry {
   // When it answered (the freshness rule's "synced at", SPEC §7.3).
   answeredAt?: number
   since: number
+  failed?: boolean
 }
 
 const entries = new Map<string, Entry>()
@@ -34,8 +41,12 @@ export function prefetch<T>(key: string, fetcher: () => Promise<T>): void {
     entry.answeredAt = Date.now()
     return data
   })
-  // Handled by the query that takes it; forgotten otherwise.
-  entry.promise.catch(() => {})
+  // A failed read isn't handed to a page, which asks again itself (after an
+  // offline start, the page used to show the start's failure: review of
+  // 2027-01-02).
+  entry.promise.catch(() => {
+    entry.failed = true
+  })
   entries.set(key, entry)
 }
 
@@ -49,11 +60,11 @@ export function takePrefetched<T>(key: string): Taken<T> | null {
   const entry = entries.get(key)
   entries.delete(key)
   for (const [k, e] of entries) if (Date.now() - e.startedAt > PREFETCH_FRESH_MS) entries.delete(k)
-  if (!entry || Date.now() - entry.startedAt > PREFETCH_FRESH_MS || entry.since !== copyGeneration()) return null
+  if (!entry || entry.failed || Date.now() - entry.startedAt > PREFETCH_FRESH_MS || entry.since !== copyGeneration()) return null
   return { promise: entry.promise as Promise<T>, answeredAt: () => entry.answeredAt }
 }
 
-// Tests only.
+// Forget every started read.
 export function clearPrefetched(): void {
   entries.clear()
 }

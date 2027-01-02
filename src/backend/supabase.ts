@@ -76,6 +76,12 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
   // token refreshes or a tab regaining focus for the same user: those used
   // to reload every query for nothing. The adapter's own sign-in and
   // sign-out call bump() themselves.
+  // The first event is whatever supabase-js found on starting: usually
+  // SIGNED_IN (or TOKEN_REFRESHED) for the stored sign-in, before
+  // INITIAL_SESSION. Every read waits for that start anyway, so it changes
+  // nothing already asked (2027-01-02: it used to count as a change of
+  // person, which repeated the session lookup after an expired token, and
+  // would throw away the reads started as the app opens, prefetch.ts).
   let knownUser: string | null | undefined
   sb.auth.onAuthStateChange((event, session) => {
     const user = session?.user.id ?? null
@@ -91,7 +97,7 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
         // storage unavailable: nothing kept
       }
     } else if (user) copiesBelongTo(user)
-    const changed = event !== 'INITIAL_SESSION' && user !== knownUser
+    const changed = knownUser !== undefined && user !== knownUser
     knownUser = user
     if (changed) bump()
   })
@@ -774,11 +780,14 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
     async unreadCount() {
       const me = await uid()
       if (!me) return 0
-      const { count } = await sb
+      // A failed count is an error, like every other read, not "0 unread"
+      // (review of 2027-01-02: a count started offline showed as a live 0).
+      const { count, error } = await sb
         .from('notifications')
         .select('id', { count: 'exact', head: true })
         .eq('user_id', me)
         .eq('read', false)
+      if (error) throw new Error(error.message)
       return count ?? 0
     },
 

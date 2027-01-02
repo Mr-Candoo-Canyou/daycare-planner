@@ -175,10 +175,16 @@ enforced per-grant by RLS regardless of the selected context.
   stored as signed in on the device. The page still mounts only once the
   session has answered and the role allows it; its `useQuery` then takes
   the read (`prefetched`) instead of asking again, once, only under a key
-  naming that person, only within 30 s of its start, and only if nothing
-  was cleared since (a sign-out or a change of person). Its freshness time
-  is when it answered. A new page can join by adding its read there and
-  passing the same key.
+  naming that person, only within 15 s of its start (so its first timed
+  refresh comes before it would be marked "As of …"), only if it hasn't
+  failed, and only if nothing was cleared since (a sign-out or a change of
+  person). Any change event, the connection coming back, or the server
+  becoming unreachable forgets every started read, so the page asks for
+  itself then; one that fails after being taken is asked for once more by
+  the page. Its freshness time is when it answered. The first auth event
+  of a page load (supabase-js reporting the sign-in it found on starting)
+  isn't a change. A new page can join by adding its read there and passing
+  the same key.
 - API answers are never cached by the service worker (`public/sw.js` caches
   only the app shell), and a failed connection is never read as "signed
   out" or "no data": the adapter throws, so live views keep the last copy

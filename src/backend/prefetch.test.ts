@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { clearPrefetched, prefetch, PREFETCH_FRESH_MS, takePrefetched } from './prefetch'
 import { clearCopies, copiesBelongTo } from './offlineCopy'
+import { LIVE_REFRESH_MS, STALE_AFTER_MS } from '../components/freshnessRule'
 
 describe('first reads started as the app opens (2027-01-02)', () => {
   beforeEach(() => {
@@ -34,7 +35,10 @@ describe('first reads started as the app opens (2027-01-02)', () => {
     expect(taken?.answeredAt()).toBe(answeredAt)
   })
 
-  it('not once it is older than the limit', async () => {
+  it('not once it is older than the limit, which keeps "As of" off a working connection', async () => {
+    // Taken at the limit, its first refresh (45 s after the page mounts)
+    // still comes before the 60 s after which data is marked out of date.
+    expect(PREFETCH_FRESH_MS + LIVE_REFRESH_MS).toBeLessThanOrEqual(STALE_AFTER_MS)
     prefetch('family:u1', async () => [])
     await vi.advanceTimersByTimeAsync(PREFETCH_FRESH_MS + 1)
     expect(takePrefetched('family:u1')).toBeNull()
@@ -60,7 +64,7 @@ describe('first reads started as the app opens (2027-01-02)', () => {
     expect(await takePrefetched('family:u1')?.promise).toEqual(['Maata'])
   })
 
-  it('a read that fails raises nothing until a page takes it, and then fails there', async () => {
+  it('not after it has failed, and a failure raises nothing meanwhile', async () => {
     const unhandled = vi.fn()
     const proc = (globalThis as unknown as { process: { on(e: string, f: () => void): void; off(e: string, f: () => void): void } }).process
     proc.on('unhandledRejection', unhandled)
@@ -72,7 +76,8 @@ describe('first reads started as the app opens (2027-01-02)', () => {
       })
       await new Promise((r) => setTimeout(r, 20))
       expect(unhandled).not.toHaveBeenCalled()
-      await expect(takePrefetched('family:u1')!.promise).rejects.toThrow('offline')
+      // The page asks again itself (after an offline start, it used to show the failure).
+      expect(takePrefetched('family:u1')).toBeNull()
     } finally {
       proc.off('unhandledRejection', unhandled)
     }
