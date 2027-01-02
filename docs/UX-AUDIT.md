@@ -561,6 +561,41 @@ touch-sized.
 Real devices, screen readers, real sign-in and delivery, and the IT panel
 (not one of the Goal's three people; its last pass was 2026-12-25).
 
+## Slow-connection walk of the actions — 2027-01-02
+
+**Question asked:** the fresh walk timed pages on a slow connection, not
+what happens when someone acts. On the production build, with every
+Supabase answer 2 s late (DevTools' Slow 3G round trip), what does each
+person see between tapping and the page catching up?
+
+**Method.** Throwaway Playwright harnesses (not committed) with a stateful
+fake Supabase: the RPCs change what later reads return, so a page's
+reload after an action shows the server's new state one round trip after
+the action's own answer. Flows: a parent answering an offer (accept,
+decline), leaving a list, withdrawing; a director offering a spot, moving a
+child, changing priority rules; an IT administrator editing the
+application form. Each finding was reproduced on the build before the fix
+and rerun after; three independent reviews went over the fixes (see
+`NIGHTLY.md`'s log for 2027-01-02).
+
+**Pattern found.** Every action is one call, then every query on screen
+reloads. In between, pages showed the state from before the action, with
+its buttons live:
+
+| Where | What happened | Now |
+| --- | --- | --- |
+| Signed-in pages | three round trips in a row before anything showed (6.4 s) | session, profile and the page's own reads together: 2.4 s (the daycare waitlist 4.5 s) |
+| Accept… | the dialog waited 2.4 s for the holding fee | the fee loads with the page |
+| After accepting, declining, leaving a list, withdrawing, stopping the fee | the card showed what was just answered or left, with Accept/Decline/Manage, for ~2 s | "Updating Maata’s places…" until the reload shows the change |
+| Offer a spot (director) | the room offered the same child again for ~2 s | "Offer sent to Nuka. Updating the list…", button disabled |
+| Priority rules, form editor | a second change within a round trip saved over the first; a removed tier came back | controls wait for the saved list; Undo only for the latest change, never while saving |
+
+**Still open:** two admins of one daycare editing priority rules at the
+same moment replace each other's lists (*Later*). Moves and flags on the
+waitlist already held their buttons until the reload (2026-12-22); a note
+is added with a toast and shows in the row after the reload (notes are only
+ever added, so nothing can be lost).
+
 ## Re-running this audit
 
 ```bash
