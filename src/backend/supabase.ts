@@ -967,9 +967,11 @@ export function createSupabaseBackend(url: string, anonKey: string): Backend {
       if (error) throw new Error(error.message)
       bump()
     },
-    async saveFormSchema(fields) {
-      const current = await this.getFormSchema()
-      const { error } = await sb.from('form_schemas').insert({ version: current.version + 1, fields })
+    async saveFormSchema(fields, basedOn) {
+      // The version after the one the fields were built on: the database
+      // refuses any other (00054), so a save built on an older version
+      // changes nothing instead of replacing a newer one.
+      const { error } = await sb.from('form_schemas').insert({ version: basedOn + 1, fields })
       if (error) throw new Error(error.message)
       bump()
     },

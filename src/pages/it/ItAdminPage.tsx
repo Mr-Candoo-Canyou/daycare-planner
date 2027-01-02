@@ -193,7 +193,9 @@ const ALWAYS_REQUIRED = new Set(['name', 'dob', 'desiredStartDate'])
 // on screen, so controls stay locked after a save until that list has been
 // read again: they used to unlock when the save returned, a round trip
 // early, and a second edit then saved over the first (2027-01-02, as on the
-// priority rules page).
+// priority rules page). Each save names the version it was built on, so one
+// built before someone else's save (another IT administrator, another
+// device) is refused and the page shows theirs instead (00054).
 function FormTab() {
   const { t } = useTranslation()
   const toast = useToast()
@@ -205,10 +207,20 @@ function FormTab() {
   // After a save, until the form is read again (the save's own reload
   // replaces any read already on its way, so the next answer is the saved form).
   const [savedAt, setSavedAt] = useState<number | null>(null)
+  // The same wait after a save refused because the form had changed
+  // elsewhere: nothing can be changed until the newer form is on screen.
+  const [refused, setRefused] = useState(false)
+  // Fields keep their ids across versions, so a refused rename would stay
+  // typed in its box; once the newer form is here, the boxes are drawn anew.
+  const [drawn, setDrawn] = useState(0)
   const awaitingForm = savedAt !== null && !(q.syncedAt !== null && q.syncedAt >= savedAt)
   useEffect(() => {
-    if (savedAt !== null && !awaitingForm) setSavedAt(null)
-  }, [savedAt, awaitingForm])
+    if (savedAt !== null && !awaitingForm) {
+      setSavedAt(null)
+      if (refused) setDrawn((n) => n + 1)
+      setRefused(false)
+    }
+  }, [savedAt, awaitingForm, refused])
   const busy = saving || awaitingForm
   // Only a load that failed after the save (as on the rules page).
   const reloadFailed = awaitingForm && q.failedAt !== null && q.failedAt >= savedAt
@@ -224,15 +236,29 @@ function FormTab() {
     select: t('it.typeSelect', 'Choice'),
   }
 
+  // Someone else's save came first: say so, and read their form. The
+  // controls wait for it, as after a save of one's own.
+  const changedElsewhere = (e: unknown) => {
+    if (!(e instanceof Error && /application form changed/.test(e.message))) return false
+    setRefused(true)
+    setSavedAt(Date.now())
+    q.reload()
+    toast.error(
+      t('it.formChangedElsewhere', 'Not saved: the form was changed somewhere else just before (by another IT administrator, or on another device). Here it is now. Make your change again if you still need it.'),
+      { key: 'form' }
+    )
+    return true
+  }
+  // `next` is built from `fields` in the same render, so it's based on this version.
   const save = async (next: FormField[], done: string): Promise<boolean> => {
     setSaving(true)
     try {
-      await backend.saveFormSchema(next)
+      await backend.saveFormSchema(next, schema.version)
       setSavedAt(Date.now())
       toast.success(done, { key: 'form' })
       return true
-    } catch {
-      toast.error(t('it.formSaveFailed', 'That change to the form didn’t save. Check your connection and try again.'), { key: 'form' })
+    } catch (e) {
+      if (!changedElsewhere(e)) toast.error(t('it.formSaveFailed', 'That change to the form didn’t save. Check your connection and try again.'), { key: 'form' })
       return false
     } finally {
       setSaving(false)
@@ -265,12 +291,14 @@ function FormTab() {
         {awaitingForm && !reloadFailed && (
           <p className="mb-3 flex items-center gap-2 text-base text-slate-700">
             <Spinner className="size-4 text-arctic-700" />
-            {t('it.formUpdating', 'Saved. Updating the form…')}
+            {refused ? t('it.formLoadingTheirs', 'The form was changed somewhere else. Loading it…') : t('it.formUpdating', 'Saved. Updating the form…')}
           </p>
         )}
         {reloadFailed && (
           <Note tone="warning" className="mb-3">
-            {t('it.formSavedNotShown', 'Your change is saved, but the form couldn’t be brought up to date, so it can’t be changed again yet.')}
+            {refused
+              ? t('it.formTheirsNotShown', 'The form was changed somewhere else, and the new version couldn’t be loaded, so it can’t be changed yet.')
+              : t('it.formSavedNotShown', 'Your change is saved, but the form couldn’t be brought up to date, so it can’t be changed again yet.')}
           </Note>
         )}
       </div>
@@ -284,7 +312,7 @@ function FormTab() {
       </p>
       <ol className="space-y-2">
         {fields.map((f, i) => (
-          <li key={f.id} className="rounded-lg border border-slate-200 p-3">
+          <li key={`${f.id}:${drawn}`} className="rounded-lg border border-slate-200 p-3">
             <Field label={t('it.questionN', 'Question {{n}}', { n: i + 1 })}>
               {/* A wrapping box, so a long label shows in full on a phone (UX-12).
                   Enter saves, Escape puts the old label back. */}
@@ -402,7 +430,13 @@ function FormTab() {
           confirmLabel={t('it.deleteFieldConfirm', 'Delete the field')}
           tone="danger"
           onConfirm={async () => {
-            await backend.saveFormSchema(fields.filter((x) => x.id !== deleting.id))
+            try {
+              await backend.saveFormSchema(fields.filter((x) => x.id !== deleting.id), schema.version)
+            } catch (e) {
+              // Closes the dialog: the form it would change is gone.
+              if (changedElsewhere(e)) return
+              throw e
+            }
             setSavedAt(Date.now())
             toast.success(t('it.fieldDeleted', 'Deleted “{{field}}” from the application form.', { field: deleting.label }))
           }}

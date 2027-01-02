@@ -2391,5 +2391,34 @@ await test('numbers stored before 00051 are put in one format where they can be 
   }
 })
 
+await test('a form version built on an older one is refused; versions follow on (00054)', async () => {
+  const max = async () => Number((await pg.query(`select max(version) v from public.form_schemas`)).rows[0].v)
+  const audits = async () => Number((await pg.query(`select count(*) from public.audit_log where action = 'form.updated'`)).rows[0].count)
+  const fields = JSON.stringify([{ id: 'childName', label: 'Child name', type: 'text', required: true }])
+  const loaded = await max()
+  // Two IT administrators have the form open at version `loaded`; one saves.
+  await as(U.will, `insert into public.form_schemas (version, fields) values ($1, $2::jsonb)`, [loaded + 1, fields])
+  assert((await max()) === loaded + 1, 'the first save is the next version')
+  // The other's save, built on `loaded` too, is refused and changes nothing.
+  const before = await audits()
+  await expectError(
+    as(U.will, `insert into public.form_schemas (version, fields) values ($1, '[]'::jsonb)`, [loaded + 1]),
+    'application form changed'
+  )
+  // Skipping ahead or going back: refused the same way.
+  for (const v of [loaded + 3, loaded, 1]) {
+    await expectError(as(U.will, `insert into public.form_schemas (version, fields) values ($1, '[]'::jsonb)`, [v]), 'application form changed')
+  }
+  assert((await max()) === loaded + 1 && (await audits()) === before, 'nothing saved or audited')
+  // Built on the newest version: saved.
+  await as(U.will, `insert into public.form_schemas (version, fields) values ($1, $2::jsonb)`, [loaded + 2, fields])
+  assert((await max()) === loaded + 2, 'saved on the newest version')
+  // Still IT only.
+  await expectError(as(U.rhoda, `insert into public.form_schemas (version, fields) values ($1, '[]'::jsonb)`, [loaded + 3]), 'row-level security')
+  // The check can't be called directly.
+  const x = (await pg.query(`select has_function_privilege('authenticated', 'app.form_schema_in_order()', 'execute') a, has_function_privilege('anon', 'app.form_schema_in_order()', 'execute') b`)).rows[0]
+  assert(!x.a && !x.b, JSON.stringify(x))
+})
+
 console.log(`\n${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

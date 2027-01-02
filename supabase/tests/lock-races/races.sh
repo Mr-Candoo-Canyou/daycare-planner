@@ -4,7 +4,7 @@
 # so two calls reach the interleaving that used to deadlock, then let go.
 # Expect "=> no deadlock" everywhere since 00046; on a database set up to
 # 00041, D1-D8 and R6-R8 deadlock; up to 00042, R6-R8; up to 00043, R7 and
-# R8; up to 00045, R8 (R9, the rules race, needs 00053). Set deadlock_timeout low (e.g. 200ms) on the server
+# R8; up to 00045, R8 (R9, the rules race, needs 00053; R10, the form race, 00054). Set deadlock_timeout low (e.g. 200ms) on the server
 # so a deadlock shows before the gate lets go. Usage, after setup.sh:
 #   supabase/tests/lock-races/races.sh idn_races
 DB=$1
@@ -201,4 +201,18 @@ run t1 $ADM "select public.set_daycare_tiers('$D3', '[{\"kind\":\"sibling\",\"la
 run t2 $ADM2 "select public.set_daycare_tiers('$D3', '[{\"kind\":\"staff_child\",\"label\":\"Staff children\"},{\"kind\":\"general\",\"label\":\"General\"}]'::jsonb, '$BASE')"; wait
 show t1 "first admin saves"; show t2 "second admin saves"; verdict
 echo "   rules afterwards: $($P -c "select string_agg(label, ' > ' order by sort_order) from daycare_tiers where daycare_id = '$D3'")"
+
+echo "R10 (00054). two IT administrators save the application form at the same moment, each built on the version both loaded"
+# The first save is held open for 1.5 s. The second, built on the same
+# version, waits on the trigger's lock, then sees the first's version and
+# is refused. Without that lock it would pass the check and fail on the
+# version's key. Expect one ok and one "application form changed".
+IT1=00000000-0000-4000-8000-0000000000c4
+$P -c "insert into profiles (id, name, email) values ('$IT1', 'IT', 'it@example.com') on conflict do nothing" >/dev/null
+$P -c "insert into role_grants (user_id, role) select '$IT1', 'it_admin' where not exists (select 1 from role_grants where user_id = '$IT1' and role = 'it_admin')" >/dev/null
+V=$($P -c "select max(version) + 1 from form_schemas")
+run t1 $IT1 "begin; insert into form_schemas (version, fields) select $V, fields from form_schemas order by version desc limit 1; select pg_sleep(1.5); commit;"; sleep 0.4
+run t2 $IT1 "insert into form_schemas (version, fields) select $V, fields from form_schemas order by version desc limit 1"; wait
+show t1 "first save"; show t2 "second save, same version"; verdict
+echo "   newest version afterwards: $($P -c "select max(version) from form_schemas") (was $((V - 1)))"
 rm -rf $OUT

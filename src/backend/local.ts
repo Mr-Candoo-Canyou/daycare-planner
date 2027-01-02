@@ -666,9 +666,11 @@ export function createLocalBackend(): Backend {
         if (changed.length) audit(db, requireUser(db).id, 'settings.updated', `Settings: ${changed.join('; ')}`, nowIso())
       })
     },
-    async saveFormSchema(fields) {
+    async saveFormSchema(fields, basedOn) {
       change((db) => {
-        db.formSchema = { version: db.formSchema.version + 1, fields }
+        // As form_schema_in_order() (00054).
+        if (db.formSchema.version !== basedOn) throw new Error('application form changed since this form was loaded')
+        db.formSchema = { version: basedOn + 1, fields }
         audit(db, requireUser(db).id, 'form.updated', `Form schema v${db.formSchema.version}`, nowIso())
       })
     },

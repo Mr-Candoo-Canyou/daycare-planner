@@ -399,7 +399,11 @@ export interface Backend {
 
   // IT admin
   updateSettings(patch: Partial<Settings>): Promise<void>
-  saveFormSchema(fields: FormField[]): Promise<void>
+  // Saves the version after `basedOn`, the version the fields were built
+  // from; if the form has been saved since (another IT administrator,
+  // another device), nothing changes and it throws 'application form
+  // changed' (2027-01-02).
+  saveFormSchema(fields: FormField[], basedOn: number): Promise<void>
   listUsers(): Promise<UserRow[]>
   // IT only; parents sign up themselves (persona review #6, SQL 00019).
   grantRole(userId: string, role: Exclude<Role, 'parent'>, daycareId: string | null): Promise<void>
